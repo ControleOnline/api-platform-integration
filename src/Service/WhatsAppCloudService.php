@@ -45,9 +45,15 @@ class WhatsAppCloudService
         $this->ensureConnectionPhone($connection, (string) ($data['display_phone'] ?? ''));
         $message = $this->buildMessage($data, $connection);
 
-        $interaction = $this->router->receive($message, $connection, (string) ($data['name'] ?? ''));
+        // A voice note is answered by the AI only once its text arrives (app-community#1768).
+        $voice = ($data['type'] ?? '') === 'audio' && !empty($data['media']['id'])
+            && !empty($data['api_base']) && $this->transcription->isEnabled();
+        $interaction = $this->router->receive($message, $connection, (string) ($data['name'] ?? ''), $voice);
         if ($interaction && !empty($data['media']['id'])) {
-            $this->attachMedia($interaction, $connection, $data);
+            $queued = $this->attachMedia($interaction, $connection, $data);
+            if ($voice && !$queued) {
+                $this->router->askAi($interaction, $connection->getPeople());
+            }
         }
 
         return $interaction;
@@ -58,7 +64,8 @@ class WhatsAppCloudService
      * player/preview). Audios are sent to api-whisper; the text comes back to /webhook/transcription.
      * A failed download keeps the "[type]" placeholder so the team still sees that something arrived.
      */
-    private function attachMedia(TaskInteration $interaction, Connection $connection, array $data): void
+    /** @return bool the audio was queued for transcription */
+    private function attachMedia(TaskInteration $interaction, Connection $connection, array $data): bool
     {
         try {
             $file = $this->media->storeInbound($connection, $interaction->getRegisteredBy(), $data['media']);
@@ -69,7 +76,7 @@ class WhatsAppCloudService
             $interaction->setBody((string) ($data['text'] ?? ''));
             $this->manager->flush();
 
-            return;
+            return false;
         }
         $interaction->setFile($file);
         $this->manager->flush();
@@ -89,10 +96,14 @@ class WhatsAppCloudService
                     (string) ($data['domain'] ?? ''),
                     rtrim((string) $data['api_base'], '/') . '/webhook/transcription',
                 ));
+
+                return true;
             } catch (\Throwable) {
                 // Transcription is optional.
             }
         }
+
+        return false;
     }
 
     /**
