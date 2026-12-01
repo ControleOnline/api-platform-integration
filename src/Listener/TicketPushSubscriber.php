@@ -44,6 +44,8 @@ class TicketPushSubscriber implements EventSubscriberInterface
                 $old = $event->getOldEntity();
                 if ($old instanceof Task && $old->getTaskFor()?->getId() !== $entity->getTaskFor()?->getId()) {
                     $this->onResponsible($entity, $this->me(), 'Chamado atribuído a você');
+                } elseif ($old instanceof Task && $old->getType() === 'triage' && $entity->getType() !== 'triage') {
+                    $this->onContextChosen($entity);
                 }
             }
         } catch (\Throwable) {
@@ -81,6 +83,18 @@ class TicketPushSubscriber implements EventSubscriberInterface
             return;
         }
         $this->dispatch($task, [$task->getTaskFor()], $author, $title, $this->label($task));
+    }
+
+    /**
+     * The customer picked the context in the menu (app-community#1764) and no responsible was set:
+     * whoever answers that context is warned right away, not only on the customer's next message.
+     */
+    private function onContextChosen(Task $task): void
+    {
+        if (!TicketRulesService::isTicket($task) || $task->getTaskFor() || $task->getAiAgent() || !$task->getProvider()) {
+            return;
+        }
+        $this->dispatch($task, $this->ticketRules->responders($task->getProvider(), (string) $task->getType()), null, 'Novo chamado', $this->label($task));
     }
 
     /** The customer: whoever opened the request from the customer side, else the client itself. */

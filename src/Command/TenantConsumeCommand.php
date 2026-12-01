@@ -75,7 +75,14 @@ class TenantConsumeCommand extends DefaultCommand
             // One process rotates through all tenants. A short Messenger
             // slice per tenant keeps the worker responsive without opening
             // one long-lived process (and DB connection) per tenant.
+            // The cron only starts it again when it is gone, so it leaves
+            // after a deploy and the next minute runs the new code.
+            $deployStamp = self::deployStamp();
             while (true) {
+                if (self::deployStamp() !== $deployStamp) {
+                    $this->addLog('[tenant:messenger:consume] Nova versão instalada: encerrando para o cron reiniciar.');
+                    break;
+                }
                 $tenants = $this->databaseSwitchService->getAllTenantDomains();
                 if (!$tenants) {
                     usleep(250000);
@@ -116,6 +123,20 @@ class TenantConsumeCommand extends DefaultCommand
                 $rotationLock->release();
             }
         }
+
+        return Command::SUCCESS;
+    }
+
+    /** Changes on every composer install/update of the API (vendor/composer/installed.json). */
+    public static function deployStamp(?string $vendorDir = null): ?string
+    {
+        $file = ($vendorDir ?? dirname(__DIR__, 4)) . '/composer/installed.json';
+        clearstatcache(true, $file);
+        if (!is_file($file)) {
+            return null;
+        }
+
+        return filemtime($file) . ':' . filesize($file);
     }
 
 
