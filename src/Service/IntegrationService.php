@@ -144,19 +144,37 @@ class IntegrationService
         return $integration;
     }
 
-    public function getAllOpenIntegrations($limit = 100): array
+    /**
+     * Open integrations for the fallback worker. Every row is also dispatched to Messenger when it is
+     * created, so $olderThanSeconds leaves the fresh ones to that immediate path.
+     */
+    public function getAllOpenIntegrations($limit = 100, int $olderThanSeconds = 0): array
     {
         $manager = $this->getManager();
-        $search = [
-            'status' => $this->statusService->discoveryStatus('open', 'open', 'integration')
-        ];
+        $status = $this->statusService->discoveryStatus('open', 'open', 'integration');
 
         $queryBuilder = $manager->getRepository(Integration::class)->createQueryBuilder('i')
             ->andWhere('i.queueName NOT IN (:queueNames)')
             ->andWhere('i.status = :status')
             ->setParameter('queueNames', ['Websocket'])
-            ->setParameter('status', $search['status'])
+            ->setParameter('status', $status)
+            ->orderBy('i.id', 'ASC')
             ->setMaxResults($limit);
+
+        if ($olderThanSeconds > 0) {
+            // created_at is filled by the database and not mapped on the entity.
+            $ids = $manager->getConnection()->fetchFirstColumn(
+                'SELECT id FROM integration WHERE queue_status_id = :status AND queue_name <> :websocket
+                 AND created_at <= DATE_SUB(NOW(), INTERVAL ' . $olderThanSeconds . ' SECOND)
+                 ORDER BY id LIMIT ' . max(1, (int) $limit),
+                ['status' => $status->getId(), 'websocket' => 'Websocket'],
+            );
+            if ($ids === []) {
+                return [];
+            }
+            $queryBuilder->andWhere('i.id IN (:ids)')->setParameter('ids', array_map('intval', $ids));
+        }
+
         return $queryBuilder->getQuery()->getResult();
     }
 
