@@ -116,7 +116,25 @@ final class WhatsAppCloudPayloadParser
                 $message['location']['latitude'] ?? '',
                 $message['location']['longitude'] ?? ''
             ),
+            // Meta explains what it could not deliver (e.g. 131051 "Message type unknown"): keep it so
+            // the analyst sees why the text is missing instead of a bare "[unsupported]".
+            'unsupported' => trim('[unsupported] ' . self::errorDetails($message)),
             default => '[' . $type . ']',
         };
+    }
+
+    private static function errorDetails(array $message): string
+    {
+        $parts = [];
+        foreach ((array) ($message['errors'] ?? []) as $error) {
+            $detail = trim((string) ($error['error_data']['details'] ?? $error['message'] ?? $error['title'] ?? ''));
+            $parts[] = trim(($error['code'] ?? '') . ' ' . $detail);
+        }
+        $inner = trim((string) ($message['unsupported']['type'] ?? ''));
+        if ($inner !== '') {
+            $parts[] = 'type=' . $inner;
+        }
+
+        return implode('; ', array_filter($parts));
     }
 }
