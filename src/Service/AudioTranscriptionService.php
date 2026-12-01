@@ -16,7 +16,10 @@ class AudioTranscriptionService
 {
     private const AUDIO_EXTENSIONS = ['webm', 'ogg', 'oga', 'opus', 'mp3', 'm4a', 'mp4', 'aac', 'wav', 'amr', '3gp'];
 
-    public function __construct(private EntityManagerInterface $manager) {}
+    public function __construct(
+        private EntityManagerInterface $manager,
+        private ?CustomerConversationRouter $router = null,
+    ) {}
 
     public function isEnabled(): bool
     {
@@ -88,8 +91,37 @@ class AudioTranscriptionService
             $row->setBody($body === '' || str_starts_with($body, 'Anexo') ? $label : $body . "\n\n" . $label);
         }
         $this->manager->flush();
+        $this->afterTranscription($rows);
 
         return count($rows);
+    }
+
+    /** api-whisper refused the audio: the message says so and the AI still answers (it would wait forever). */
+    public function failed(int $fileId): int
+    {
+        $rows = $this->manager->getRepository(TaskInteration::class)->findBy(['file' => $fileId]);
+        foreach ($rows as $row) {
+            $body = trim((string) $row->getBody());
+            if ($body === '' || str_starts_with($body, '[audio]')) {
+                $row->setBody('[Áudio não transcrito]');
+            }
+        }
+        $this->manager->flush();
+        $this->afterTranscription($rows);
+
+        return count($rows);
+    }
+
+    /** @param list<TaskInteration> $rows */
+    private function afterTranscription(array $rows): void
+    {
+        foreach ($rows as $row) {
+            try {
+                $this->router?->transcribed($row);
+            } catch (\Throwable) {
+                // The text is saved; the AI answer and the live refresh are best effort.
+            }
+        }
     }
 
     private function env(string $key): string

@@ -32,7 +32,11 @@ class CustomerConversationRouter
     ) {
     }
 
-    public function receive(MessageInterface $message, Connection $connection, string $name = ''): ?TaskInteration
+    /**
+     * @param bool $deferAi voice notes being transcribed: the AI answers when the text arrives
+     *                      (transcribed()), not to an empty "[audio]" (app-community#1768)
+     */
+    public function receive(MessageInterface $message, Connection $connection, string $name = '', bool $deferAi = false): ?TaskInteration
     {
         $company = $connection->getPeople();
         $isEmail = method_exists($connection, 'isEmail') && $connection->isEmail();
@@ -58,19 +62,52 @@ class CustomerConversationRouter
             'interaction_id' => $interaction->getId(),
         ]);
 
-        if (method_exists($task, 'getAiAgent') && $task->getAiAgent()) {
-            $this->integrationService->addIntegration((string) json_encode([
-                'action' => 'mcp_chat',
-                'channel' => 'customer',
-                'trigger' => 'customer',
-                'task_id' => $task->getId(),
-                'interaction_id' => $interaction->getId(),
-                'company_id' => $company->getId(),
-                'provider' => $task->getAiAgent() !== 'auto' ? $task->getAiAgent() : null,
-            ], JSON_UNESCAPED_UNICODE), 'McpChat', null, null, $company);
+        if (!$deferAi) {
+            $this->askAi($interaction, $company);
         }
 
         return $interaction;
+    }
+
+    /** Queues the AI answer to a customer message while an AI is assigned to the request. */
+    public function askAi(TaskInteration $interaction, People $company): void
+    {
+        $task = $interaction->getTask();
+        if (!method_exists($task, 'getAiAgent') || !$task->getAiAgent()) {
+            return;
+        }
+        $this->integrationService->addIntegration((string) json_encode([
+            'action' => 'mcp_chat',
+            'channel' => 'customer',
+            'trigger' => 'customer',
+            'task_id' => $task->getId(),
+            'interaction_id' => $interaction->getId(),
+            'company_id' => $company->getId(),
+            'provider' => $task->getAiAgent() !== 'auto' ? $task->getAiAgent() : null,
+        ], JSON_UNESCAPED_UNICODE), 'McpChat', null, null, $company);
+    }
+
+    /**
+     * The text of a voice note arrived (or the transcription failed): the screens refresh the message
+     * and, when it came from the customer, the AI answers it now.
+     */
+    public function transcribed(TaskInteration $interaction): void
+    {
+        $task = $interaction->getTask();
+        $company = $task?->getProvider();
+        if (!$company instanceof People) {
+            return;
+        }
+        $this->realtime->notify($company, $task, [
+            'event' => 'conversation_message',
+            'status' => 'updated',
+            'interaction_id' => $interaction->getId(),
+        ]);
+        $client = $task->getClient();
+        if ($interaction->getVisibility() === 'public' && $client instanceof People
+            && (int) $interaction->getRegisteredBy()?->getId() === (int) $client->getId()) {
+            $this->askAi($interaction, $company);
+        }
     }
 
     /** An enabled provider with an API key in the company's ai-providers config. */
