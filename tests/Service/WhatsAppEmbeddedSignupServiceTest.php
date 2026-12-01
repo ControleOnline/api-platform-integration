@@ -83,7 +83,7 @@ final class WhatsAppEmbeddedSignupServiceTest extends TestCase
         ]);
 
         $connection = $service->complete(new People(), [
-            'code' => 'abc', 'waba_id' => '111', 'phone_number_id' => '222', 'coexistence' => true, 'type' => 'relationship',
+            'code' => 'abc', 'waba_id' => '111', 'phone_number_id' => '222', 'coexistence' => true,
         ]);
 
         $paths = array_map(fn($r) => $r[0] . ' ' . parse_url($r[1], PHP_URL_PATH), $this->requests);
@@ -100,7 +100,6 @@ final class WhatsAppEmbeddedSignupServiceTest extends TestCase
         self::assertSame('222', $config['phone_number_id']);
         self::assertSame('coexistence', $config['onboarding']);
         self::assertSame(Connection::CHANNEL_WHATSAPP_OFFICIAL, $connection->getChannel());
-        self::assertSame('relationship', $connection->getType());
         self::assertSame(55555159, $connection->getPhone()->getPhone());
     }
 

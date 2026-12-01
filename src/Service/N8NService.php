@@ -61,7 +61,8 @@ class N8NService
                 ],
                 'connection' => [
                     'id' => $connection->getId(),
-                    'type' => $connection->getType(),
+                    // Connections no longer have a type (app-community#1764): the request's context.
+                    'type' => $task->getType(),
                     'name' => $connection->getName(),
                     'people' => $connection->getPeople() ? $connection->getPeople()->getId() : null,
                     'status' => $connection->getStatus() ? $connection->getStatus()->getStatus() : null,

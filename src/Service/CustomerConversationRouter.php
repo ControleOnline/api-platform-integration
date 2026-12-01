@@ -14,7 +14,9 @@ use Doctrine\ORM\EntityManagerInterface;
  *
  * - Company with an AI configured: the message joins/opens the conversation with the AI assigned;
  *   the AI answers, classifies, and hands off to relationship (CRM) or support when needed.
- * - No AI: legacy behaviour by connections.type (support/relationship), humans answer.
+ * - No AI: the request opens in the company's attendance context (conversation-contexts; with more
+ *   than one, the customer picks it in a simple menu, app-community#1764); humans answer.
+ *   QR WhatsApp keeps its message automations (n8n) on the opened request.
  * Employees follow everything in CRM / Support (and prompt the AI in /ai).
  */
 class CustomerConversationRouter
@@ -26,6 +28,7 @@ class CustomerConversationRouter
         private TaskInterationService $taskInterationService,
         private IntegrationService $integrationService,
         private ConversationRealtimeNotifier $realtime,
+        private ?AutomationMessagesService $automationMessages = null,
     ) {
     }
 
@@ -39,14 +42,15 @@ class CustomerConversationRouter
         // when someone triggers it on the request ("Acionar IA" sets tasks.ai_agent).
         $aiAvailable = ($isOfficial || $isEmail) ? false : $this->companyHasAi($company);
 
-        // Keep legacy automations for QR WhatsApp companies without AI.
-        if (!$isOfficial && !$aiAvailable && !$isEmail && in_array($connection->getType(), ['support', 'relationship'], true)) {
-            $interaction = $this->taskInterationService->addClientInteration($message, $connection, $connection->getType());
-        } else {
-            $interaction = $this->taskInterationService->receiveCustomerMessage($message, $connection, $name, $aiAvailable);
-        }
-
+        $interaction = $this->taskInterationService->receiveCustomerMessage($message, $connection, $name, $aiAvailable);
         $task = $interaction->getTask();
+
+        // QR WhatsApp companies without AI keep their message automations on the request
+        // (not while the customer is still choosing the context in the menu).
+        if (!$isOfficial && !$aiAvailable && !$isEmail && $this->automationMessages
+            && $task->getType() !== ConversationContextService::TRIAGE_TYPE) {
+            $this->automationMessages->receiveMessage($message, $connection, $task);
+        }
         $this->realtime->notify($company, $task, [
             'event' => 'conversation_message',
             'channel' => $isEmail ? 'email' : 'whatsapp',
