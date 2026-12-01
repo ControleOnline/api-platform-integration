@@ -9,19 +9,24 @@ use ControleOnline\Entity\TaskInteration;
 use ControleOnline\Event\EntityChangedEvent;
 use ControleOnline\Service\ConversationRealtimeNotifier;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 
 /**
  * Requests are live (app-community#1597/#1599): a new message, or a change of status / responsible /
  * context, is announced over the websocket right after the HTTP response (kernel.terminate). The websocket
  * server polls open "Websocket" integrations every second for connected devices, so no worker/cron is
- * involved (never execute those integrations here: that would close them before the server sends them). Both sides are told: the provider company (analysts, CRM) and the client's
+ * involved (never execute those integrations here: that would close them before the server sends them).
+ * Changes made by workers (WhatsApp/e-mail queue, menu, AI replies) are sent when each Messenger message
+ * or console command ends, since those have no HTTP response. Both sides are told: the provider company (analysts, CRM) and the client's
  * companies (the customer in /support). Collected during the flush, sent after it (never inside it).
  */
 class TicketRealtimeSubscriber implements EventSubscriberInterface
 {
-    private const TYPES = ['relationship', 'support', 'ia'];
+    private const TYPES = ['relationship', 'support', 'ia', 'triage'];
 
     /** @var array<int, array{task: Task, interaction: ?int}> */
     private array $pending = [];
@@ -36,6 +41,9 @@ class TicketRealtimeSubscriber implements EventSubscriberInterface
         return [
             EntityChangedEvent::class => 'onEntityChanged',
             KernelEvents::TERMINATE => ['flush', -10],
+            WorkerMessageHandledEvent::class => ['flush', -10],
+            WorkerMessageFailedEvent::class => ['flush', -10],
+            ConsoleEvents::TERMINATE => ['flush', -10],
         ];
     }
 
