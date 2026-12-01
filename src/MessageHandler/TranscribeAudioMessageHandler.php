@@ -13,6 +13,11 @@ class TranscribeAudioMessageHandler
 
     public function __invoke(TranscribeAudioMessage $message): void
     {
-        $this->transcription->send($message->fileId, $message->domain, $message->callbackUrl);
+        try {
+            $this->transcription->send($message->fileId, $message->domain, $message->callbackUrl);
+        } catch (\Throwable) {
+            // Not retried (a retry could send it twice); the AI answers without the text.
+            $this->transcription->failed($message->fileId);
+        }
     }
 }
