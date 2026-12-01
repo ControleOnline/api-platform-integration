@@ -91,4 +91,19 @@ class WhatsAppCloudPayloadParserTest extends TestCase
         // No configured secret must never accept a request.
         self::assertFalse(WhatsAppCloudPayloadParser::isValidSignature($body, $good, ''));
     }
+
+    public function testUnsupportedKeepsMetaReason(): void
+    {
+        $payload = ['object' => 'whatsapp_business_account', 'entry' => [['changes' => [['field' => 'messages', 'value' => [
+            'metadata' => ['phone_number_id' => '1', 'display_phone_number' => '5511'],
+            'messages' => [[
+                'from' => '5511999', 'id' => 'wamid.X', 'type' => 'unsupported',
+                'errors' => [['code' => 131051, 'title' => 'Message type unknown', 'error_data' => ['details' => 'Message type is currently not supported.']]],
+                'unsupported' => ['type' => 'edit'],
+            ]],
+        ]]]]]];
+
+        $messages = \ControleOnline\Service\WhatsAppCloudPayloadParser::messages($payload);
+        self::assertSame('[unsupported] 131051 Message type is currently not supported.; type=edit', $messages[0]['text']);
+    }
 }
