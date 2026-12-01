@@ -175,9 +175,10 @@ class WhatsAppService
         $this->manager->flush();
     }
 
-    public function searchConnectionFromPeople(People $people, string $type, $mainConnection = false): ?Connection
+    /** $type is kept for callers' compatibility: one number serves every context (app-community#1764). */
+    public function searchConnectionFromPeople(People $people, ?string $type = null, $mainConnection = false): ?Connection
     {
-        return $this->taskInterationService->searchConnectionFromPeople($people, $type, $mainConnection);
+        return $this->taskInterationService->searchConnectionFromPeople($people, $mainConnection);
     }
 
     public function createSession(string $phoneNumber)
@@ -201,18 +202,12 @@ class WhatsAppService
         $whatsAppProfile->setPhoneNumber($whatsAppMessage->getDestinationNumber());
         $connection = $this->getConnectionFromProfile($whatsAppProfile);
 
-        // Same flow as the official API: AI first (if configured), else connection type.
+        // Same flow as the official API: AI first (if configured), else the attendance context.
         if ($this->router) {
             return $this->router->receive($whatsAppMessage, $connection);
         }
-        switch ($connection->getType()) {
-            case 'support':
-                return $this->taskInterationService->addClientInteration($whatsAppMessage, $connection, 'support');
-            case 'relationship':
-                return $this->taskInterationService->addClientInteration($whatsAppMessage, $connection, 'relationship');
-        }
 
-        return null;
+        return $this->taskInterationService->receiveCustomerMessage($whatsAppMessage, $connection, '', false);
     }
 
     private function getConnectionFromProfile(WhatsAppProfile $profile): Connection

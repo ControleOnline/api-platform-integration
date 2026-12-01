@@ -96,9 +96,6 @@ class WhatsAppEmbeddedSignupService
         if ($phone) {
             $connection->setPhone($phone);
         }
-        if (!empty($payload['type'])) {
-            $connection->setType((string) $payload['type']);
-        }
 
         $this->manager->persist($connection);
         $this->manager->flush();
