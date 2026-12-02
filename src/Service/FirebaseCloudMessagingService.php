@@ -25,7 +25,8 @@ class FirebaseCloudMessagingService
         string $title,
         string $body,
         array $data = [],
-        array $androidNotification = []
+        array $androidNotification = [],
+        array $webPush = []
     ): array {
         $normalizedToken = trim($deviceToken);
         if ($normalizedToken === '') {
@@ -56,6 +57,17 @@ class FirebaseCloudMessagingService
                 ],
             ],
         ];
+
+        // Browser tokens (app-community#1766): page opened on click, and a tag so the browser replaces
+        // (not duplicates) the alert the open tab already showed.
+        $link = trim((string) ($webPush['link'] ?? ''));
+        $tag = trim((string) ($webPush['tag'] ?? ''));
+        if ($link !== '') {
+            $payload['message']['webpush']['fcm_options'] = ['link' => $link];
+        }
+        if ($tag !== '') {
+            $payload['message']['webpush']['notification'] = ['tag' => $tag, 'renotify' => true];
+        }
 
         $response = $this->createHttpClient()->request(
             'POST',
