@@ -25,7 +25,8 @@ class FirebaseCloudMessagingService
         string $title,
         string $body,
         array $data = [],
-        array $androidNotification = []
+        array $androidNotification = [],
+        ?string $webLink = null
     ): array {
         $normalizedToken = trim($deviceToken);
         if ($normalizedToken === '') {
@@ -56,6 +57,11 @@ class FirebaseCloudMessagingService
                 ],
             ],
         ];
+
+        // Browser tokens (app-community#1766): the notification opens this page when clicked.
+        if ($webLink !== null && trim($webLink) !== '') {
+            $payload['message']['webpush'] = ['fcm_options' => ['link' => trim($webLink)]];
+        }
 
         $response = $this->createHttpClient()->request(
             'POST',
