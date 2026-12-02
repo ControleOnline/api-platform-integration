@@ -27,7 +27,7 @@ class TicketPushService
                 $this->fcm->sendNotificationToToken($token, $title, $body, [
                     'route' => 'TicketConversation',
                     'taskId' => (string) $taskId,
-                ], [], $platform === 'web' ? self::ticketUrl($taskId) : null);
+                ], [], $platform === 'web' ? ['link' => self::ticketUrl($taskId), 'tag' => 'conversation-' . $taskId] : []);
                 $sent++;
             } catch (\Throwable $e) {
                 $this->logger?->warning('Unable to send ticket push.', ['taskId' => $taskId, 'tokenHash' => hash('sha256', $token), 'error' => $e->getMessage()]);

@@ -40,6 +40,6 @@ final class TicketPushServiceTest extends TestCase
         }
 
         self::assertSame(2, $sent);
-        self::assertSame(['phone-1' => null, 'browser-1' => 'https://manager.example.test/ticket/64'], $calls);
+        self::assertSame(['phone-1' => [], 'browser-1' => ['link' => 'https://manager.example.test/ticket/64', 'tag' => 'conversation-64']], $calls);
     }
 }
