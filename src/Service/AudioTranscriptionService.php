@@ -5,6 +5,7 @@ namespace ControleOnline\Service;
 use ControleOnline\Entity\File;
 use ControleOnline\Entity\TaskInteration;
 use Doctrine\ORM\EntityManagerInterface;
+use GuzzleHttp\Client;
 
 /**
  * Voice notes in conversations are transcribed by api-whisper (w.controleonline.com) when it is
@@ -43,29 +44,19 @@ class AudioTranscriptionService
             return;
         }
         $extension = strtolower($file->getExtension()) ?: 'webm';
-        $tmp = tempnam(sys_get_temp_dir(), 'voice');
-        file_put_contents($tmp, $file->getContent(true));
-        try {
-            $ch = curl_init(rtrim($this->env('WHISPER_URL'), '/') . '/transcrip');
-            curl_setopt_array($ch, [
-                CURLOPT_POST => true,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_TIMEOUT => 60,
-                CURLOPT_HTTPHEADER => ['X-Whisper-Token: ' . $this->env('WHISPER_TOKEN')],
-                CURLOPT_POSTFIELDS => [
-                    'domain' => $domain,
-                    'id' => 'file-' . $fileId,
-                    'callback_url' => $callbackUrl,
-                    'audio' => new \CURLFile($tmp, 'audio/' . $extension, 'voice.' . $extension),
-                ],
-            ]);
-            $body = curl_exec($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            if ($status < 200 || $status >= 300) {
-                throw new \RuntimeException('api-whisper HTTP ' . $status . ': ' . mb_substr((string) $body, 0, 200));
-            }
-        } finally {
-            @unlink($tmp);
+        // Guzzle multipart (app-community#1790): the audio goes straight from memory, no temp file.
+        $response = (new Client(['timeout' => 60, 'http_errors' => false]))->post(rtrim($this->env('WHISPER_URL'), '/') . '/transcrip', [
+            'headers' => ['X-Whisper-Token' => $this->env('WHISPER_TOKEN')],
+            'multipart' => [
+                ['name' => 'domain', 'contents' => $domain],
+                ['name' => 'id', 'contents' => 'file-' . $fileId],
+                ['name' => 'callback_url', 'contents' => $callbackUrl],
+                ['name' => 'audio', 'contents' => (string) $file->getContent(true), 'filename' => 'voice.' . $extension, 'headers' => ['Content-Type' => 'audio/' . $extension]],
+            ],
+        ]);
+        $status = $response->getStatusCode();
+        if ($status < 200 || $status >= 300) {
+            throw new \RuntimeException('api-whisper HTTP ' . $status . ': ' . mb_substr((string) $response->getBody(), 0, 200));
         }
     }
 
