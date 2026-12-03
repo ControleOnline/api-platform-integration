@@ -5,7 +5,10 @@ services:
         public: true
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,EventSubscriber,Tests,Kernel.php}'
+        exclude:
+            - '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,EventSubscriber,Tests,Kernel.php}'
+            # Exceptions carry scalar constructor arguments and are never injected.
+            - '../../src/**/*Exception.php'
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
@@ -30,6 +33,8 @@ services:
     ControleOnline\Service\N8NService:
         arguments:
             $n8nClient: '@http_client.n8n'
+    ControleOnline\Service\McpMercadoLivreProviderInterface:
+        alias: ControleOnline\Service\Mcp\MercadoLivreMcpProvider
     ControleOnline\Service\FirebaseCloudMessagingService:
         arguments:
             $projectId: '%env(string:FIREBASE_PROJECT_ID)%'
@@ -40,3 +45,16 @@ services:
         factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
         arguments:
             - { base_uri: '%env(N8N_WEBHOOK)%' }
+
+    ControleOnline\Service\McpLinkedInProviderInterface:
+        alias: ControleOnline\Service\Mcp\LinkedInMcpProvider
+
+    ControleOnline\Service\Mcp\LinkedInMcpProvider:
+        autowire: true
+        autoconfigure: true
+
+    # Read + "digitando..." on WhatsApp while the AI answers (app-community#1783)
+    ControleOnline\Service\WhatsAppTypingService:
+        autowire: true
+        arguments:
+            $http: null

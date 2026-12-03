@@ -60,7 +60,9 @@ class TenantIntegrationCommand extends DefaultCommand
 
         try {
             $this->addLog('Iniciando a verificação da fila de integração...');
-            $integrations = $this->integrationService->getAllOpenIntegrations(1000);
+            // Fallback: the webhook already dispatched each row to Messenger, so only the ones
+            // still open after 2 minutes (worker down, lost message) are picked here.
+            $integrations = $this->integrationService->getAllOpenIntegrations(1000, 120);
 
             foreach ($integrations as $integration)
                 try {
