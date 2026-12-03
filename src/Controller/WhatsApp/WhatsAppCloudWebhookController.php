@@ -7,6 +7,7 @@ use ControleOnline\Service\DomainService;
 use ControleOnline\Service\IntegrationService;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\WhatsAppCloudPayloadParser;
+use ControleOnline\Service\WhatsAppDeliveryStatusService;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -33,6 +34,7 @@ class WhatsAppCloudWebhookController
         private LoggerService $loggerService,
         private ConfigService $configService,
         private DomainService $domainService,
+        private ?WhatsAppDeliveryStatusService $delivery = null,
     ) {
     }
 
@@ -95,8 +97,9 @@ class WhatsAppCloudWebhookController
             $queued++;
         }
 
-        // Status callbacks (sent/delivered/read) are acknowledged and ignored.
-        $logger->info('WhatsApp Cloud webhook accepted', ['queued' => $queued]);
+        // Delivery ticks of the messages we sent (app-community#1783): light update, no queue.
+        $ticks = $this->delivery ? $this->delivery->apply(WhatsAppCloudPayloadParser::statuses($payload)) : 0;
+        $logger->info('WhatsApp Cloud webhook accepted', ['queued' => $queued, 'ticks' => $ticks]);
 
         return new JsonResponse(['accepted' => $queued], Response::HTTP_OK);
     }

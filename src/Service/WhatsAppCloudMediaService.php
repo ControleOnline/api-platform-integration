@@ -129,7 +129,7 @@ class WhatsAppCloudMediaService
             return $this->failure($decoded);
         }
 
-        return ['success' => true, 'pending_text' => $pending];
+        return ['success' => true, 'pending_text' => $pending, 'message_id' => (string) ($decoded['messages'][0]['id'] ?? '')];
     }
 
     /** @return array{success: false, message: string, code: int} */
