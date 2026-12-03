@@ -34,6 +34,7 @@ class WhatsAppService
         private TaskInterationService $taskInterationService,
         private ?CustomerConversationRouter $router = null,
         private ?WhatsAppCloudMediaService $cloudMedia = null,
+        private ?WhatsAppDeliveryStatusService $delivery = null,
     ) {
     }
 
@@ -143,6 +144,10 @@ class WhatsAppService
 
         if ($isOfficial && is_array($result) && array_key_exists('success', $result) && !$result['success']) {
             $this->reportFailure($message, $result);
+        }
+        // Delivery ticks (app-community#1783): the WhatsApp id of the message, for Meta's status webhook.
+        if ($isOfficial && $this->delivery && is_array($result) && !empty($result['success']) && !empty($message['interaction_id'])) {
+            $this->delivery->sent((int) $message['interaction_id'], (string) ($result['message_id'] ?? ''));
         }
 
         return $result;
