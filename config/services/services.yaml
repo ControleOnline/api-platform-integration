@@ -53,3 +53,8 @@ services:
         autowire: true
         autoconfigure: true
 
+    # Read + "digitando..." on WhatsApp while the AI answers (app-community#1783)
+    ControleOnline\Service\WhatsAppTypingService:
+        autowire: true
+        arguments:
+            $http: null
