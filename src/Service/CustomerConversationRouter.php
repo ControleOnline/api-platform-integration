@@ -29,6 +29,7 @@ class CustomerConversationRouter
         private IntegrationService $integrationService,
         private ConversationRealtimeNotifier $realtime,
         private ?AutomationMessagesService $automationMessages = null,
+        private ?WhatsAppTypingService $typing = null,
     ) {
     }
 
@@ -61,6 +62,12 @@ class CustomerConversationRouter
             'status' => 'received',
             'interaction_id' => $interaction->getId(),
         ]);
+
+        // The AI is answering: the customer sees his message read and "digitando..." (app-community#1783).
+        if ($isOfficial && $this->typing && method_exists($task, 'getAiAgent') && $task->getAiAgent()
+            && method_exists($message, 'getMessageId')) {
+            $this->typing->readAndTyping($connection, (string) $message->getMessageId());
+        }
 
         if (!$deferAi) {
             $this->askAi($interaction, $company);
