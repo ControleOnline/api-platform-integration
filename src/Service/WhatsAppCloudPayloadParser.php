@@ -5,7 +5,8 @@ namespace ControleOnline\Service;
 /**
  * Pure parser for Meta WhatsApp Cloud API webhook payloads.
  *
- * Only inbound customer messages are returned; delivery/read statuses are ignored.
+ * messages(): inbound customer messages; statuses(): delivery ticks of the messages we sent
+ * (sent / delivered / read / failed, app-community#1783).
  * Non-text messages become a readable placeholder so the conversation keeps context.
  */
 final class WhatsAppCloudPayloadParser
@@ -49,6 +50,36 @@ final class WhatsAppCloudPayloadParser
                         'media' => self::media($message, $type),
                         'timestamp' => (int) ($message['timestamp'] ?? time()),
                     ];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Delivery statuses of the messages we sent (app-community#1783).
+     *
+     * @param array<string, mixed> $payload
+     * @return list<array{id: string, status: string}>
+     */
+    public static function statuses(array $payload): array
+    {
+        if (($payload['object'] ?? '') !== 'whatsapp_business_account') {
+            return [];
+        }
+        $out = [];
+        foreach ((array) ($payload['entry'] ?? []) as $entry) {
+            foreach ((array) ($entry['changes'] ?? []) as $change) {
+                if (($change['field'] ?? '') !== 'messages') {
+                    continue;
+                }
+                foreach ((array) ($change['value']['statuses'] ?? []) as $status) {
+                    $id = (string) ($status['id'] ?? '');
+                    $state = strtolower((string) ($status['status'] ?? ''));
+                    if ($id !== '' && $state !== '') {
+                        $out[] = ['id' => $id, 'status' => $state];
+                    }
                 }
             }
         }
