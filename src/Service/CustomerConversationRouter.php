@@ -37,7 +37,8 @@ class CustomerConversationRouter
      * @param bool $deferAi voice notes being transcribed: the AI answers when the text arrives
      *                      (transcribed()), not to an empty "[audio]" (app-community#1768)
      */
-    public function receive(MessageInterface $message, Connection $connection, string $name = '', bool $deferAi = false): ?TaskInteration
+    /** @param array{thread?: list<string>, participants?: list<string>} $email e-mail thread and participants (#1799) */
+    public function receive(MessageInterface $message, Connection $connection, string $name = '', bool $deferAi = false, array $email = []): ?TaskInteration
     {
         $company = $connection->getPeople();
         $isEmail = method_exists($connection, 'isEmail') && $connection->isEmail();
@@ -47,7 +48,7 @@ class CustomerConversationRouter
         // when someone triggers it on the request ("Acionar IA" sets tasks.ai_agent).
         $aiAvailable = ($isOfficial || $isEmail) ? false : $this->companyHasAi($company);
 
-        $interaction = $this->taskInterationService->receiveCustomerMessage($message, $connection, $name, $aiAvailable);
+        $interaction = $this->taskInterationService->receiveCustomerMessage($message, $connection, $name, $aiAvailable, $email);
         $task = $interaction->getTask();
 
         // QR WhatsApp companies without AI keep their message automations on the request
