@@ -96,6 +96,14 @@ class EmailInboundService
         $message->setMessageId((string) ($data['message_id'] ?? ''));
         $message->setMessageContent($content);
 
-        return $this->router->receive($message, $connection, (string) ($data['from_name'] ?? ''));
+        // The thread (In-Reply-To + References) and the other people of the e-mail (app-community#1799).
+        $own = strtolower((string) ($connection->getChannelConfigArray()['from_address'] ?? $connection->getChannelConfigArray()['username'] ?? ''));
+        $thread = array_values(array_filter(array_merge((array) ($data['references'] ?? []), [(string) ($data['in_reply_to'] ?? '')])));
+        $participants = array_values(array_diff((array) ($data['participants'] ?? []), [$own, strtolower((string) $data['from_email'])]));
+
+        return $this->router->receive($message, $connection, (string) ($data['from_name'] ?? ''), false, [
+            'thread' => $thread,
+            'participants' => $participants,
+        ]);
     }
 }
