@@ -9,7 +9,8 @@ namespace ControleOnline\Service\Email;
 final class MimeMessageParser
 {
     /**
-     * @return array{message_id: string, in_reply_to: string, from_email: string, from_name: string, subject: string, text: string}
+     * @return array{message_id: string, in_reply_to: string, references: list<string>, from_email: string, from_name: string,
+     *     participants: list<string>, subject: string, text: string}
      */
     public static function parse(string $raw): array
     {
@@ -19,7 +20,11 @@ final class MimeMessageParser
         return [
             'message_id' => trim($headers['message-id'] ?? ''),
             'in_reply_to' => trim($headers['in-reply-to'] ?? ''),
+            // Thread of the conversation (app-community#1799).
+            'references' => self::ids($headers['references'] ?? ''),
             'from_email' => strtolower($fromEmail),
+            // Everyone the e-mail was sent to (To and Cc), to keep them in the conversation.
+            'participants' => self::emails(($headers['to'] ?? '') . ',' . ($headers['cc'] ?? '')),
             'from_name' => $fromName,
             'subject' => self::decodeHeader($headers['subject'] ?? ''),
             'text' => self::stripQuoted(self::bodyText($headers, $body)),
@@ -145,6 +150,22 @@ final class MimeMessageParser
         }
 
         return ['', trim($value)];
+    }
+
+    /** @return list<string> "<id@host>" tokens of a References / In-Reply-To header */
+    public static function ids(string $value): array
+    {
+        preg_match_all('/<[^<>\s]+@[^<>\s]+>/', $value, $m);
+
+        return array_values(array_unique($m[0]));
+    }
+
+    /** @return list<string> lowercase unique addresses of an address-list header */
+    public static function emails(string $value): array
+    {
+        preg_match_all('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', self::decodeHeader($value), $m);
+
+        return array_values(array_unique(array_map('strtolower', $m[0])));
     }
 
     private static function decodeHeader(string $value): string
