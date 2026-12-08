@@ -65,7 +65,8 @@ class WhatsAppCloudMediaService
 
     /**
      * Sends a stored file to a customer. The caption goes with image/video/document; audio does not
-     * support captions, so the text is returned for the caller to send separately.
+     * support captions, so the text is returned for the caller to send separately (except for the AI's own voice
+     * answer, whose text is the audio).
      *
      * @return array{success: bool, message?: string, code?: int, pending_text?: string}
      */
@@ -109,7 +110,12 @@ class WhatsAppCloudMediaService
         $caption = trim($caption);
         $pending = '';
         if ($type === 'audio') {
-            $pending = $caption;
+            // An AI answer in audio (api-whisper#19) is the voice message itself: its text is not sent again.
+            $pending = SpeechSynthesisService::isVoiceReply($file) ? '' : $caption;
+            if (SpeechSynthesisService::isVoiceReply($file)) {
+                // OGG/Opus marked as voice: the customer gets a voice message (Meta's optional "voice" flag).
+                $body['voice'] = true;
+            }
         } elseif ($caption !== '') {
             $body['caption'] = mb_substr($caption, 0, 1024);
         }

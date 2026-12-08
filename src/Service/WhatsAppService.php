@@ -134,6 +134,9 @@ class WhatsAppService
                 if (($result['success'] ?? false) && ($result['pending_text'] ?? '') !== '') {
                     $messageContent->setBody($result['pending_text']);
                     $result = $this->processMessage($whatsAppMessage);
+                } elseif (!($result['success'] ?? false) && SpeechSynthesisService::isVoiceReply($file) && trim((string) ($message['message'] ?? '')) !== '') {
+                    // The AI's voice answer was not accepted: the customer still gets it written (api-whisper#19).
+                    $result = $this->processMessage($whatsAppMessage);
                 }
             } else {
                 $result = $this->processMessage($whatsAppMessage);
