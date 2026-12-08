@@ -91,8 +91,6 @@ final class SpeechSynthesisServiceTest extends TestCase
 
     public function testStoresTheAudioAsAiVoiceFile(): void
     {
-        $http = $this->createStub(ClientInterface::class);
-        $http->method('request')->willReturn(new Response(200, [], 'OggS-audio'));
         $company = $this->createStub(People::class);
         $file = (new File())->setContext(SpeechSynthesisService::FILE_CONTEXT);
         $files = $this->createMock(FileService::class);
@@ -100,7 +98,7 @@ final class SpeechSynthesisServiceTest extends TestCase
             ->with($company, 'OggS-audio', 'ai-voice', 'resposta-ia.ogg', 'audio', 'ogg')
             ->willReturn($file);
 
-        $stored = (new SpeechSynthesisService($files, $http))->speakToFile($company, 'Olá');
+        $stored = (new SpeechSynthesisService($files))->storeAudio($company, 'OggS-audio');
 
         self::assertSame($file, $stored);
         self::assertTrue(SpeechSynthesisService::isVoiceReply($stored));

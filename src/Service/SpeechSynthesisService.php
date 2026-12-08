@@ -78,13 +78,15 @@ class SpeechSynthesisService
         return $body;
     }
 
-    /** The spoken text stored as the "ai-voice" audio file of $owner (the company). */
-    public function speakToFile(?People $owner, string $text, ?string $voice = null, float $speed = 1.0, float $pause = 0.3): File
+    /**
+     * The spoken audio stored as the "ai-voice" file of $owner (the company). Separate from speak(): the caller
+     * may need to refresh the database connection after a slow synthesis before storing.
+     */
+    public function storeAudio(People $owner, string $audio): File
     {
         if (!$this->fileService instanceof FileService) {
             throw new \RuntimeException('FileService unavailable');
         }
-        $audio = $this->speak($text, $voice, $speed, $pause);
 
         return $this->fileService->addFile($owner, $audio, self::FILE_CONTEXT, 'resposta-ia.ogg', 'audio', 'ogg');
     }
