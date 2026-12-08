@@ -58,3 +58,8 @@ services:
         autowire: true
         arguments:
             $http: null
+    # AI answers in audio: text to speech on api-whisper (api-whisper#19)
+    ControleOnline\Service\SpeechSynthesisService:
+        autowire: true
+        arguments:
+            $http: null
