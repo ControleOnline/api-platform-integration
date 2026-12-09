@@ -35,13 +35,6 @@ services:
             $n8nClient: '@http_client.n8n'
     ControleOnline\Service\McpMercadoLivreProviderInterface:
         alias: ControleOnline\Service\Mcp\MercadoLivreMcpProvider
-    # Shopee Open Platform tools, tenant-scoped (app-community#1208)
-    ControleOnline\Service\McpShopeeProviderInterface:
-        alias: ControleOnline\Service\Mcp\ShopeeMcpProvider
-    ControleOnline\Service\Client\ShopeeClient:
-        arguments:
-            $sleeper: null
-            $clock: null
     ControleOnline\Service\FirebaseCloudMessagingService:
         arguments:
             $projectId: '%env(string:FIREBASE_PROJECT_ID)%'
@@ -70,3 +63,10 @@ services:
         autowire: true
         arguments:
             $http: null
+    # Shopee Open Platform tools, tenant-scoped (app-community#1208)
+    ControleOnline\Service\McpShopeeProviderInterface:
+        alias: ControleOnline\Service\Mcp\ShopeeMcpProvider
+    ControleOnline\Service\Client\ShopeeClient:
+        arguments:
+            $sleeper: null
+            $clock: null
