@@ -41,6 +41,13 @@ services:
     ControleOnline\Service\Client\AmazonSpClient:
         arguments:
             $sleeper: null
+    # Shopee Open Platform tools, tenant-scoped (app-community#1208)
+    ControleOnline\Service\McpShopeeProviderInterface:
+        alias: ControleOnline\Service\Mcp\ShopeeMcpProvider
+    ControleOnline\Service\Client\ShopeeClient:
+        arguments:
+            $sleeper: null
+            $clock: null
     ControleOnline\Service\FirebaseCloudMessagingService:
         arguments:
             $projectId: '%env(string:FIREBASE_PROJECT_ID)%'
