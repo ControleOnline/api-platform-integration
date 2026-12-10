@@ -75,7 +75,21 @@ final class SpeechSynthesisServiceTest extends TestCase
         $voices = (new SpeechSynthesisService(null, $http))->voices();
 
         self::assertSame('pt_BR-faber-medium', $voices['default']);
-        self::assertSame([['id' => 'pt_BR-faber-medium', 'label' => 'Faber', 'language' => 'pt_BR', 'quality' => 'medium']], $voices['voices']);
+        self::assertSame([['id' => 'pt_BR-faber-medium', 'label' => 'Faber', 'language' => 'pt_BR', 'quality' => 'medium', 'engine' => 'piper', 'gender' => '']], $voices['voices']);
+    }
+
+    public function testKeepsEngineAndGenderOfEveryVoice(): void
+    {
+        $http = $this->createStub(ClientInterface::class);
+        $http->method('request')->willReturn(new Response(200, [], json_encode([
+            'voices' => [['id' => 'edge:pt-BR-FranciscaNeural', 'label' => 'Francisca', 'language' => 'pt-BR', 'quality' => '', 'engine' => 'edge', 'gender' => 'female']],
+            'default' => 'pt_BR-faber-medium',
+        ])));
+
+        $voice = (new SpeechSynthesisService(null, $http))->voices()['voices'][0];
+
+        self::assertSame('edge', $voice['engine']);
+        self::assertSame('female', $voice['gender']);
     }
 
     public function testDisabledWithoutConfiguration(): void
