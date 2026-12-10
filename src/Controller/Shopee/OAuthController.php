@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Controller\Shopee;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\ShopeeService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -24,6 +25,7 @@ class OAuthController extends AbstractController
         private readonly Security $security,
         private readonly PeopleService $peopleService,
         private readonly ShopeeService $shopeeService,
+        private readonly DatabaseSwitchService $databaseSwitchService,
     ) {
     }
 
@@ -42,10 +44,12 @@ class OAuthController extends AbstractController
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
 
+        $returnUrl = $payload['return_url'] ?? $request->query->get('return_url');
         $result = $this->shopeeService->buildAuthorizationPage(
             $provider,
             $request->getSchemeAndHttpHost(),
-            $this->resolveReturnUrl($request, $payload)
+            is_string($returnUrl) ? $returnUrl : null,
+            (string) ($payload['app_domain'] ?? $request->headers->get('app-domain', ''))
         );
 
         return new JsonResponse($result, !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_BAD_REQUEST);
@@ -87,34 +91,53 @@ class OAuthController extends AbstractController
         return new JsonResponse($this->shopeeService->disconnect($provider));
     }
 
+    /** Shopee redirects here with our signed state plus code and shop_id. */
     #[Route('/oauth/shopee/return', name: 'integrations_shopee_oauth_callback', methods: ['GET'])]
     public function callback(Request $request): RedirectResponse
     {
-        $state = trim((string) $request->query->get('state', ''));
-        $error = trim((string) $request->query->get('error', ''));
-        if ($state === '') {
-            return $this->redirectWithStatus('/integrations-page', false, $error !== '' ? $error : 'missing_state');
+        $state = $this->shopeeService->readOAuthState((string) $request->query->get('state', ''));
+        if ($state === null) {
+            return $this->redirectWithStatus('/integrations-page', false, 'invalid_state');
         }
-
+        $returnUrl = $this->safeReturnUrl((string) ($state['return_url'] ?? ''), (string) ($state['app_domain'] ?? ''));
         try {
-            $returnUrl = $this->shopeeService->resolveOAuthReturnUrl($state);
-        } catch (\Throwable $e) {
-            return $this->redirectWithStatus('/integrations-page', false, $e->getMessage());
+            $appDomain = trim((string) ($state['app_domain'] ?? ''));
+            if ($appDomain !== '') {
+                $this->databaseSwitchService->switchDatabaseByDomain($appDomain);
+            }
+        } catch (\Throwable) {
+            return $this->redirectWithStatus('/integrations-page', false, 'invalid_app_domain');
         }
+        if ((string) $request->query->get('main_account_id', '') !== '' && (string) $request->query->get('shop_id', '') === '') {
+            // Main-account (merchant) authorization covers many shops; only single-shop authorization is supported.
+            return $this->redirectWithStatus($returnUrl, false, 'main_account_not_supported');
+        }
+        $code = trim((string) $request->query->get('code', ''));
+        $shopId = (int) $request->query->get('shop_id', 0);
+        if ($code === '' || $shopId <= 0) {
+            return $this->redirectWithStatus($returnUrl, false, 'missing_code');
+        }
+        $result = $this->shopeeService->connectViaOAuthCode($state, $code, $shopId);
 
-        // Full token exchange requires partner_key signing — mark pending until configured.
-        return $this->redirectWithStatus($returnUrl, false, 'shopee_token_exchange_pending_configuration');
+        return $this->redirectWithStatus($returnUrl, !empty($result['success']), $result['error'] ?? null);
     }
 
-    private function redirectWithStatus(string $returnUrl, bool $ok, string $error = ''): RedirectResponse
+    /** Only relative paths or the tenant app domain are valid targets (no open redirect). */
+    private function safeReturnUrl(string $returnUrl, string $appDomain): string
     {
-        $sep = str_contains($returnUrl, '?') ? '&' : '?';
-        $qs = 'shopee_oauth=' . ($ok ? '1' : '0');
-        if ($error !== '') {
-            $qs .= '&error=' . rawurlencode($error);
+        if ($returnUrl !== '' && str_starts_with($returnUrl, '/') && !str_starts_with($returnUrl, '//')) {
+            return $returnUrl;
         }
+        $host = strtolower((string) parse_url($returnUrl, PHP_URL_HOST));
 
-        return new RedirectResponse($returnUrl . $sep . $qs);
+        return $host !== '' && $host === strtolower(trim($appDomain)) ? $returnUrl : '/integrations-page';
+    }
+
+    private function redirectWithStatus(string $returnUrl, bool $success, ?string $error): RedirectResponse
+    {
+        $query = ['shopee_oauth' => $success ? 'success' : 'error'] + ($success || !$error ? [] : ['shopee_error' => $error]);
+
+        return new RedirectResponse($returnUrl . (str_contains($returnUrl, '?') ? '&' : '?') . http_build_query($query));
     }
 
     /**
@@ -149,18 +172,12 @@ class OAuthController extends AbstractController
             return $userPeople;
         }
 
-        $providerId = (int) $providerId;
-        $provider = $this->entityManager->getRepository(People::class)->find($providerId);
+        $provider = $this->entityManager->getRepository(People::class)->find((int) $providerId);
         if (!$provider instanceof People || !$userPeople) {
             return null;
         }
 
-        if ($userPeople->getId() === $provider->getId()) {
-            return $provider;
-        }
-
-        if (method_exists($this->peopleService, 'canAccessCompany')
-            && $this->peopleService->canAccessCompany($provider, $userPeople)) {
+        if ($userPeople->getId() === $provider->getId() || $this->peopleService->canAccessCompany($provider, $userPeople)) {
             return $provider;
         }
 
@@ -169,23 +186,13 @@ class OAuthController extends AbstractController
 
     private function getAuthenticatedPeople(): ?People
     {
-        $token = $this->security->getToken();
-        $user = $token?->getUser();
+        $user = $this->security->getToken()?->getUser();
         if (is_object($user) && method_exists($user, 'getPeople')) {
             $people = $user->getPeople();
+
             return $people instanceof People ? $people : null;
         }
 
         return null;
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function resolveReturnUrl(Request $request, array $payload): ?string
-    {
-        $returnUrl = $payload['return_url'] ?? $request->query->get('return_url');
-
-        return is_string($returnUrl) ? $returnUrl : null;
     }
 }

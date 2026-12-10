@@ -4,31 +4,27 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service;
 
-use ControleOnline\Entity\Config;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\ShopeeClient;
+use ControleOnline\Service\Shopee\ShopeeConnectionStore;
+use ControleOnline\Service\Shopee\ShopeeOAuthState;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Shopee multi-tenant integration foundation.
- *
- * Tokens and shop id live in Config per company. Marketplace API calls happen only here
- * (and queues/webhooks). MCP must read local Product/Inventory/Order after sync.
+ * Shopee shop connection per company: shop authorization (auth_partner), token
+ * lifecycle (4h access token, rotating 30-day refresh token) and tenant-scoped
+ * signed API calls. Tokens never leave this service and the store.
  */
 class ShopeeService
 {
-    public const APP_CONTEXT = 'Shopee';
-    private const CONFIG_ACCESS_TOKEN = 'shopee-access-token';
-    private const CONFIG_REFRESH_TOKEN = 'shopee-refresh-token';
-    private const CONFIG_SHOP_ID = 'shopee-shop-id';
-    private const CONFIG_PARTNER_ID = 'OAUTH_SHOPEE_PARTNER_ID';
-    private const CONFIG_PARTNER_KEY = 'OAUTH_SHOPEE_PARTNER_KEY';
-    private const OAUTH_CALLBACK_PATH = '/oauth/shopee/return';
+    public const APP_CONTEXT = ShopeeConnectionStore::APP_CONTEXT;
+    public const OAUTH_CALLBACK_PATH = '/oauth/shopee/return';
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly ShopeeClient $shopeeClient,
-        private readonly ConfigService $configService,
+        private readonly ShopeeConnectionStore $store,
+        private readonly ShopeeOAuthState $oauthState,
     ) {
     }
 
@@ -37,201 +33,150 @@ class ShopeeService
         return self::APP_CONTEXT;
     }
 
-    /**
-     * @return array{success:bool,authorization_url?:string,error?:string,message?:string}
-     */
-    public function buildAuthorizationPage(People $provider, string $apiBaseUrl, ?string $returnUrl = null): array
+    public function buildAuthorizationPage(People $provider, string $apiBaseUrl, ?string $returnUrl = null, ?string $appDomain = null): array
     {
-        $partnerId = $this->resolvePartnerId($provider);
-        if ($partnerId === '') {
+        $partnerId = $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_ID);
+        $partnerKey = $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_KEY);
+        if ($partnerId === '' || $partnerKey === '') {
             return [
                 'success' => false,
-                'error' => 'missing_partner_id',
-                'message' => 'Configure OAUTH_SHOPEE_PARTNER_ID (env or company config).',
+                'error' => 'missing_partner_config',
+                'message' => 'Configure OAUTH_SHOPEE_PARTNER_ID and OAUTH_SHOPEE_PARTNER_KEY.',
             ];
         }
-
-        $state = $this->encodeOAuthState([
+        $state = $this->oauthState->encode([
             'provider_id' => (int) $provider->getId(),
-            'return_url' => $this->normalizeReturnUrl($returnUrl),
-            'exp' => time() + 900,
+            'app_domain' => $appDomain,
+            'return_url' => $returnUrl,
         ]);
-        $redirectUri = rtrim($apiBaseUrl, '/') . self::OAUTH_CALLBACK_PATH;
-        $built = $this->shopeeClient->buildAuthorizationUrl($partnerId, $redirectUri, $state);
+        // Shopee appends code and shop_id to this URL, keeping our signed state.
+        $redirectUri = rtrim($apiBaseUrl, '/') . self::OAUTH_CALLBACK_PATH . '?' . http_build_query(['state' => $state]);
+        $built = $this->shopeeClient->buildAuthorizationUrl($partnerId, $partnerKey, $redirectUri);
 
-        return [
-            'success' => true,
-            'authorization_url' => $built['authorization_url'],
-            'redirect_uri' => $redirectUri,
-            'state' => $state,
-        ];
+        return ['success' => true, 'authorization_url' => $built['authorization_url'], 'redirect_uri' => $redirectUri];
     }
 
-    /**
-     * @return array{connected:bool,shop_id:?string,has_refresh_token:bool,data_source:string}
-     */
+    /** @return array<string, mixed>|null the verified state payload */
+    public function readOAuthState(string $state): ?array
+    {
+        return $this->oauthState->decode($state);
+    }
+
+    public function connectViaOAuthCode(array $statePayload, string $code, int $shopId): array
+    {
+        $returnUrl = (string) ($statePayload['return_url'] ?? '') ?: '/integrations-page';
+        $provider = $this->entityManager->find(People::class, (int) ($statePayload['provider_id'] ?? 0));
+        if (!$provider instanceof People) {
+            return ['success' => false, 'error' => 'invalid_provider', 'return_url' => $returnUrl];
+        }
+        if ($shopId <= 0 || trim($code) === '') {
+            return ['success' => false, 'error' => 'missing_code', 'return_url' => $returnUrl];
+        }
+        $owner = $this->store->findCompanyByShopId($shopId);
+        if ($owner instanceof People && (int) $owner->getId() !== (int) $provider->getId()) {
+            // One shop belongs to one company: never share it across tenants.
+            return ['success' => false, 'error' => 'shop_already_linked', 'return_url' => $returnUrl];
+        }
+        $token = $this->shopeeClient->exchangeToken(
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_ID),
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_KEY),
+            trim($code),
+            $shopId
+        );
+        $refreshToken = trim((string) ($token['refresh_token'] ?? ''));
+        if (empty($token['success']) || $refreshToken === '') {
+            $this->store->storeState($provider, ['last_error_code' => $token['error'] ?? 'token_exchange_failed']);
+
+            return ['success' => false, 'error' => 'token_exchange_failed', 'return_url' => $returnUrl];
+        }
+        $this->store->storeShopId($provider, $shopId);
+        $this->store->storeTokens($provider, (string) $token['access_token'], $refreshToken, (int) ($token['expire_in'] ?? 14400));
+        $this->store->storeState($provider, ['connected_at' => date('Y-m-d H:i:s'), 'last_error_code' => null]);
+
+        return ['success' => true, 'return_url' => $returnUrl, 'shop_id' => $shopId];
+    }
+
     public function getConnectionStatus(People $provider): array
     {
-        $access = $this->readConfigValue($provider, self::CONFIG_ACCESS_TOKEN);
-        $shopId = $this->readConfigValue($provider, self::CONFIG_SHOP_ID);
+        $state = $this->store->state($provider);
+        $shopId = $this->store->shopId($provider);
 
         return [
-            'connected' => $access !== '',
-            'shop_id' => $shopId !== '' ? $shopId : null,
-            'has_refresh_token' => $this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN) !== '',
+            'connected' => $this->store->isConnected($provider),
+            'shop_id' => $shopId > 0 ? (string) $shopId : null,
+            'connected_at' => $state['connected_at'] ?? null,
+            'last_orders_import_at' => $state['last_orders_import_at'] ?? null,
+            'last_stock_sync_at' => $state['last_stock_sync_at'] ?? null,
+            'last_error_code' => $state['last_error_code'] ?? null,
             'data_source' => 'local_config',
             'key' => 'shopee',
             'label' => 'Shopee',
         ];
     }
 
-    /**
-     * @return array{success:bool}
-     */
     public function disconnect(People $provider): array
     {
-        foreach ([self::CONFIG_ACCESS_TOKEN, self::CONFIG_REFRESH_TOKEN, self::CONFIG_SHOP_ID] as $key) {
-            $this->writeConfigValue($provider, $key, '');
-        }
+        $this->store->clearConnection($provider);
 
         return ['success' => true, 'connected' => false];
     }
 
     /**
-     * Sync entrypoint placeholder — when API is configured, pulls remote catalog into local Product.
-     *
-     * @return array{success:bool,error?:string,message?:string}
+     * Tenant-scoped signed call. The access token is refreshed when missing/expired
+     * and once more if Shopee rejects it as invalid.
      */
-    public function importProducts(People $provider, int $limit = 50): array
+    public function call(People $provider, string $method, string $path, array $options = []): array
     {
-        $status = $this->getConnectionStatus($provider);
-        if (empty($status['connected'])) {
-            return [
-                'success' => false,
-                'error' => 'not_connected',
-                'message' => 'Connect Shopee OAuth before importing products into local catalog.',
-            ];
+        if (!$this->store->isConnected($provider)) {
+            return ['success' => false, 'status' => 0, 'data' => [], 'error' => 'not_connected'];
+        }
+        $token = $this->store->cachedAccessToken($provider) ?: $this->refreshAccessToken($provider);
+        if ($token === '') {
+            return ['success' => false, 'status' => 0, 'data' => [], 'error' => 'token_refresh_failed'];
+        }
+        $result = $this->shopeeClient->request($method, $path, $this->credentials($provider, $token), $options);
+        if (in_array($result['error'] ?? '', ShopeeClient::TOKEN_ERRORS, true)) {
+            $token = $this->refreshAccessToken($provider);
+            if ($token !== '') {
+                $result = $this->shopeeClient->request($method, $path, $this->credentials($provider, $token), $options);
+            }
         }
 
-        $remote = $this->shopeeClient->listItems($provider, 0, max(1, min(100, $limit)));
-        if (!is_array($remote) || !empty($remote['_request_failed'])) {
-            return [
-                'success' => false,
-                'error' => $remote['error'] ?? 'shopee_api_not_configured',
-                'message' => $remote['message'] ?? 'Complete Shopee API client (signed requests) before product sync.',
-            ];
-        }
+        return $result;
+    }
 
+    public function store(): ShopeeConnectionStore
+    {
+        return $this->store;
+    }
+
+    private function credentials(People $provider, string $accessToken): array
+    {
         return [
-            'success' => false,
-            'error' => 'not_implemented',
-            'message' => 'Product mapping to local Product/ExtraData pending after API client is fully configured.',
+            'partner_id' => $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_ID),
+            'partner_key' => $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_KEY),
+            'access_token' => $accessToken,
+            'shop_id' => (string) $this->store->shopId($provider),
         ];
     }
 
-    public function resolveOAuthReturnUrl(string $state): string
+    private function refreshAccessToken(People $provider): string
     {
-        $payload = $this->decodeOAuthState($state);
+        $token = $this->shopeeClient->refreshToken(
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_ID),
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_KEY),
+            $this->store->refreshToken($provider),
+            $this->store->shopId($provider)
+        );
+        if (empty($token['success'])) {
+            // Expired refresh token (30 days) means the seller must authorize the shop again.
+            $this->store->storeState($provider, ['last_error_code' => $token['error'] ?? 'token_refresh_failed']);
 
-        return $this->normalizeReturnUrl($payload['return_url'] ?? null) ?: '/integrations-page';
-    }
-
-    public function resolveProviderIdFromState(string $state): ?int
-    {
-        $payload = $this->decodeOAuthState($state);
-        $id = (int) ($payload['provider_id'] ?? 0);
-
-        return $id > 0 ? $id : null;
-    }
-
-    private function resolvePartnerId(People $provider): string
-    {
-        $fromConfig = $this->readConfigValue($provider, self::CONFIG_PARTNER_ID);
-        if ($fromConfig !== '') {
-            return $fromConfig;
-        }
-
-        return trim((string) ($_ENV['OAUTH_SHOPEE_PARTNER_ID'] ?? $_SERVER['OAUTH_SHOPEE_PARTNER_ID'] ?? ''));
-    }
-
-    private function readConfigValue(People $provider, string $key): string
-    {
-        $rows = $this->entityManager->getRepository(Config::class)->findBy([
-            'people' => $provider,
-            'configKey' => $key,
-        ]);
-        if ($rows === []) {
             return '';
         }
-        $value = current($rows)->getConfigValue();
-        if (is_string($value)) {
-            return trim($value);
-        }
-        if (is_scalar($value)) {
-            return trim((string) $value);
-        }
+        $accessToken = (string) $token['access_token'];
+        $this->store->storeTokens($provider, $accessToken, trim((string) ($token['refresh_token'] ?? '')), (int) ($token['expire_in'] ?? 14400));
 
-        return '';
-    }
-
-    private function writeConfigValue(People $provider, string $key, string $value): void
-    {
-        $repo = $this->entityManager->getRepository(Config::class);
-        $rows = $repo->findBy(['people' => $provider, 'configKey' => $key]);
-        $config = $rows[0] ?? null;
-        if (!$config instanceof Config) {
-            $config = new Config();
-            $config->setPeople($provider);
-            $config->setConfigKey($key);
-            $this->entityManager->persist($config);
-        }
-        if (method_exists($config, 'setConfigValue')) {
-            $config->setConfigValue($value);
-        }
-        $this->entityManager->flush();
-    }
-
-    /**
-     * @param array<string, mixed> $payload
-     */
-    private function encodeOAuthState(array $payload): string
-    {
-        return rtrim(strtr(base64_encode(json_encode($payload, JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function decodeOAuthState(string $state): array
-    {
-        $raw = base64_decode(strtr($state, '-_', '+/'), true);
-        if ($raw === false) {
-            throw new \InvalidArgumentException('invalid_state');
-        }
-        $data = json_decode($raw, true);
-        if (!is_array($data)) {
-            throw new \InvalidArgumentException('invalid_state');
-        }
-        if (isset($data['exp']) && (int) $data['exp'] < time()) {
-            throw new \InvalidArgumentException('state_expired');
-        }
-
-        return $data;
-    }
-
-    private function normalizeReturnUrl(?string $returnUrl): string
-    {
-        $returnUrl = trim((string) $returnUrl);
-        if ($returnUrl === '') {
-            return '';
-        }
-        if (str_starts_with($returnUrl, '/')) {
-            return $returnUrl;
-        }
-        if (preg_match('#^https?://#i', $returnUrl)) {
-            return $returnUrl;
-        }
-
-        return '';
+        return $accessToken;
     }
 }
