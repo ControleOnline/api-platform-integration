@@ -32,7 +32,7 @@ class SpeechSynthesisService
     /**
      * Voices installed on api-whisper.
      *
-     * @return array{voices: list<array{id: string, label: string, language: string, quality: string}>, default: ?string}
+     * @return array{voices: list<array{id: string, label: string, language: string, quality: string, engine: string, gender: string}>, default: ?string}
      */
     public function voices(): array
     {
@@ -52,6 +52,9 @@ class SpeechSynthesisService
                     'label' => (string) ($voice['label'] ?? $voice['id']),
                     'language' => (string) ($voice['language'] ?? ''),
                     'quality' => (string) ($voice['quality'] ?? ''),
+                    // api-whisper#22: piper, edge, kokoro or gemini; male, female or "" (unknown).
+                    'engine' => (string) ($voice['engine'] ?? 'piper'),
+                    'gender' => (string) ($voice['gender'] ?? ''),
                 ];
             }
         }
