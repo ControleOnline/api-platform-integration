@@ -16,6 +16,40 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         );
     }
 
+    public function testFlexQrCodeWithTypographicQuotesResolvesToShipmentId(): void
+    {
+        self::assertSame(
+            ['type' => 'shipment', 'value' => '48813586702'],
+            MercadoLivreShipmentSummary::parseScanCode('{“id”:”48813586702”,”sender_id”:18961168,”hash_code”:null,”security_digit”:null}')
+        );
+    }
+
+    public function testFlexQrCodeWithoutQuotesResolvesToShipmentId(): void
+    {
+        self::assertSame(
+            ['type' => 'shipment', 'value' => '48813586702'],
+            MercadoLivreShipmentSummary::parseScanCode('{id:48813586702,sender_id:18961168}')
+        );
+    }
+
+    public function testFlexQrCodeWithSenderIdFirstResolvesToShipmentId(): void
+    {
+        self::assertSame(
+            ['type' => 'shipment', 'value' => '48813586702'],
+            MercadoLivreShipmentSummary::parseScanCode('{sender_id:18961168,id:48813586702,hash_code:null}')
+        );
+        self::assertSame(
+            ['type' => 'shipment', 'value' => '48813586702'],
+            MercadoLivreShipmentSummary::parseScanCode('{“sender_id”:18961168,“id”:”48813586702”}')
+        );
+    }
+
+    public function testFlexQrCodeWithoutIdIsRejected(): void
+    {
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode('{sender_id:18961168,hash_code:null}'));
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode('{“sender_id”:18961168,”t”:”lm”}'));
+    }
+
     public function testAgencyBarcodeResolvesToShipmentId(): void
     {
         self::assertSame(['type' => 'shipment', 'value' => '48817298118'], MercadoLivreShipmentSummary::parseScanCode('48817298118'));
