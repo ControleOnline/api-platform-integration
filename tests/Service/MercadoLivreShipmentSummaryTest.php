@@ -1,0 +1,65 @@
+<?php
+
+namespace ControleOnline\Integration\Tests\Service;
+
+use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
+use PHPUnit\Framework\TestCase;
+
+class MercadoLivreShipmentSummaryTest extends TestCase
+{
+    public function testFlexQrCodeResolvesToShipmentId(): void
+    {
+        self::assertSame(
+            ['type' => 'shipment', 'value' => '48840847318'],
+            MercadoLivreShipmentSummary::parseScanCode('{"id":"48840847318","t":"lm","sender_id":18961168}')
+        );
+    }
+
+    public function testAgencyBarcodeResolvesToShipmentId(): void
+    {
+        self::assertSame(['type' => 'shipment', 'value' => '48817298118'], MercadoLivreShipmentSummary::parseScanCode('48817298118'));
+        self::assertSame(['type' => 'shipment', 'value' => '48840847318'], MercadoLivreShipmentSummary::parseScanCode(' 4884084 7318 '));
+    }
+
+    public function testDanfeBarcodeResolvesToInvoiceKey(): void
+    {
+        $key = str_repeat('3', 44);
+
+        self::assertSame(['type' => 'invoice_key', 'value' => $key], MercadoLivreShipmentSummary::parseScanCode($key));
+    }
+
+    public function testUnknownCodesAreRejected(): void
+    {
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode(''));
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode('SKU-A01'));
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode('123'));
+        self::assertNull(MercadoLivreShipmentSummary::parseScanCode('{"t":"lm"}'));
+    }
+
+    public function testFullAndReturnsNeverPrintHere(): void
+    {
+        $base = ['status' => 'ready_to_ship', 'substatus' => 'ready_to_print'];
+
+        self::assertTrue(MercadoLivreShipmentSummary::isPrintable($base + ['logistic_type' => 'self_service']));
+        self::assertTrue(MercadoLivreShipmentSummary::isPrintable($base + ['logistic_type' => 'xd_drop_off']));
+        self::assertFalse(MercadoLivreShipmentSummary::isPrintable($base + ['logistic_type' => 'fulfillment']));
+        self::assertFalse(MercadoLivreShipmentSummary::isPrintable(['logistic_type' => 'self_service', 'status' => 'shipped', 'substatus' => '']));
+        self::assertTrue(MercadoLivreShipmentSummary::isPrintable(['logistic_type' => 'self_service', 'status' => 'ready_to_ship', 'substatus' => 'printed']));
+    }
+
+    public function testRemoteRefreshKeepsLocalPrintMarks(): void
+    {
+        $summary = MercadoLivreShipmentSummary::fromRemote('48817298118', [
+            'status' => 'ready_to_ship',
+            'substatus' => 'printed',
+            'logistic' => ['mode' => 'me2', 'type' => 'xd_drop_off'],
+            'lead_time' => ['estimated_handling_limit' => ['date' => '2026-12-15T15:00:00.000-03:00']],
+        ], ['printed_at' => '2026-12-15 09:00:00', 'packed_at' => null, 'invoice_key' => 'k']);
+
+        self::assertSame('xd_drop_off', $summary['logistic_type']);
+        self::assertSame('Agência', MercadoLivreShipmentSummary::modeLabel($summary));
+        self::assertSame('2026-12-15 09:00:00', $summary['printed_at']);
+        self::assertSame('k', $summary['invoice_key']);
+        self::assertSame('2026-12-15T15:00:00.000-03:00', $summary['handling_limit']);
+    }
+}

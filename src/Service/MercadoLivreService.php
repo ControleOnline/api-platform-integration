@@ -18,6 +18,7 @@ use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Entity\ProductShowcaseItem;
 use ControleOnline\Entity\ProductUnity;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationStateProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -1302,9 +1303,89 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $this->addOrderProducts($order, $payload['order_items'] ?? []);
         }
 
+        $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
+        if ($shipmentId !== '') {
+            $this->syncOrderShipment($order, $shipmentId, $provider);
+        }
+
         $this->entityManager->flush();
 
         return $order;
+    }
+
+    /**
+     * Stores the Mercado Livre shipment summary on the order, so the conference display can list the day's
+     * labels and resolve a scanned label back to its order. Keeps the local print mark across refreshes.
+     */
+    public function syncOrderShipment(Order $order, string $shipmentId, People $provider): ?array
+    {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        $remote = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+        $current = self::readOrderShipment($order);
+        $summary = MercadoLivreShipmentSummary::fromRemote($shipmentId, is_array($remote) ? $remote : null, $current);
+
+        if (empty($summary['invoice_key']) && MercadoLivreShipmentSummary::isPrintable($summary)) {
+            $summary['invoice_key'] = $this->fetchShipmentInvoiceKey($shipmentId, $provider);
+        }
+
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'shipment_id', $shipmentId, 'text', 'mercadolivre');
+        if (!empty($summary['invoice_key'])) {
+            $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'invoice_key', (string) $summary['invoice_key'], 'text', 'mercadolivre');
+        }
+
+        return $summary;
+    }
+
+    public function storeOrderShipment(Order $order, array $summary): void
+    {
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+    }
+
+    public function findOrderByShipmentId(string $shipmentId): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'shipment_id', trim($shipmentId), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    public function findOrderByInvoiceKey(string $invoiceKey): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'invoice_key', trim($invoiceKey), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    /** NF-e access key of the sale invoice the Mercado Livre invoicer issued for the shipment, when there is one. */
+    private function fetchShipmentInvoiceKey(string $shipmentId, People $provider): ?string
+    {
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return null;
+        }
+
+        $invoice = $this->mercadoLivreClient->requestApi(
+            'GET',
+            '/users/' . rawurlencode($userId) . '/invoices/shipments/' . rawurlencode($shipmentId),
+            [],
+            $provider
+        );
+        $key = preg_replace('/\D+/', '', (string) ($invoice['attributes']['invoice_key'] ?? '')) ?? '';
+
+        return strlen($key) === 44 ? $key : null;
+    }
+
+    public static function readOrderShipment(Order $order): array
+    {
+        $info = $order->getOtherInformations(true);
+        $key = MercadoLivreShipmentSummary::ORDER_KEY;
+        $value = is_object($info) && isset($info->$key) ? $info->$key : null;
+
+        return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
     }
 
     private function addOrderProducts(Order $order, mixed $items): void
