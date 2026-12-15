@@ -3,11 +3,12 @@
 namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderStatus as S;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class MercadoLivreOrderStatusTest extends TestCase
 {
-    /** @dataProvider cases */
+    #[DataProvider('cases')]
     public function testResolve(string $order, array $shipment, array $expected): void
     {
         self::assertSame($expected, S::resolve($order, $shipment));

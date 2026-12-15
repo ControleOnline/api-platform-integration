@@ -4,6 +4,7 @@ namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreStockService as S;
 use ControleOnline\Service\Marketplace\Jobs\MarketplaceJobService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class MercadoLivreStockServiceTest extends TestCase
@@ -16,7 +17,7 @@ class MercadoLivreStockServiceTest extends TestCase
         }
     }
 
-    /** @dataProvider moves */
+    #[DataProvider('moves')]
     public function testDecideMove(string $status, int $inventory, int $out, bool $restored, ?string $expected): void
     {
         self::assertSame($expected, S::decideMove($status, $inventory, $out, $restored));

@@ -31,16 +31,16 @@ abstract class AbstractMarketplaceJobProcessor implements ImportProcessorInterfa
         try {
             $result = $this->run($company, MarketplaceJobService::params($import), $import);
         } catch (\Throwable $exception) {
-            $this->store($import, ['error' => $exception->getMessage(), 'started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)]);
+            $this->store($import, ['error' => $exception->getMessage(), 'started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)], 'error');
             throw $exception;
         }
 
         if (($result['success'] ?? true) === false) {
-            $this->store($import, $result + ['started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)]);
+            $this->store($import, $result + ['started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)], 'error');
             throw new \RuntimeException((string) ($result['error'] ?? 'job_failed'));
         }
 
-        $this->store($import, $result + ['started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)]);
+        $this->store($import, $result + ['started_at' => $startedAt, 'finished_at' => date(DATE_ATOM)], 'done');
     }
 
     public function getExampleCsv(): array
@@ -48,7 +48,7 @@ abstract class AbstractMarketplaceJobProcessor implements ImportProcessorInterfa
         return [];
     }
 
-    private function store(Import $import, array $result): void
+    private function store(Import $import, array $result, string $state): void
     {
         if (!$this->entityManager->isOpen()) {
             return;
@@ -58,6 +58,8 @@ abstract class AbstractMarketplaceJobProcessor implements ImportProcessorInterfa
             return;
         }
         $import->setFeedback((string) json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR));
+        // The exact status (#186): the imports worker's own "done" may resolve to "processing" in this tenant.
+        $import->setStatus(MarketplaceJobService::exactStatus($this->entityManager, 'pending', $state));
         $this->entityManager->persist($import);
         $this->entityManager->flush();
     }
