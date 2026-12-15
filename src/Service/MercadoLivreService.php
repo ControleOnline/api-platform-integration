@@ -835,8 +835,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             self::APP_CONTEXT,
             'Product',
             (int) $product->getId(),
-            'id',
-            'mercadolivre'
+            'id'
         ) ?? ''));
         if ($remoteId !== '') {
             return $remoteId;
@@ -846,8 +845,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             self::APP_CONTEXT,
             'Product',
             (int) $product->getId(),
-            'code',
-            'mercadolivre'
+            'code'
         ) ?? ''));
         return $code;
     }
@@ -882,8 +880,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             self::APP_CONTEXT,
             'Product',
             (int) $product->getId(),
-            'available_quantity',
-            'mercadolivre'
+            'available_quantity'
         ) ?? ''));
         if ($fromExtra !== '' && is_numeric($fromExtra)) {
             return max(0, (int) $fromExtra);
