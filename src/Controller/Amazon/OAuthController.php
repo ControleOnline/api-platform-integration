@@ -6,10 +6,12 @@ namespace ControleOnline\Controller\Amazon;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\AmazonSpService;
+use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\PeopleService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -23,6 +25,7 @@ class OAuthController extends AbstractController
         private readonly Security $security,
         private readonly PeopleService $peopleService,
         private readonly AmazonSpService $amazonSpService,
+        private readonly DatabaseSwitchService $databaseSwitchService,
     ) {
     }
 
@@ -38,10 +41,38 @@ class OAuthController extends AbstractController
         $result = $this->amazonSpService->buildAuthorizationPage(
             $provider,
             $request->getSchemeAndHttpHost(),
-            is_string($payload['return_url'] ?? null) ? $payload['return_url'] : null
+            is_string($payload['return_url'] ?? null) ? $payload['return_url'] : null,
+            (string) ($payload['app_domain'] ?? $request->headers->get('app-domain', ''))
         );
 
         return new JsonResponse($result, !empty($result['success']) ? 200 : 400);
+    }
+
+    /** Seller Central redirects here with state, selling_partner_id and spapi_oauth_code. */
+    #[Route('/oauth/amazon/return', name: 'integrations_amazon_oauth_callback', methods: ['GET'])]
+    public function callback(Request $request): RedirectResponse
+    {
+        $state = $this->amazonSpService->readOAuthState((string) $request->query->get('state', ''));
+        if ($state === null) {
+            return $this->redirectWithStatus('/integrations-page', false, 'invalid_state');
+        }
+        $returnUrl = $this->safeReturnUrl((string) ($state['return_url'] ?? ''), (string) ($state['app_domain'] ?? ''));
+        try {
+            $appDomain = trim((string) ($state['app_domain'] ?? ''));
+            if ($appDomain !== '') {
+                $this->databaseSwitchService->switchDatabaseByDomain($appDomain);
+            }
+        } catch (\Throwable) {
+            return $this->redirectWithStatus('/integrations-page', false, 'invalid_app_domain');
+        }
+        $code = trim((string) $request->query->get('spapi_oauth_code', ''));
+        $sellerId = trim((string) $request->query->get('selling_partner_id', ''));
+        if ($code === '' || $sellerId === '') {
+            return $this->redirectWithStatus($returnUrl, false, 'missing_code');
+        }
+        $result = $this->amazonSpService->connectViaOAuthCode($state, $code, $sellerId);
+
+        return $this->redirectWithStatus($returnUrl, !empty($result['success']), $result['error'] ?? null);
     }
 
     #[Route('/integrations/amazon/status', name: 'integrations_amazon_status', methods: ['GET', 'POST'])]
@@ -70,6 +101,24 @@ class OAuthController extends AbstractController
         return new JsonResponse($this->amazonSpService->disconnect($provider));
     }
 
+    /** Only relative paths or the tenant app domain are valid targets (no open redirect). */
+    private function safeReturnUrl(string $returnUrl, string $appDomain): string
+    {
+        if ($returnUrl !== '' && str_starts_with($returnUrl, '/') && !str_starts_with($returnUrl, '//')) {
+            return $returnUrl;
+        }
+        $host = strtolower((string) parse_url($returnUrl, PHP_URL_HOST));
+
+        return $host !== '' && $host === strtolower(trim($appDomain)) ? $returnUrl : '/integrations-page';
+    }
+
+    private function redirectWithStatus(string $returnUrl, bool $success, ?string $error): RedirectResponse
+    {
+        $query = ['amazon_oauth' => $success ? 'success' : 'error'] + ($success || !$error ? [] : ['amazon_error' => $error]);
+
+        return new RedirectResponse($returnUrl . (str_contains($returnUrl, '?') ? '&' : '?') . http_build_query($query));
+    }
+
     private function jsonBody(Request $request): array
     {
         $data = json_decode($request->getContent() ?: '[]', true);
@@ -92,10 +141,7 @@ class OAuthController extends AbstractController
         if (!$provider instanceof People) {
             return null;
         }
-        if ($provider->getId() === $userPeople->getId()) {
-            return $provider;
-        }
-        if (method_exists($this->peopleService, 'canAccessCompany') && $this->peopleService->canAccessCompany($provider, $userPeople)) {
+        if ($provider->getId() === $userPeople->getId() || $this->peopleService->canAccessCompany($provider, $userPeople)) {
             return $provider;
         }
 

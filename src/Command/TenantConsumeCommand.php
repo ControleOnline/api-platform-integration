@@ -89,6 +89,8 @@ class TenantConsumeCommand extends DefaultCommand
                     continue;
                 }
 
+                $cycleStart = microtime(true);
+                $consumed = 0;
                 foreach ($tenants as $tenant) {
                     $domain = trim((string) ($tenant['app_host'] ?? ''));
                     if ($domain === '') {
@@ -100,6 +102,12 @@ class TenantConsumeCommand extends DefaultCommand
                         $_SERVER['APP_DOMAIN'] = $domain;
                         putenv('APP_DOMAIN=' . $domain);
                         $this->databaseSwitchService->switchDatabaseByDomain($domain);
+                        // Only tenants with something to do get a Messenger slice: a new WhatsApp message no
+                        // longer waits for every other tenant's empty slice (api-community#512).
+                        if (!$this->hasPendingMessages()) {
+                            continue;
+                        }
+                        $consumed++;
                         $this->runCommand($domain);
                     } catch (\Throwable $exception) {
                         // One tenant with invalid credentials or an unavailable
@@ -117,6 +125,14 @@ class TenantConsumeCommand extends DefaultCommand
                         }
                     }
                 }
+                $seconds = microtime(true) - $cycleStart;
+                if ($seconds > 10) {
+                    $this->addLog(sprintf('[tenant:messenger:consume] Ciclo de %.1f s (%d tenants, %d com mensagens).', $seconds, count($tenants), $consumed));
+                }
+                if ($consumed === 0) {
+                    // Nothing anywhere: a short pause instead of a busy loop of queries.
+                    usleep(500000);
+                }
             }
         } finally {
             if ($rotationLock->isAcquired()) {
@@ -125,6 +141,25 @@ class TenantConsumeCommand extends DefaultCommand
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * Whether the current tenant's Doctrine transport has a message to handle now: never delivered and due
+     * (DelayStamp sets available_at), or delivered long ago by a worker that died (redelivered by Messenger).
+     * When the check itself fails (another transport or table), the tenant is consumed as before.
+     */
+    private function hasPendingMessages(): bool
+    {
+        try {
+            return (bool) $this->entityManager->getConnection()->fetchOne(
+                'SELECT 1 FROM messenger_messages
+                 WHERE (delivered_at IS NULL AND available_at <= UTC_TIMESTAMP())
+                    OR delivered_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR)
+                 LIMIT 1'
+            );
+        } catch (\Throwable) {
+            return true;
+        }
     }
 
     /** Changes on every composer install/update of the API (vendor/composer/installed.json). */

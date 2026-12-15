@@ -425,6 +425,39 @@ class IntegrationServiceTest extends TestCase
         );
     }
 
+    /** #131: McpChat runs left in processing by a dead process go back to open, counting a retry. */
+    public function testReopenStaleProcessingReopensOnlyTheGivenQueuesWithRetriesLeft(): void
+    {
+        $processing = $this->createStub(Status::class);
+        $processing->method('getId')->willReturn(7);
+        $open = $this->createStub(Status::class);
+        $open->method('getId')->willReturn(1);
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturnCallback(
+            static fn (string $status, string $real) => $real === 'processing' ? $processing : $open
+        );
+
+        $captured = [];
+        $connection = $this->createMock(Connection::class);
+        $connection->expects(self::once())->method('executeStatement')->willReturnCallback(
+            function (string $sql, array $params) use (&$captured): int {
+                $captured = [$sql, $params];
+
+                return 2;
+            }
+        );
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('getConnection')->willReturn($connection);
+        $entityManager->method('isOpen')->willReturn(true);
+
+        $reopened = $this->buildService($entityManager, $statusService)->reopenStaleProcessing(['McpChat'], 900);
+
+        self::assertSame(2, $reopened);
+        self::assertStringContainsString('retry = retry + 1', $captured[0]);
+        self::assertStringContainsString('INTERVAL 900 SECOND', $captured[0]);
+        self::assertSame([1, 7, 'McpChat', 3], $captured[1]);
+    }
+
     private function buildService(
         EntityManagerInterface $entityManager,
         StatusService $statusService,
