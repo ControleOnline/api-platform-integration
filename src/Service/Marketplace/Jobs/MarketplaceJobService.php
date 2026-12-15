@@ -19,7 +19,9 @@ class MarketplaceJobService
 {
     /** Job types of each integration screen. */
     public const TYPES = [
-        'mercadolivre' => ['ml_stock_preview', 'ml_stock_load', 'ml_orders_backfill'],
+        'mercadolivre' => ['ml_stock_preview', 'ml_stock_load', 'ml_orders_backfill', 'ml_finance_sync'],
+        // Estimated purchases / real costs (api-platform-products#32, api-platform-integration#183).
+        'products' => ['estimated_costs_generate', 'estimated_costs_apply'],
         'ifood' => ['ifood_menu_sync', 'ifood_menu_import'],
     ];
 

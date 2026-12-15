@@ -140,6 +140,7 @@ class MercadoLivreOrderFinanceService
             ]);
             $this->entityManager->flush();
             $this->markOrderSynced($order, $breakdown['reconciliation']);
+            $this->recomputeWalletBalance($provider);
             $connection->commit();
         } catch (\Throwable $exception) {
             if ($connection->isTransactionActive()) {
@@ -194,6 +195,7 @@ class MercadoLivreOrderFinanceService
                     'billing_period_amount' => $period['amount'] ?? null,
                 ]);
                 $this->entityManager->flush();
+                $this->recomputeWalletBalance($provider);
                 $connection->commit();
             } catch (\Throwable $exception) {
                 if ($connection->isTransactionActive()) {
@@ -228,6 +230,7 @@ class MercadoLivreOrderFinanceService
                 }
             }
             $this->entityManager->flush();
+            $this->recomputeWalletBalance($provider);
             $connection->executeStatement(
                 "UPDATE orders SET other_informations = IF(JSON_VALID(other_informations), JSON_REMOVE(other_informations, '$.MercadoLivreFinance'), other_informations), alter_date = alter_date
                   WHERE provider_id = :company AND app = :app AND JSON_VALID(other_informations)
@@ -319,8 +322,6 @@ class MercadoLivreOrderFinanceService
         $counterparty = $this->counterparty($entry['counterparty'], $order);
         $isReceivable = $entry['kind'] === 'receivable';
         $isNew = !$invoice instanceof Invoice;
-        $previousMeta = $isNew ? [] : $this->readMeta($invoice);
-        $previousApplied = (float) ($previousMeta['wallet_applied'] ?? 0);
 
         if ($isNew) {
             $invoice = new Invoice();
@@ -346,7 +347,6 @@ class MercadoLivreOrderFinanceService
 
         // The wallet carries only what actually moved: paid entries.
         $applied = $entry['paid'] ? $entry['amount'] : 0.0;
-        $this->adjustWallet($wallet, $isReceivable ? $applied - $previousApplied : $previousApplied - $applied);
 
         $info = $isNew ? [] : $this->readAllInformations($invoice);
         $info[self::META_KEY] = array_merge($extraMeta, $entry['meta'], [
@@ -379,29 +379,29 @@ class MercadoLivreOrderFinanceService
 
     private function removeInvoice(Invoice $invoice): void
     {
-        $meta = $this->readMeta($invoice);
-        $applied = (float) ($meta['wallet_applied'] ?? 0);
-        if ($applied !== 0.0) {
-            if ($invoice->getDestinationWallet() instanceof Wallet) {
-                $this->adjustWallet($invoice->getDestinationWallet(), -$applied);
-            } elseif ($invoice->getSourceWallet() instanceof Wallet) {
-                $this->adjustWallet($invoice->getSourceWallet(), $applied);
-            }
-        }
         foreach ($this->entityManager->getRepository(OrderInvoice::class)->findBy(['invoice' => $invoice]) as $link) {
             $this->entityManager->remove($link);
         }
         $this->entityManager->remove($invoice);
     }
 
-    private function adjustWallet(Wallet $wallet, float $delta): void
+    /**
+     * wallet.balance is an integer column in the tenants: adding each entry would lose the cents every time.
+     * The Mercado Pago wallet only moves through these entries, so its balance is the sum of the paid ones.
+     */
+    public function recomputeWalletBalance(People $company): void
     {
-        $delta = round($delta, 2);
-        if ($delta === 0.0) {
-            return;
-        }
-        $wallet->setBalance(round((float) $wallet->getBalance() + $delta, 2));
-        $this->entityManager->persist($wallet);
+        $wallet = $this->wallet($company);
+        $connection = $this->connection();
+        $balance = (float) $connection->fetchOne(
+            "SELECT COALESCE(SUM(CASE WHEN i.destination_wallet_id = :wallet THEN i.price ELSE 0 END), 0)
+                  - COALESCE(SUM(CASE WHEN i.source_wallet_id = :wallet THEN i.price ELSE 0 END), 0)
+               FROM invoice i INNER JOIN status s ON s.id = i.status_id
+              WHERE (i.destination_wallet_id = :wallet OR i.source_wallet_id = :wallet) AND s.real_status = 'closed'",
+            ['wallet' => $wallet->getId()]
+        );
+        $connection->executeStatement('UPDATE wallet SET balance = :balance WHERE id = :wallet', ['balance' => (int) round($balance), 'wallet' => $wallet->getId()]);
+        $wallet->setBalance((int) round($balance));
     }
 
     /** @return array<string, Invoice> */
