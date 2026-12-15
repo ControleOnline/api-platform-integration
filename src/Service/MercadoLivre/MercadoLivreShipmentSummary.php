@@ -76,11 +76,21 @@ final class MercadoLivreShipmentSummary
             return null;
         }
 
-        if ($code[0] === '{') {
-            $decoded = json_decode($code, true);
+        // Leitores USB em modo teclado (ABNT2/US trocado) e colagens em editores de texto
+        // trocam aspas retas por tipográficas ou omitem aspas, chaves e dois-pontos.
+        if ($code[0] === '{' || preg_match('/(?<![a-z_])(?:shipment_)?id(?![a-z_])/i', $code)) {
+            $normalized = self::normalizeQuotes($code);
+            $decoded = json_decode($normalized, true);
             $id = is_array($decoded) ? trim((string) ($decoded['id'] ?? $decoded['shipment_id'] ?? '')) : '';
+            if (ctype_digit($id)) {
+                return ['type' => 'shipment', 'value' => $id];
+            }
 
-            return ctype_digit($id) ? ['type' => 'shipment', 'value' => $id] : null;
+            if (preg_match('/(?<![a-z_])(?:shipment_)?id[^0-9a-z]{0,12}(\d{8,14})(?!\d)/i', $normalized, $match)) {
+                return ['type' => 'shipment', 'value' => $match[1]];
+            }
+
+            return null;
         }
 
         $digits = preg_replace('/\D+/', '', $code) ?? '';
@@ -93,5 +103,14 @@ final class MercadoLivreShipmentSummary
         }
 
         return null;
+    }
+
+    private static function normalizeQuotes(string $code): string
+    {
+        return str_replace(
+            ["\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{2033}", "\u{2036}", "\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}", "\u{2032}", "\u{2035}", "\u{00AB}", "\u{00BB}", "\u{00B4}", "\u{FF02}", "\u{FF07}", "'", '`'],
+            '"',
+            $code
+        );
     }
 }
