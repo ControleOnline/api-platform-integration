@@ -1,0 +1,516 @@
+<?php
+
+namespace ControleOnline\Service\MercadoLivre;
+
+use ControleOnline\Entity\Inventory;
+use ControleOnline\Entity\Module;
+use ControleOnline\Entity\Order;
+use ControleOnline\Entity\OrderProduct;
+use ControleOnline\Entity\People;
+use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\ConfigService;
+use ControleOnline\Service\ExtraDataService;
+use ControleOnline\Service\FileService;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+
+/**
+ * Mercado Livre stock in the ERP (api-platform-integration#175).
+ *
+ * - The company links its ERP warehouses to the ML stock types: "own" (listings that are not Full: Flex, agency,
+ *   collection) and "fulfillment" (Full, kept in the ML warehouses).
+ * - The initial load reads the quantities from ML and writes them in those warehouses. It can be run again from
+ *   the integration screen and every run becomes the new mark: only sales created after it move stock.
+ * - From then on each ML sale takes the stock out of the warehouse of its logistic type, once per order item,
+ *   and a cancellation or return puts it back in the same warehouse.
+ * - While "marketplace-stock-master" is "mercadolivre" (default) the ERP never sends stock to ML.
+ */
+class MercadoLivreStockService
+{
+    public const CONFIG_INVENTORIES = 'mercado-livre-stock-inventories';
+    public const CONFIG_LOAD = 'mercado-livre-stock-load';
+    public const CONFIG_SNAPSHOT = 'mercado-livre-stock-snapshot';
+    public const CONFIG_STOCK_MASTER = 'marketplace-stock-master';
+    public const MASTER_MARKETPLACE = 'mercadolivre';
+    public const MASTER_ERP = 'erp';
+
+    private const CONTEXT = 'MercadoLivre';
+    private const MULTIGET_SIZE = 20;
+    private const OWN_INVENTORY_NAME = 'Galpão';
+    private const FULL_INVENTORY_NAME = 'Full Mercado Livre';
+    private const FIELD_OUT = 'stock_out_inventory';
+    private const FIELD_RESTORED = 'stock_restored';
+
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly MercadoLivreClient $client,
+        private readonly ConfigService $configService,
+        private readonly ExtraDataService $extraDataService,
+        private readonly FileService $fileService,
+    ) {}
+
+    /** Warehouses of the company, the current link and the last load, for the integration screen. */
+    public function getSetup(People $company): array
+    {
+        return [
+            'inventories' => $this->listInventories($company),
+            'mapping' => $this->getMapping($company),
+            'last_load' => $this->getLastLoad($company),
+            'stock_master' => $this->getStockMaster($company),
+        ];
+    }
+
+    /**
+     * @param array{own_inventory_id?: mixed, fulfillment_inventory_id?: mixed, create_own?: mixed, create_fulfillment?: mixed} $payload
+     */
+    public function saveMapping(People $company, array $payload): array
+    {
+        $own = $this->truthy($payload['create_own'] ?? false)
+            ? $this->createInventory($company, self::OWN_INVENTORY_NAME, 'sales')
+            : $this->companyInventoryId($company, $payload['own_inventory_id'] ?? null);
+        $full = $this->truthy($payload['create_fulfillment'] ?? false)
+            ? $this->createInventory($company, self::FULL_INVENTORY_NAME, 'fulfillment')
+            : $this->companyInventoryId($company, $payload['fulfillment_inventory_id'] ?? null);
+
+        if ($own === null || $full === null) {
+            return ['success' => false, 'error' => 'invalid_inventory'];
+        }
+        if ($own === $full) {
+            return ['success' => false, 'error' => 'same_inventory'];
+        }
+
+        $this->writeConfig($company, self::CONFIG_INVENTORIES, ['own' => $own, 'fulfillment' => $full]);
+
+        return ['success' => true] + $this->getSetup($company);
+    }
+
+    /** What a load would change, without writing anything. */
+    public function preview(People $company): array
+    {
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return ['success' => false, 'error' => 'missing_mapping'];
+        }
+
+        $rows = $this->buildRows($company, $mapping);
+        if (isset($rows['error'])) {
+            return ['success' => false, 'error' => $rows['error']];
+        }
+
+        return ['success' => true, 'mapping' => $mapping, 'unlinked_listings' => $this->countUnlinkedListings($company, count($rows))]
+            + $this->summarize($rows);
+    }
+
+    /** Writes the ML quantities in the linked warehouses and makes now the mark for the sales stock moves. */
+    public function apply(People $company, ?People $by = null): array
+    {
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return ['success' => false, 'error' => 'missing_mapping'];
+        }
+
+        $rows = $this->buildRows($company, $mapping);
+        if (isset($rows['error'])) {
+            return ['success' => false, 'error' => $rows['error']];
+        }
+
+        // Snapshot of the ERP quantities before the load (product, listing, warehouse, ERP before, ML), kept as a
+        // file of the company; the config points to the last one.
+        $loadedAt = date('Y-m-d H:i:s');
+        $snapshot = (string) json_encode([
+            'taken_at' => $loadedAt,
+            'columns' => ['product_id', 'item_id', 'inventory_id', 'erp_quantity_before', 'ml_quantity'],
+            'rows' => array_map(static fn (array $r): array => [
+                $r['product_id'], $r['item_id'], $r['inventory_id'], $r['erp_quantity'], $r['ml_quantity'],
+            ], $rows),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $snapshotFile = $this->fileService->addFile($company, $snapshot, 'import', 'ml-stock-snapshot-' . date('YmdHis') . '.json', 'text', 'json');
+        $this->writeConfig($company, self::CONFIG_SNAPSHOT, ['taken_at' => $loadedAt, 'file_id' => $snapshotFile->getId()]);
+
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            foreach ($rows as $row) {
+                $connection->executeStatement(
+                    'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum, external_stock)
+                     VALUES (:inventory, :product, :quantity, 0, 0, 0, 0, 0, :external)
+                     ON DUPLICATE KEY UPDATE available = VALUES(available), external_stock = COALESCE(VALUES(external_stock), external_stock)',
+                    [
+                        'inventory' => $row['inventory_id'],
+                        'product' => $row['product_id'],
+                        'quantity' => $row['ml_quantity'],
+                        'external' => $row['type'] === 'fulfillment' ? $row['ml_quantity'] : null,
+                    ]
+                );
+            }
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+
+        $summary = $this->summarize($rows);
+        $this->writeConfig($company, self::CONFIG_LOAD, [
+            'loaded_at' => $loadedAt,
+            'by_people_id' => $by?->getId(),
+            'by_name' => $by?->getName(),
+            'products' => $summary['products'],
+            'changed' => $summary['changed'],
+            'units' => $summary['units'],
+            'snapshot_file_id' => $snapshotFile->getId(),
+        ]);
+
+        return ['success' => true, 'loaded_at' => $loadedAt, 'snapshot_file_id' => $snapshotFile->getId()] + $summary;
+    }
+
+    /**
+     * Stock move of one ML order (called on every import, webhook and reconciliation; idempotent): sets the
+     * warehouse of each item by logistic type, takes the stock out once when the order is sold after the last
+     * load, and puts it back in the same warehouse once when the order is cancelled or returned.
+     */
+    public function applyOrderStock(Order $order, array $shipment): void
+    {
+        $company = $order->getProvider();
+        if (!$company instanceof People) {
+            return;
+        }
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return;
+        }
+
+        $type = self::warehouseKind($shipment['logistic_type'] ?? null);
+        $inventoryId = (int) $mapping[$type];
+        $loadedAt = strtotime((string) ($this->getLastLoad($company)['loaded_at'] ?? '')) ?: null;
+        $orderDate = $order->getOrderDate() instanceof \DateTimeInterface ? $order->getOrderDate()->getTimestamp() : null;
+        $realStatus = strtolower((string) $order->getStatus()?->getRealStatus());
+        $counts = $loadedAt !== null && $orderDate !== null && $orderDate >= $loadedAt;
+
+        foreach ($order->getOrderProducts() as $orderProduct) {
+            if (!$orderProduct instanceof OrderProduct || !$orderProduct->getId()) {
+                continue;
+            }
+            $id = (int) $orderProduct->getId();
+            $out = (int) ($this->extraValue($id, self::FIELD_OUT) ?? 0);
+
+            if ($out === 0 && (int) ($orderProduct->getOutInventory()?->getId() ?? 0) !== $inventoryId) {
+                $inventory = $this->entityManager->find(Inventory::class, $inventoryId);
+                if ($inventory instanceof Inventory) {
+                    $orderProduct->setOutInventory($inventory);
+                }
+            }
+
+            if (!$counts || $orderProduct->getProduct() === null) {
+                continue;
+            }
+
+            $quantity = (float) $orderProduct->getQuantity();
+            $productId = (int) $orderProduct->getProduct()->getId();
+            $restored = $out !== 0 && $this->extraValue($id, self::FIELD_RESTORED) !== null;
+            $move = self::decideMove($realStatus, $inventoryId, $out, $restored);
+            if ($move === 'out') {
+                $this->moveStock($inventoryId, $productId, -$quantity);
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'OrderProduct', $id, self::FIELD_OUT, (string) $inventoryId, 'text', 'mercadolivre');
+            } elseif ($move === 'restore') {
+                $this->moveStock($out, $productId, $quantity);
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'OrderProduct', $id, self::FIELD_RESTORED, date('c'), 'text', 'mercadolivre');
+            }
+        }
+
+        $this->entityManager->flush();
+    }
+
+    /** Warehouse kind of an ML shipment: Full (fulfillment) or the own warehouse (Flex, agency, collection...). */
+    public static function warehouseKind(?string $logisticType): string
+    {
+        return strtolower(trim((string) $logisticType)) === 'fulfillment' ? 'fulfillment' : 'own';
+    }
+
+    /**
+     * Stock move of one order item after the load mark: "out" once when sold (open/closed), "restore" once, in
+     * the warehouse it left, when the order is cancelled or returned; null otherwise.
+     *
+     * @param int $out warehouse the item already left (0 = not taken out yet)
+     */
+    public static function decideMove(string $realStatus, int $inventoryId, int $out, bool $restored): ?string
+    {
+        $realStatus = strtolower($realStatus);
+        if ($out === 0) {
+            return $inventoryId > 0 && in_array($realStatus, ['open', 'closed'], true) ? 'out' : null;
+        }
+
+        return $realStatus === 'canceled' && !$restored ? 'restore' : null;
+    }
+
+    /** ERP → ML stock pushes are allowed only after the company switches the master to "erp". */
+    public function canPushToMarketplace(People $company): bool
+    {
+        return $this->getStockMaster($company) === self::MASTER_ERP;
+    }
+
+    public function getStockMaster(People $company): string
+    {
+        $value = strtolower(trim((string) ($this->configService->getConfig($company, self::CONFIG_STOCK_MASTER) ?? '')));
+        $value = trim($value, '"');
+
+        return $value === self::MASTER_ERP ? self::MASTER_ERP : self::MASTER_MARKETPLACE;
+    }
+
+    /** @return array{own: int, fulfillment: int}|null */
+    public function getMapping(People $company): ?array
+    {
+        $value = $this->configService->getConfig($company, self::CONFIG_INVENTORIES, true);
+        if (!is_array($value) || (int) ($value['own'] ?? 0) <= 0 || (int) ($value['fulfillment'] ?? 0) <= 0) {
+            return null;
+        }
+
+        return ['own' => (int) $value['own'], 'fulfillment' => (int) $value['fulfillment']];
+    }
+
+    public function getLastLoad(People $company): ?array
+    {
+        $value = $this->configService->getConfig($company, self::CONFIG_LOAD, true);
+
+        return is_array($value) ? $value : null;
+    }
+
+    /** @return list<array{product_id:int,product:string,sku:?string,item_id:string,type:string,inventory_id:int,erp_quantity:float,ml_quantity:int,status:?string}>|array{error:string} */
+    private function buildRows(People $company, array $mapping): array
+    {
+        $connection = $this->connection();
+        $linked = $connection->fetchAllAssociative(
+            "SELECT p.id AS product_id, p.product, p.sku, de.data_value AS item_id
+               FROM extra_data de
+               JOIN extra_fields ef ON ef.id = de.extra_fields_id
+               JOIN product p ON p.id = de.entity_id
+              WHERE ef.context = :context AND ef.field_name = 'id' AND de.entity_name = 'Product' AND p.company_id = :company
+              ORDER BY p.id",
+            ['context' => self::CONTEXT, 'company' => (int) $company->getId()]
+        );
+
+        $items = [];
+        foreach (array_chunk(array_values(array_unique(array_column($linked, 'item_id'))), self::MULTIGET_SIZE) as $chunk) {
+            $response = $this->fetchItems($chunk, $company);
+            if ($response === null) {
+                return ['error' => 'items_request_failed'];
+            }
+            foreach ($response as $entry) {
+                $body = is_array($entry['body'] ?? null) ? $entry['body'] : null;
+                if ((int) ($entry['code'] ?? 0) === 200 && $body !== null && isset($body['id'])) {
+                    $items[(string) $body['id']] = $body;
+                }
+            }
+        }
+
+        $current = [];
+        foreach ($connection->fetchAllAssociative(
+            'SELECT inventory_id, product_id, available FROM product_inventory WHERE inventory_id IN (:own, :full)',
+            ['own' => $mapping['own'], 'full' => $mapping['fulfillment']]
+        ) as $row) {
+            $current[$row['inventory_id'] . ':' . $row['product_id']] = (float) $row['available'];
+        }
+
+        $rows = [];
+        foreach ($linked as $link) {
+            $item = $items[(string) $link['item_id']] ?? null;
+            if ($item === null) {
+                continue;
+            }
+            $type = self::warehouseKind($item['shipping']['logistic_type'] ?? null);
+            $inventoryId = $mapping[$type];
+            $rows[] = [
+                'product_id' => (int) $link['product_id'],
+                'product' => (string) $link['product'],
+                'sku' => $link['sku'],
+                'item_id' => (string) $link['item_id'],
+                'type' => $type,
+                'inventory_id' => $inventoryId,
+                'erp_quantity' => $current[$inventoryId . ':' . $link['product_id']] ?? 0.0,
+                'ml_quantity' => $type === 'fulfillment' ? $this->fulfillmentQuantity($item, $company) : max(0, (int) ($item['available_quantity'] ?? 0)),
+                'variations' => is_array($item['variations'] ?? null) ? count($item['variations']) : 0,
+                'status' => $item['status'] ?? null,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Multiget of up to 20 listings. ML answers it with an intermittent 403 under load, so it is retried and,
+     * if it keeps failing, the listings are read one by one.
+     */
+    private function fetchItems(array $ids, People $company): ?array
+    {
+        $path = '/items?ids=' . implode(',', array_map('rawurlencode', $ids))
+            . '&attributes=id,status,available_quantity,inventory_id,shipping,variations';
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $response = $this->client->requestApi('GET', $path, [], $company);
+            if (is_array($response) && array_is_list($response)) {
+                return $response;
+            }
+            usleep(500000 * ($attempt + 1));
+        }
+
+        $entries = [];
+        foreach ($ids as $id) {
+            $item = $this->client->getItem((string) $id, $company);
+            if (!is_array($item)) {
+                return null;
+            }
+            $entries[] = ['code' => 200, 'body' => $item];
+        }
+
+        return $entries;
+    }
+
+    /** Available units in the ML warehouses: /inventories/{id}/stock/fulfillment of the listing (or of each variation). */
+    private function fulfillmentQuantity(array $item, People $company): int
+    {
+        $inventoryIds = [];
+        foreach (is_array($item['variations'] ?? null) ? $item['variations'] : [] as $variation) {
+            if (!empty($variation['inventory_id'])) {
+                $inventoryIds[] = (string) $variation['inventory_id'];
+            }
+        }
+        if ($inventoryIds === [] && !empty($item['inventory_id'])) {
+            $inventoryIds[] = (string) $item['inventory_id'];
+        }
+        if ($inventoryIds === []) {
+            return max(0, (int) ($item['available_quantity'] ?? 0));
+        }
+
+        $total = 0;
+        foreach (array_unique($inventoryIds) as $inventoryId) {
+            $stock = $this->client->requestApi('GET', '/inventories/' . rawurlencode($inventoryId) . '/stock/fulfillment', [], $company);
+            if (!is_array($stock) || !isset($stock['available_quantity'])) {
+                return max(0, (int) ($item['available_quantity'] ?? 0));
+            }
+            $total += max(0, (int) $stock['available_quantity']);
+        }
+
+        return $total;
+    }
+
+    private function summarize(array $rows): array
+    {
+        $changed = array_values(array_filter($rows, static fn (array $r): bool => (float) $r['erp_quantity'] !== (float) $r['ml_quantity']));
+        $units = ['own' => 0, 'fulfillment' => 0];
+        $products = ['own' => 0, 'fulfillment' => 0];
+        foreach ($rows as $row) {
+            $units[$row['type']] += $row['ml_quantity'];
+            $products[$row['type']]++;
+        }
+
+        return [
+            'products' => $products,
+            'units' => $units,
+            'changed' => count($changed),
+            'with_variations' => count(array_filter($rows, static fn (array $r): bool => $r['variations'] > 0)),
+            'changes' => array_map(static fn (array $r): array => [
+                'product_id' => $r['product_id'],
+                'product' => $r['product'],
+                'sku' => $r['sku'],
+                'item_id' => $r['item_id'],
+                'type' => $r['type'],
+                'erp_quantity' => $r['erp_quantity'],
+                'ml_quantity' => $r['ml_quantity'],
+            ], $changed),
+        ];
+    }
+
+    /** Listings of the seller in ML (all statuses) that have no product linked in the ERP. */
+    private function countUnlinkedListings(People $company, int $linked): ?int
+    {
+        $sellerId = trim((string) ($this->configService->getConfig($company, 'mercado-livre-user-id') ?? ''), "\" \n");
+        if ($sellerId === '') {
+            return null;
+        }
+        $response = $this->client->requestApi('GET', '/users/' . rawurlencode($sellerId) . '/items/search?limit=1', [], $company);
+        if (!is_array($response) || !isset($response['paging']['total'])) {
+            return null;
+        }
+
+        return max(0, (int) $response['paging']['total'] - $linked);
+    }
+
+    private function moveStock(int $inventoryId, int $productId, float $delta): void
+    {
+        $this->connection()->executeStatement(
+            'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
+             VALUES (:inventory, :product, :delta, 0, 0, 0, 0, 0)
+             ON DUPLICATE KEY UPDATE available = available + VALUES(available)',
+            ['inventory' => $inventoryId, 'product' => $productId, 'delta' => $delta]
+        );
+    }
+
+    private function extraValue(int $orderProductId, string $field): ?string
+    {
+        return $this->extraDataService->getExtraDataValue(self::CONTEXT, 'OrderProduct', $orderProductId, $field);
+    }
+
+    private function listInventories(People $company): array
+    {
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'],
+            'name' => (string) $r['inventory'],
+            'type' => (string) $r['type'],
+        ], $this->connection()->fetchAllAssociative(
+            'SELECT id, inventory, type FROM inventory WHERE people_id = ? ORDER BY id',
+            [(int) $company->getId()]
+        ));
+    }
+
+    private function companyInventoryId(People $company, mixed $id): ?int
+    {
+        $id = (int) $id;
+        if ($id <= 0) {
+            return null;
+        }
+        $found = $this->connection()->fetchOne('SELECT id FROM inventory WHERE id = ? AND people_id = ?', [$id, (int) $company->getId()]);
+
+        return $found !== false ? (int) $found : null;
+    }
+
+    private function createInventory(People $company, string $name, string $type): int
+    {
+        $existing = $this->connection()->fetchOne(
+            'SELECT id FROM inventory WHERE people_id = ? AND type = ? AND inventory = ? ORDER BY id LIMIT 1',
+            [(int) $company->getId(), $type, $name]
+        );
+        if ($existing !== false) {
+            return (int) $existing;
+        }
+
+        $this->connection()->executeStatement(
+            'INSERT INTO inventory (inventory, type, people_id) VALUES (?, ?, ?)',
+            [$name, $type, (int) $company->getId()]
+        );
+
+        return (int) $this->connection()->lastInsertId();
+    }
+
+    private function writeConfig(People $company, string $key, array $value): void
+    {
+        $config = $this->configService->discoveryConfig($company, $key);
+        if ($config === null) {
+            return;
+        }
+        if (!$config->getModule() instanceof Module) {
+            $config->setModule($this->configService->discoveryModule('integration', '$primary', 'link', 'Integracoes'));
+        }
+        $config->setConfigValue((string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $config->setVisibility('private');
+        $this->entityManager->persist($config);
+        $this->entityManager->flush();
+    }
+
+    private function truthy(mixed $value): bool
+    {
+        return in_array($value, [true, 1, '1', 'true', 'on', 'yes'], true);
+    }
+
+    private function connection(): Connection
+    {
+        return $this->entityManager->getConnection();
+    }
+}

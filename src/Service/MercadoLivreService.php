@@ -63,6 +63,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly StatusService $statusService,
         private readonly LoggerService $loggerService,
         private readonly ?TokenStorageInterface $tokenStorage = null,
+        private readonly ?MercadoLivre\MercadoLivreStockService $stockService = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -489,6 +490,77 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     }
 
     /**
+     * Imports every ML order created between $from and $to (cancelled included) with the idempotent importer
+     * (api-platform-integration#176). Stops at $deadline (unix time) and then reports incomplete = true.
+     *
+     * @return array{total:?int,imported:int,updated:int,failed:int,seen:int,incomplete:bool,error?:string}
+     */
+    public function importOrdersBetween(People $provider, \DateTimeInterface $from, \DateTimeInterface $to, ?int $deadline = null): array
+    {
+        $stats = ['total' => null, 'imported' => 0, 'updated' => 0, 'failed' => 0, 'seen' => 0, 'incomplete' => false];
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return $stats + ['error' => 'missing_user_id'];
+        }
+        $providerId = $provider->getId();
+
+        return $this->runAsProviderAdmin($provider, function () use ($stats, $userId, $providerId, $from, $to, $deadline): array {
+            $query = [
+                'order.date_created.from' => $from->format('Y-m-d\TH:i:s.000P'),
+                'order.date_created.to' => $to->format('Y-m-d\TH:i:s.000P'),
+                'sort' => 'date_asc',
+                'limit' => 50,
+            ];
+            $connection = $this->entityManager->getConnection();
+            for ($offset = 0; $stats['total'] === null || $offset < $stats['total']; $offset += 50) {
+                if ($deadline !== null && time() >= $deadline) {
+                    $stats['incomplete'] = true;
+                    break;
+                }
+                $provider = $this->entityManager->find(People::class, $providerId);
+                $data = $this->mercadoLivreClient->searchOrders($userId, $query + ['offset' => $offset], $provider);
+                if (!is_array($data)) {
+                    $stats['incomplete'] = true;
+                    $stats['error'] = 'api_error';
+                    break;
+                }
+                $stats['total'] = (int) ($data['paging']['total'] ?? 0);
+                foreach (($data['results'] ?? []) as $row) {
+                    $orderId = trim((string) ($row['id'] ?? ''));
+                    if ($orderId === '') {
+                        continue;
+                    }
+                    $stats['seen']++;
+                    $exists = (bool) $connection->fetchOne(
+                        "SELECT 1 FROM orders WHERE app = 'MercadoLivre' AND external_code = ?",
+                        [$orderId]
+                    );
+                    $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+                    if (!is_array($payload)) {
+                        $stats['failed']++;
+                        continue;
+                    }
+                    try {
+                        $this->importOrderPayload($payload, $provider);
+                        $exists ? $stats['updated']++ : $stats['imported']++;
+                    } catch (\Throwable $exception) {
+                        $stats['failed']++;
+                        if (!$this->entityManager->isOpen()) {
+                            $stats['incomplete'] = true;
+                            $stats['error'] = $exception->getMessage();
+
+                            return $stats;
+                        }
+                    }
+                }
+                // No EntityManager::clear() here: the queued Import being processed must stay managed.
+            }
+
+            return $stats;
+        });
+    }
+
+    /**
      * Fetch and import up to $limit recent orders into local Order entities.
      *
      * @return array{success:bool,imported:int,skipped:int,failed:int,orders:list<array>,error?:string}
@@ -610,6 +682,17 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                 'item_id' => $itemId,
                 'available_quantity' => $availableQuantity,
                 'error' => 'not_connected',
+            ];
+        }
+
+        // Until the company switches "marketplace-stock-master" to "erp", ML is the stock master: never overwrite it.
+        if ($this->stockService !== null && !$this->stockService->canPushToMarketplace($provider)) {
+            return [
+                'success' => false,
+                'skipped' => true,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'error' => 'stock_master_is_marketplace',
             ];
         }
 
@@ -1439,6 +1522,9 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         $this->entityManager->flush();
+
+        // Sale takes the stock out of the warehouse of its logistic type (Full or own), once (#175).
+        $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
 
         return $order;
     }
