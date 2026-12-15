@@ -197,6 +197,7 @@ class MercadoLivreShippingService
                 'name' => $product ? (string) $product->getProduct() : '',
                 'sku' => $product ? (string) $product->getSku() : '',
                 'quantity' => (float) $orderProduct->getQuantity(),
+                'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
             ];
         }
 

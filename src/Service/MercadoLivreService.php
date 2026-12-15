@@ -1300,7 +1300,9 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id', $payload['pack_id'] ?? '', 'text', 'mercadolivre');
 
         if ($order->getOrderProducts()->count() === 0) {
-            $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $variations = $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $this->entityManager->flush();
+            $this->storeOrderProductVariations($variations);
         }
 
         $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
@@ -1388,10 +1390,61 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
     }
 
-    private function addOrderProducts(Order $order, mixed $items): void
+    /**
+     * Sold variation (color, size...) of each order item, kept in the extra data ("particulars") of the
+     * order product so the conference display can show what to pack.
+     *
+     * @param list<array{order_product: OrderProduct, variation_id: string, variation: string}> $variations
+     */
+    private function storeOrderProductVariations(array $variations): void
     {
+        foreach ($variations as $variation) {
+            $orderProductId = (int) $variation['order_product']->getId();
+            if ($orderProductId <= 0) {
+                continue;
+            }
+            if ($variation['variation_id'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation_id', $variation['variation_id'], 'text', 'mercadolivre');
+            }
+            if ($variation['variation'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation', $variation['variation'], 'text', 'mercadolivre');
+            }
+        }
+    }
+
+    public function getOrderProductVariation(OrderProduct $orderProduct): string
+    {
+        return (string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'OrderProduct', (int) $orderProduct->getId(), 'variation') ?? '');
+    }
+
+    /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
+    public static function describeVariation(mixed $attributes): string
+    {
+        if (!is_array($attributes)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute)) {
+                continue;
+            }
+            $name = trim((string) ($attribute['name'] ?? $attribute['id'] ?? ''));
+            $value = trim((string) ($attribute['value_name'] ?? $attribute['value_id'] ?? ''));
+            if ($value !== '') {
+                $parts[] = $name !== '' ? $name . ': ' . $value : $value;
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /** @return list<array{order_product: OrderProduct, variation_id: string, variation: string}> */
+    private function addOrderProducts(Order $order, mixed $items): array
+    {
+        $variations = [];
         if (!is_array($items)) {
-            return;
+            return $variations;
         }
 
         foreach ($items as $item) {
@@ -1428,7 +1481,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $orderProduct->setOutInventory($product->getDefaultOutInventory());
             $order->addOrderProduct($orderProduct);
             $this->entityManager->persist($orderProduct);
+
+            $variationId = trim((string) ($itemProduct['variation_id'] ?? ''));
+            $variation = self::describeVariation($itemProduct['variation_attributes'] ?? []);
+            if ($variationId !== '' || $variation !== '') {
+                $variations[] = ['order_product' => $orderProduct, 'variation_id' => $variationId, 'variation' => $variation];
+            }
         }
+
+        return $variations;
     }
 
     private function resolveBuyer(array $payload): People
