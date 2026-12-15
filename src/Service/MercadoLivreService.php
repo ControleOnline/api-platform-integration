@@ -49,6 +49,11 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly LoggerService $loggerService,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
+        // Every ML API call (orders, webhooks, stock, labels) renews an expired
+        // access token through here; before this only product import did.
+        $this->mercadoLivreClient->setTokenRefresher(
+            fn (People $provider): bool => $this->refreshProviderAccessToken($provider)
+        );
     }
 
     public function getMarketplaceKey(): string
@@ -370,7 +375,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
      *
      * @return array{success:bool,seller_id?:string,results?:list<array>,paging?:array,error?:string}
      */
-    public function searchOrders(People $provider, int $offset = 0, int $limit = 50, ?string $status = null): array
+    public function searchOrders(People $provider, int $offset = 0, int $limit = 50, ?string $status = null, ?int $days = null): array
     {
         $userId = $this->resolveProviderUserId($provider);
         if ($userId === '') {
@@ -383,6 +388,12 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ];
         if ($status !== null && trim($status) !== '') {
             $query['order.status'] = trim($status);
+        }
+        if ($days !== null && $days > 0) {
+            // Backfill window, e.g. re-import the last 30 days after an outage.
+            $query['order.date_created.from'] = (new \DateTimeImmutable('-' . min(365, $days) . ' days'))
+                ->setTime(0, 0)
+                ->format('Y-m-d\TH:i:s.000P');
         }
 
         $data = $this->mercadoLivreClient->searchOrders($userId, $query, $provider);
@@ -417,10 +428,10 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
      *
      * @return array{success:bool,imported:int,skipped:int,failed:int,orders:list<array>,error?:string}
      */
-    public function importRecentOrders(People $provider, int $limit = 20, ?string $status = null): array
+    public function importRecentOrders(People $provider, int $limit = 20, ?string $status = null, int $offset = 0, ?int $days = null): array
     {
         $limit = max(1, min(50, $limit));
-        $search = $this->searchOrders($provider, 0, $limit, $status);
+        $search = $this->searchOrders($provider, $offset, $limit, $status, $days);
         if (empty($search['success'])) {
             return [
                 'success' => false,
@@ -496,6 +507,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             'skipped' => $skipped,
             'failed' => $failed,
             'orders' => $orders,
+            'paging' => $search['paging'] ?? null,
         ];
     }
 
@@ -1019,37 +1031,43 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         };
     }
 
-    private function refreshProviderAccessToken(People $provider): void
+    private function refreshProviderAccessToken(People $provider): bool
     {
         $refreshToken = $this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN);
         if ($refreshToken === '') {
-            return;
+            return false;
         }
 
         $clientId = $this->resolveClientId($provider);
         $clientSecret = $this->resolveClientSecret($provider);
         if ($clientId === '' || $clientSecret === '') {
-            return;
+            return false;
         }
 
         $token = $this->mercadoLivreClient->refreshAccessToken($clientId, $clientSecret, $refreshToken);
         if (!is_array($token)) {
+            self::$logger?->error('Mercado Livre token refresh returned no payload', ['provider_id' => $provider->getId()]);
             $this->storeProviderState($provider, [
                 'last_error_code' => 'token_refresh_failed',
                 'last_error_message' => 'Nao foi possivel renovar a conexao com o Mercado Livre.',
             ]);
 
-            return;
+            return false;
         }
 
         $accessToken = trim((string) ($token['access_token'] ?? ''));
         if ($accessToken === '') {
+            self::$logger?->error('Mercado Livre token refresh failed', [
+                'provider_id' => $provider->getId(),
+                'error' => $token['error'] ?? null,
+                'status' => $token['status'] ?? null,
+            ]);
             $this->storeProviderState($provider, [
                 'last_error_code' => trim((string) ($token['error'] ?? 'token_refresh_failed')),
                 'last_error_message' => $this->formatOAuthExchangeError($token)['message'],
             ]);
 
-            return;
+            return false;
         }
 
         $this->persistProviderConfig($provider, self::CONFIG_ACCESS_TOKEN, $accessToken);
@@ -1069,7 +1087,10 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             'expires_in' => $token['expires_in'] ?? null,
             'last_error_code' => null,
             'last_error_message' => null,
+            'token_refreshed_at' => date('Y-m-d H:i:s'),
         ]);
+
+        return true;
     }
 
     public function handleWebhookCapture(Integration $integration): ?Order

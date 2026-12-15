@@ -1508,7 +1508,10 @@ class IntegrationController extends AbstractController
         $status = $payload['status'] ?? $request->query->get('status');
         $status = is_string($status) ? $status : null;
 
-        $result = $this->mercadoLivreService->searchOrders($provider, $offset, $limit, $status);
+        $days = $payload['days'] ?? $request->query->get('days');
+        $days = is_numeric($days) ? (int) $days : null;
+
+        $result = $this->mercadoLivreService->searchOrders($provider, $offset, $limit, $status, $days);
         $code = !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_BAD_REQUEST;
 
         return new JsonResponse($result, $code);
@@ -1524,10 +1527,12 @@ class IntegrationController extends AbstractController
         }
 
         $limit = (int) ($payload['limit'] ?? 20);
+        $offset = max(0, (int) ($payload['offset'] ?? 0));
+        $days = isset($payload['days']) ? (int) $payload['days'] : null;
         $status = $payload['status'] ?? null;
         $status = is_string($status) ? $status : null;
 
-        $result = $this->mercadoLivreService->importRecentOrders($provider, $limit, $status);
+        $result = $this->mercadoLivreService->importRecentOrders($provider, $limit, $status, $offset, $days);
         $code = !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_MULTI_STATUS;
 
         return new JsonResponse($result, $code);
