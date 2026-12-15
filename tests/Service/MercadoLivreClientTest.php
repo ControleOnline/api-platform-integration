@@ -39,6 +39,39 @@ class MercadoLivreClientTest extends TestCase
             'expires_in' => 21600,
         ], $client->refreshAccessToken('client-id', 'client-secret', 'refresh-token'));
     }
+
+    public function testExpiredAccessTokenIsRefreshedAndRequestReplayedOnce(): void
+    {
+        $token = 'expired-token';
+        $authorizations = [];
+        $httpClient = new MercadoLivreRecordingHttpClient(function (string $method, string $url, array $options) use (&$authorizations) {
+            $authorizations[] = $options['headers']['Authorization'] ?? null;
+
+            return count($authorizations) === 1
+                ? MercadoLivreRecordedResponse::json(['message' => 'invalid access token'], 401)
+                : MercadoLivreRecordedResponse::json(['results' => [], 'paging' => ['total' => 0]]);
+        });
+
+        $configService = $this->createStub(\ControleOnline\Service\ConfigService::class);
+        $configService->method('getConfig')->willReturnCallback(static function () use (&$token) {
+            return $token;
+        });
+
+        $client = new MercadoLivreClient($httpClient, $configService);
+        $refreshes = 0;
+        $client->setTokenRefresher(static function () use (&$token, &$refreshes): bool {
+            $refreshes++;
+            $token = 'fresh-token';
+
+            return true;
+        });
+
+        $result = $client->searchOrders('123', [], new \ControleOnline\Entity\People());
+
+        self::assertSame(['results' => [], 'paging' => ['total' => 0]], $result);
+        self::assertSame(1, $refreshes);
+        self::assertSame(['Bearer expired-token', 'Bearer fresh-token'], $authorizations);
+    }
 }
 
 final class MercadoLivreRecordingHttpClient implements HttpClientInterface
