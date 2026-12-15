@@ -23,6 +23,8 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationStateProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, MarketplaceIntegrationStateProviderInterface
 {
@@ -60,6 +62,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly PeopleRoleService $peopleRoleService,
         private readonly StatusService $statusService,
         private readonly LoggerService $loggerService,
+        private readonly ?TokenStorageInterface $tokenStorage = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -77,6 +80,55 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     public function integrate(Integration $integration): ?Order
     {
         $body = $this->decodeJson($integration->getBody());
+        $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
+        $provider = $integration->getPeople() ?? $this->resolveProviderFromPayload($payload);
+
+        return $this->runAsProviderAdmin($provider, fn (): ?Order => $this->integrateBody($integration, $body));
+    }
+
+    /**
+     * Webhooks and queued imports run without a logged user, but catalog writes (products and categories created
+     * from an order item) require a company management grant. Runs $fn as an enabled owner/manager of the
+     * provider when there is no authenticated user, restoring the previous token afterwards.
+     */
+    public function runAsProviderAdmin(?People $provider, callable $fn): mixed
+    {
+        if (!$provider instanceof People || $this->tokenStorage === null || $this->tokenStorage->getToken()?->getUser() !== null) {
+            return $fn();
+        }
+
+        $user = $this->findProviderAdminUser($provider);
+        if ($user === null) {
+            return $fn();
+        }
+
+        $previous = $this->tokenStorage->getToken();
+        $this->tokenStorage->setToken(new UsernamePasswordToken($user, 'mercadolivre_sync', $user->getRoles()));
+        try {
+            return $fn();
+        } finally {
+            $this->tokenStorage->setToken($previous);
+        }
+    }
+
+    private function findProviderAdminUser(People $provider): ?\ControleOnline\Entity\User
+    {
+        $links = $this->entityManager->getRepository(\ControleOnline\Entity\PeopleLink::class)->findBy(
+            ['company' => $provider, 'linkType' => ['owner', 'manager'], 'enable' => true],
+            ['id' => 'ASC']
+        );
+        foreach ($links as $link) {
+            $user = $this->entityManager->getRepository(\ControleOnline\Entity\User::class)->findOneBy(['people' => $link->getPeople()]);
+            if ($user instanceof \ControleOnline\Entity\User) {
+                return $user;
+            }
+        }
+
+        return null;
+    }
+
+    private function integrateBody(Integration $integration, array $body): ?Order
+    {
         $action = strtolower(trim((string) ($body['action'] ?? '')));
 
         if ($action === 'products_import') {
@@ -442,6 +494,11 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
      * @return array{success:bool,imported:int,skipped:int,failed:int,orders:list<array>,error?:string}
      */
     public function importRecentOrders(People $provider, int $limit = 20, ?string $status = null, int $offset = 0, ?int $days = null): array
+    {
+        return $this->runAsProviderAdmin($provider, fn (): array => $this->doImportRecentOrders($provider, $limit, $status, $offset, $days));
+    }
+
+    private function doImportRecentOrders(People $provider, int $limit, ?string $status, int $offset, ?int $days): array
     {
         $limit = max(1, min(50, $limit));
         $search = $this->searchOrders($provider, $offset, $limit, $status, $days);
@@ -1119,6 +1176,17 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     {
         $body = $this->decodeJson($integration->getBody());
         $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
+
+        return $this->runAsProviderAdmin(
+            $this->resolveProviderFromPayload($payload),
+            fn (): ?Order => $this->doHandleWebhookCapture($integration)
+        );
+    }
+
+    private function doHandleWebhookCapture(Integration $integration): ?Order
+    {
+        $body = $this->decodeJson($integration->getBody());
+        $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
         $webhook = is_array($body['__webhook'] ?? null) ? $body['__webhook'] : [];
         $topic = strtolower(trim((string) ($payload['topic'] ?? $webhook['event_type'] ?? '')));
         $resource = trim((string) ($payload['resource'] ?? $webhook['resource'] ?? ''));
@@ -1320,26 +1388,29 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return null;
         }
 
+        $remoteStatus = trim((string) ($payload['status'] ?? 'pending'));
+        $tags = is_array($payload['tags'] ?? null) ? array_values(array_map('strval', $payload['tags'])) : [];
         $order = $this->findOrderByRemoteId($remoteId);
+        // Resolved before persisting a new order: creating a missing status flushes, and the order needs one.
+        $status = $this->resolveOrderStatus($remoteStatus, $order instanceof Order ? self::readOrderShipment($order) : [], $tags);
         if (!$order instanceof Order) {
             $order = new Order();
+            $order->setStatus($status);
             $order->setProvider($provider);
             $order->setClient($this->resolveBuyer($payload));
             $order->setPayer($order->getClient());
             $order->setApp(Order::APP_MERCADO_LIVRE);
             $order->setOrderType(Order::ORDER_TYPE_SALE);
             $order->setExternalCode($remoteId);
-            $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTimeImmutable());
+            $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTime());
             $this->entityManager->persist($order);
         }
 
-        $remoteStatus = trim((string) ($payload['status'] ?? 'pending'));
-        $tags = is_array($payload['tags'] ?? null) ? array_values(array_map('strval', $payload['tags'])) : [];
         $total = (float) ($payload['total_amount'] ?? $payload['paid_amount'] ?? 0);
 
-        $order->setStatus($this->resolveOrderStatus($remoteStatus, self::readOrderShipment($order), $tags));
+        $order->setStatus($status);
         $order->setPrice($total);
-        $order->setAlterDate(new \DateTimeImmutable());
+        $order->setAlterDate(new \DateTime());
         $order->setComments('Mercado Livre #' . $remoteId);
         $order->addOtherInformations(self::APP_CONTEXT, [
             'id' => $remoteId,
@@ -1432,6 +1503,11 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
      * @return array{success: bool, imported: int, updated: int, failed: int, refreshed_open: int, total: ?int}
      */
     public function reconcileOrders(People $provider, int $days = 3, int $openLimit = 40, int $maxPages = 20): array
+    {
+        return $this->runAsProviderAdmin($provider, fn (): array => $this->doReconcileOrders($provider, $days, $openLimit, $maxPages));
+    }
+
+    private function doReconcileOrders(People $provider, int $days, int $openLimit, int $maxPages): array
     {
         $imported = 0;
         $updated = 0;
@@ -2709,7 +2785,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return substr('ML' . $normalized, 0, 32);
     }
 
-    private function parseDate(mixed $value): ?\DateTimeImmutable
+    /** Order date columns are mutable "datetime": DateTimeImmutable fails on flush and closes the EntityManager. */
+    private function parseDate(mixed $value): ?\DateTime
     {
         $normalized = trim((string) $value);
         if ($normalized === '') {
@@ -2717,7 +2794,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         try {
-            return new \DateTimeImmutable($normalized);
+            return (new \DateTime($normalized))->setTimezone(new \DateTimeZone(date_default_timezone_get()));
         } catch (\Throwable) {
             return null;
         }
