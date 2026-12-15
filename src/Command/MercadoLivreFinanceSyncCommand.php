@@ -7,13 +7,19 @@ use ControleOnline\Entity\People;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
+use ControleOnline\Service\DatabaseSwitchService;
+use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\SkyNetService;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Lock\LockFactory;
 
 /**
  * Backfill and maintenance of the Mercado Livre financial entries (ControleOnline/api-platform-integration#173).
+ *
+ * Always with --domain=<tenant domain> (it refuses to walk every tenant).
  *
  *   mercadolivre:finance:sync --company=1 --all            every ML sale of the company
  *   mercadolivre:finance:sync --company=1                  only new/changed/awaiting release
@@ -22,13 +28,36 @@ use Symfony\Component\Console\Output\OutputInterface;
  *   mercadolivre:finance:sync --company=1 --purge          removes every entry created here (undo)
  */
 #[AsCommand(name: 'mercadolivre:finance:sync', description: 'Lança no financeiro as vendas, tarifas, frete, impostos, estornos e cobranças mensais do Mercado Livre.')]
-class MercadoLivreFinanceSyncCommand extends Command
+class MercadoLivreFinanceSyncCommand extends DefaultCommand
 {
     public function __construct(
+        LockFactory $lockFactory,
+        DatabaseSwitchService $databaseSwitchService,
+        LoggerService $loggerService,
+        SkyNetService $skyNetService,
         private readonly MercadoLivreOrderFinanceService $financeService,
         private readonly EntityManagerInterface $entityManager,
     ) {
-        parent::__construct();
+        $this->lockFactory = $lockFactory;
+        $this->databaseSwitchService = $databaseSwitchService;
+        $this->loggerService = $loggerService;
+        $this->skyNetService = $skyNetService;
+        parent::__construct('mercadolivre:finance:sync');
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        if (trim((string) $input->getOption('domain')) === '') {
+            $output->writeln('<error>Informe --domain=<domínio do tenant>.</error>');
+            return Command::INVALID;
+        }
+
+        return parent::execute($input, $output);
+    }
+
+    protected function runCommand(): int
+    {
+        return $this->sync($this->input, $this->output);
     }
 
     protected function configure(): void
@@ -45,7 +74,7 @@ class MercadoLivreFinanceSyncCommand extends Command
             ->addOption('json', null, InputOption::VALUE_NONE, 'Saída em JSON (uma linha por pedido)');
     }
 
-    protected function execute(InputInterface $input, OutputInterface $output): int
+    private function sync(InputInterface $input, OutputInterface $output): int
     {
         $company = $this->entityManager->getRepository(People::class)->find((int) $input->getOption('company'));
         if (!$company instanceof People) {
