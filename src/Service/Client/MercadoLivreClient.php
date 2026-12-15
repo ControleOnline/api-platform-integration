@@ -16,12 +16,28 @@ class MercadoLivreClient
 
     private ?LoggerInterface $logger = null;
 
+    /**
+     * Renews the seller access token when the API answers 401. Registered by
+     * MercadoLivreService, which owns token persistence (the refresh token is
+     * single-use and rotates on every renewal). Returns true when a new
+     * access token was stored.
+     *
+     * @var (callable(People): bool)|null
+     */
+    private $tokenRefresher = null;
+
     public function __construct(
         private readonly HttpClientInterface $httpClient,
         private readonly ConfigService $configService,
         private readonly ?LoggerService $loggerService = null,
     ) {
         $this->logger = $this->loggerService?->getLogger('MercadoLivre');
+    }
+
+    /** @param (callable(People): bool)|null $refresher */
+    public function setTokenRefresher(?callable $refresher): void
+    {
+        $this->tokenRefresher = $refresher;
     }
 
     public function getCurrentUser(?People $provider = null): ?array
@@ -137,24 +153,30 @@ class MercadoLivreClient
         }
 
         $responseType = $responseType === 'zpl2' ? 'zpl2' : 'pdf';
-        $headers = ['Accept' => $responseType === 'pdf' ? 'application/pdf,*/*;q=0.8' : '*/*'];
-        $token = $this->resolveAccessToken($provider);
-        if ($token !== '') {
-            $headers['Authorization'] = 'Bearer ' . $token;
-        }
 
         try {
-            $response = $this->httpClient->request('GET', self::API_BASE_URL . '/shipment_labels', [
-                'headers' => $headers,
-                'query' => [
-                    'shipment_ids' => implode(',', $shipmentIds),
-                    'response_type' => $responseType,
-                ],
-                'timeout' => 30,
-                'max_duration' => 60,
-            ]);
+            $allowRefresh = true;
+            do {
+                $headers = ['Accept' => $responseType === 'pdf' ? 'application/pdf,*/*;q=0.8' : '*/*'];
+                $token = $this->resolveAccessToken($provider);
+                if ($token !== '') {
+                    $headers['Authorization'] = 'Bearer ' . $token;
+                }
 
-            $status = $response->getStatusCode();
+                $response = $this->httpClient->request('GET', self::API_BASE_URL . '/shipment_labels', [
+                    'headers' => $headers,
+                    'query' => [
+                        'shipment_ids' => implode(',', $shipmentIds),
+                        'response_type' => $responseType,
+                    ],
+                    'timeout' => 30,
+                    'max_duration' => 60,
+                ]);
+
+                $status = $response->getStatusCode();
+                $retry = $status === 401 && $allowRefresh && $this->refreshProviderToken($provider);
+                $allowRefresh = false;
+            } while ($retry);
             $content = $response->getContent(false);
             if ($status < 200 || $status >= 300) {
                 $body = json_decode($content, true);
@@ -354,6 +376,11 @@ class MercadoLivreClient
 
     public function requestApi(string $method, string $path, array $options = [], ?People $provider = null): ?array
     {
+        return $this->doRequestApi($method, $path, $options, $provider, true);
+    }
+
+    private function doRequestApi(string $method, string $path, array $options, ?People $provider, bool $allowRefresh): ?array
+    {
         $headers = array_merge([
             'Accept' => 'application/json',
         ], is_array($options['headers'] ?? null) ? $options['headers'] : []);
@@ -375,6 +402,17 @@ class MercadoLivreClient
             $status = $response->getStatusCode();
             $body = $response->toArray(false);
 
+            // ML access tokens live 6 hours; renew once with the stored
+            // refresh token and replay the call instead of failing silently.
+            if (
+                $status === 401
+                && $allowRefresh
+                && !isset($options['headers']['Authorization'])
+                && $this->refreshProviderToken($provider)
+            ) {
+                return $this->doRequestApi($method, $path, $options, $provider, false);
+            }
+
             if ($status < 200 || $status >= 300) {
                 $this->logger?->warning('Mercado Livre API request failed', [
                     'method' => $method,
@@ -395,6 +433,23 @@ class MercadoLivreClient
             ]);
 
             return null;
+        }
+    }
+
+    private function refreshProviderToken(?People $provider): bool
+    {
+        if (!$provider instanceof People || $this->tokenRefresher === null) {
+            return false;
+        }
+
+        try {
+            return ($this->tokenRefresher)($provider) === true;
+        } catch (\Throwable $exception) {
+            $this->logger?->error('Mercado Livre token refresh callback failed', [
+                'exception' => $exception,
+            ]);
+
+            return false;
         }
     }
 
