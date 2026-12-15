@@ -4,6 +4,7 @@ namespace ControleOnline\Service\Marketplace\Jobs;
 
 use ControleOnline\Entity\Import;
 use ControleOnline\Entity\People;
+use ControleOnline\Entity\Status;
 use ControleOnline\Service\FileService;
 use ControleOnline\Service\StatusService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -109,10 +110,41 @@ class MarketplaceJobService
     /** Parameters recorded with the job. */
     public static function params(Import $import): array
     {
-        $content = $import->getFile()?->getContent();
+        // getContent() without true returns base64 (#186).
+        $content = $import->getFile()?->getContent(true);
         $decoded = is_string($content) ? json_decode($content, true) : null;
 
         return is_array($decoded['params'] ?? null) ? $decoded['params'] : [];
+    }
+
+    /**
+     * Status of the integration context with exactly this label, created when missing. StatusService's
+     * discoveryStatus() falls back to any status with the same real status, which turns "done" into
+     * "processing" in tenants that never had a "done" import (#186).
+     */
+    public static function exactStatus(EntityManagerInterface $entityManager, string $realStatus, string $name): Status
+    {
+        $status = $entityManager->getRepository(Status::class)->findOneBy([
+            'realStatus' => $realStatus,
+            'status' => $name,
+            'context' => 'integration',
+        ]);
+        if ($status instanceof Status) {
+            return $status;
+        }
+
+        $status = new Status();
+        $status->setRealStatus($realStatus);
+        $status->setStatus($name);
+        $status->setContext('integration');
+        $status->setVisibility('1');
+        $status->setNotify(1);
+        $status->setSystem(0);
+        $status->setColor('');
+        $entityManager->persist($status);
+        $entityManager->flush();
+
+        return $status;
     }
 
     public function describe(Import $import): array
@@ -128,6 +160,10 @@ class MarketplaceJobService
         };
         $feedback = $import->getFeedback();
         $result = is_string($feedback) ? json_decode($feedback, true) : null;
+        // A job whose processor stored its finished result is done even if the status row lagged (#186).
+        if ($state === 'processing' && is_array($result) && isset($result['finished_at'])) {
+            $state = isset($result['error']) ? 'error' : 'done';
+        }
 
         return [
             'id' => $import->getId(),
