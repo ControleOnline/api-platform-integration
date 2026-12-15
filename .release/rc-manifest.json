@@ -5,11 +5,12 @@
   "baseMaster": "ee5a86c834ddbae61a05e0992b178eeb9765081f",
   "baseTag": "v1.0.30",
   "tasks": [
-    1209
+    1209,
+    1208
   ],
   "taskRepository": "ControleOnline/app-community",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "40682097ac79f31df1819ebb73fd1e57ff81e64b"
+    "ControleOnline/api-platform-integration": "c217ae99efd76388dc1058dc9b3cb4e57becc5a0"
   }
 }
