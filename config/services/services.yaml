@@ -3,6 +3,10 @@ services:
         autowire: true
         autoconfigure: true
         public: true
+    # Queued integration jobs run by the imports worker (import:start), api-platform-integration#176
+    _instanceof:
+        ControleOnline\Service\Imports\ImportProcessorInterface:
+            tags: ['app.import_processor']
     ControleOnline\:
         resource: '../../src/*'
         exclude:
