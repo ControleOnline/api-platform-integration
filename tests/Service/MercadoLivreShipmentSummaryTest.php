@@ -3,6 +3,7 @@
 namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
+use ControleOnline\Service\MercadoLivreService;
 use PHPUnit\Framework\TestCase;
 
 class MercadoLivreShipmentSummaryTest extends TestCase
@@ -61,5 +62,15 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertSame('2026-12-15 09:00:00', $summary['printed_at']);
         self::assertSame('k', $summary['invoice_key']);
         self::assertSame('2026-12-15T15:00:00.000-03:00', $summary['handling_limit']);
+    }
+
+    public function testSoldVariationIsDescribedForThePackPanel(): void
+    {
+        self::assertSame('Cor: Preto · Tamanho: M', MercadoLivreService::describeVariation([
+            ['id' => 'COLOR', 'name' => 'Cor', 'value_id' => '52049', 'value_name' => 'Preto'],
+            ['id' => 'SIZE', 'name' => 'Tamanho', 'value_name' => 'M'],
+            ['id' => 'EMPTY', 'name' => 'Vazio', 'value_name' => ''],
+        ]));
+        self::assertSame('', MercadoLivreService::describeVariation(null));
     }
 }
