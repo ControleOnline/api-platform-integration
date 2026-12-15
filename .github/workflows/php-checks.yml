@@ -1,0 +1,42 @@
+name: PHP checks
+
+on:
+  pull_request:
+    branches: [dev, staging, master]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer
+          coverage: none
+      - name: Syntax check (php -l)
+        run: |
+          set -e
+          find src migrations tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+      - name: Unit tests without the framework (pure services)
+        run: |
+          set -e
+          composer init --no-interaction --name tmp/ci --autoload=src/ >/dev/null 2>&1 || true
+          composer require --dev --no-interaction --no-progress phpunit/phpunit:^12 >/dev/null
+          cat > /tmp/autoload.php <<'PHP'
+          <?php
+          require getcwd() . '/vendor/autoload.php';
+          spl_autoload_register(static function (string $class): void {
+              $prefix = 'ControleOnline\\';
+              if (str_starts_with($class, $prefix)) {
+                  $file = getcwd() . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+                  if (is_file($file)) {
+                      require $file;
+                  }
+              }
+          });
+          PHP
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationTest.php
