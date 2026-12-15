@@ -18,6 +18,7 @@ use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Entity\ProductShowcaseItem;
 use ControleOnline\Entity\ProductUnity;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationStateProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -1299,7 +1300,14 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id', $payload['pack_id'] ?? '', 'text', 'mercadolivre');
 
         if ($order->getOrderProducts()->count() === 0) {
-            $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $variations = $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $this->entityManager->flush();
+            $this->storeOrderProductVariations($variations);
+        }
+
+        $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
+        if ($shipmentId !== '') {
+            $this->syncOrderShipment($order, $shipmentId, $provider);
         }
 
         $this->entityManager->flush();
@@ -1307,10 +1315,136 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return $order;
     }
 
-    private function addOrderProducts(Order $order, mixed $items): void
+    /**
+     * Stores the Mercado Livre shipment summary on the order, so the conference display can list the day's
+     * labels and resolve a scanned label back to its order. Keeps the local print mark across refreshes.
+     */
+    public function syncOrderShipment(Order $order, string $shipmentId, People $provider): ?array
     {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        $remote = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+        $current = self::readOrderShipment($order);
+        $summary = MercadoLivreShipmentSummary::fromRemote($shipmentId, is_array($remote) ? $remote : null, $current);
+
+        if (empty($summary['invoice_key']) && MercadoLivreShipmentSummary::isPrintable($summary)) {
+            $summary['invoice_key'] = $this->fetchShipmentInvoiceKey($shipmentId, $provider);
+        }
+
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'shipment_id', $shipmentId, 'text', 'mercadolivre');
+        if (!empty($summary['invoice_key'])) {
+            $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'invoice_key', (string) $summary['invoice_key'], 'text', 'mercadolivre');
+        }
+
+        return $summary;
+    }
+
+    public function storeOrderShipment(Order $order, array $summary): void
+    {
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+    }
+
+    public function findOrderByShipmentId(string $shipmentId): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'shipment_id', trim($shipmentId), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    public function findOrderByInvoiceKey(string $invoiceKey): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'invoice_key', trim($invoiceKey), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    /** NF-e access key of the sale invoice the Mercado Livre invoicer issued for the shipment, when there is one. */
+    private function fetchShipmentInvoiceKey(string $shipmentId, People $provider): ?string
+    {
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return null;
+        }
+
+        $invoice = $this->mercadoLivreClient->requestApi(
+            'GET',
+            '/users/' . rawurlencode($userId) . '/invoices/shipments/' . rawurlencode($shipmentId),
+            [],
+            $provider
+        );
+        $key = preg_replace('/\D+/', '', (string) ($invoice['attributes']['invoice_key'] ?? '')) ?? '';
+
+        return strlen($key) === 44 ? $key : null;
+    }
+
+    public static function readOrderShipment(Order $order): array
+    {
+        $info = $order->getOtherInformations(true);
+        $key = MercadoLivreShipmentSummary::ORDER_KEY;
+        $value = is_object($info) && isset($info->$key) ? $info->$key : null;
+
+        return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
+    }
+
+    /**
+     * Sold variation (color, size...) of each order item, kept in the extra data ("particulars") of the
+     * order product so the conference display can show what to pack.
+     *
+     * @param list<array{order_product: OrderProduct, variation_id: string, variation: string}> $variations
+     */
+    private function storeOrderProductVariations(array $variations): void
+    {
+        foreach ($variations as $variation) {
+            $orderProductId = (int) $variation['order_product']->getId();
+            if ($orderProductId <= 0) {
+                continue;
+            }
+            if ($variation['variation_id'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation_id', $variation['variation_id'], 'text', 'mercadolivre');
+            }
+            if ($variation['variation'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation', $variation['variation'], 'text', 'mercadolivre');
+            }
+        }
+    }
+
+    public function getOrderProductVariation(OrderProduct $orderProduct): string
+    {
+        return (string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'OrderProduct', (int) $orderProduct->getId(), 'variation') ?? '');
+    }
+
+    /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
+    public static function describeVariation(mixed $attributes): string
+    {
+        if (!is_array($attributes)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute)) {
+                continue;
+            }
+            $name = trim((string) ($attribute['name'] ?? $attribute['id'] ?? ''));
+            $value = trim((string) ($attribute['value_name'] ?? $attribute['value_id'] ?? ''));
+            if ($value !== '') {
+                $parts[] = $name !== '' ? $name . ': ' . $value : $value;
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /** @return list<array{order_product: OrderProduct, variation_id: string, variation: string}> */
+    private function addOrderProducts(Order $order, mixed $items): array
+    {
+        $variations = [];
         if (!is_array($items)) {
-            return;
+            return $variations;
         }
 
         foreach ($items as $item) {
@@ -1347,7 +1481,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $orderProduct->setOutInventory($product->getDefaultOutInventory());
             $order->addOrderProduct($orderProduct);
             $this->entityManager->persist($orderProduct);
+
+            $variationId = trim((string) ($itemProduct['variation_id'] ?? ''));
+            $variation = self::describeVariation($itemProduct['variation_attributes'] ?? []);
+            if ($variationId !== '' || $variation !== '') {
+                $variations[] = ['order_product' => $orderProduct, 'variation_id' => $variationId, 'variation' => $variation];
+            }
         }
+
+        return $variations;
     }
 
     private function resolveBuyer(array $payload): People

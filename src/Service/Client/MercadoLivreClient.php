@@ -106,6 +106,83 @@ class MercadoLivreClient
         }
     }
 
+    public function getShipment(string $shipmentId, ?People $provider = null): ?array
+    {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        return $this->requestApi('GET', '/shipments/' . rawurlencode($shipmentId), [
+            'headers' => ['X-Format-New' => 'true'],
+        ], $provider);
+    }
+
+    /**
+     * Downloads shipping labels (up to 50 shipments per call).
+     *
+     * @param list<string> $shipmentIds
+     * @return array{content: string, content_type: string}|array{error: string, status: int, body: mixed}|null
+     *
+     * @see https://developers.mercadolivre.com.br/pt_br/mercado-envios-2
+     */
+    public function getShipmentLabels(array $shipmentIds, string $responseType = 'pdf', ?People $provider = null): ?array
+    {
+        $shipmentIds = array_values(array_unique(array_filter(array_map(
+            static fn (mixed $id): string => trim((string) $id),
+            $shipmentIds
+        ), static fn (string $id): bool => $id !== '')));
+        if ($shipmentIds === [] || count($shipmentIds) > 50) {
+            return null;
+        }
+
+        $responseType = $responseType === 'zpl2' ? 'zpl2' : 'pdf';
+        $headers = ['Accept' => $responseType === 'pdf' ? 'application/pdf,*/*;q=0.8' : '*/*'];
+        $token = $this->resolveAccessToken($provider);
+        if ($token !== '') {
+            $headers['Authorization'] = 'Bearer ' . $token;
+        }
+
+        try {
+            $response = $this->httpClient->request('GET', self::API_BASE_URL . '/shipment_labels', [
+                'headers' => $headers,
+                'query' => [
+                    'shipment_ids' => implode(',', $shipmentIds),
+                    'response_type' => $responseType,
+                ],
+                'timeout' => 30,
+                'max_duration' => 60,
+            ]);
+
+            $status = $response->getStatusCode();
+            $content = $response->getContent(false);
+            if ($status < 200 || $status >= 300) {
+                $body = json_decode($content, true);
+                $this->logger?->warning('Mercado Livre shipment labels request failed', [
+                    'status' => $status,
+                    'shipments' => $shipmentIds,
+                    'body' => $body,
+                ]);
+
+                return ['error' => 'labels_request_failed', 'status' => $status, 'body' => $body];
+            }
+
+            $contentType = strtolower(trim((string) ($response->getHeaders(false)['content-type'][0] ?? '')));
+
+            return [
+                'content' => $content,
+                'content_type' => $contentType !== '' ? $contentType : ($responseType === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
+            ];
+        } catch (\Throwable $exception) {
+            $this->logger?->error('Mercado Livre shipment labels exception', [
+                'shipments' => $shipmentIds,
+                'exception' => $exception,
+            ]);
+
+            return null;
+        }
+    }
+
     public function getOrder(string $orderId, ?People $provider = null): ?array
     {
         return $this->requestApi('GET', '/orders/' . rawurlencode($orderId), [], $provider);
