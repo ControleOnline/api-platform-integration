@@ -18,6 +18,7 @@ use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Entity\ProductShowcaseItem;
 use ControleOnline\Entity\ProductUnity;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderStatus;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationStateProviderInterface;
@@ -34,6 +35,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     private const CONFIG_CLIENT_SECRET = 'OAUTH_MERCADO_LIVRE_CLIENT_SECRET';
     private const DEFAULT_SHOP_SOURCE = 'mercado-livre';
     private const CONFIG_MODULE_NAME = 'integration';
+    private const STATUS_COLORS = [
+        'waiting payment' => '#9e9e9e',
+        'paid' => '#ff9800',
+        'ready to ship' => '#2196f3',
+        'shipped' => '#3f51b5',
+        'full' => '#ffc107',
+        'shipped by full' => '#673ab7',
+        'delivered' => '#4caf50',
+        'not delivered' => '#e91e63',
+        'returned' => '#795548',
+        'canceled' => '#f44336',
+    ];
 
     protected static $logger;
 
@@ -444,6 +457,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         $imported = 0;
+        $updated = 0;
         $skipped = 0;
         $failed = 0;
         $orders = [];
@@ -455,16 +469,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                 continue;
             }
 
+            // Re-importing an order refreshes its status and shipment (idempotent: items are added only once).
             $existing = $this->findOrderByRemoteId($orderId);
-            if ($existing instanceof \ControleOnline\Entity\Order) {
-                $skipped++;
-                $orders[] = [
-                    'remote_id' => $orderId,
-                    'local_id' => $existing->getId(),
-                    'status' => 'already_imported',
-                ];
-                continue;
-            }
 
             $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
             if (!is_array($payload)) {
@@ -476,11 +482,12 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             try {
                 $order = $this->importOrderPayload($payload, $provider);
                 if ($order instanceof \ControleOnline\Entity\Order) {
-                    $imported++;
+                    $existing instanceof \ControleOnline\Entity\Order ? $updated++ : $imported++;
                     $orders[] = [
                         'remote_id' => $orderId,
                         'local_id' => $order->getId(),
-                        'status' => 'imported',
+                        'status' => $existing instanceof \ControleOnline\Entity\Order ? 'updated' : 'imported',
+                        'erp_status' => $order->getStatus()?->getStatus(),
                     ];
                 } else {
                     $failed++;
@@ -504,6 +511,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return [
             'success' => $failed === 0,
             'imported' => $imported,
+            'updated' => $updated,
             'skipped' => $skipped,
             'failed' => $failed,
             'orders' => $orders,
@@ -545,6 +553,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                 'item_id' => $itemId,
                 'available_quantity' => $availableQuantity,
                 'error' => 'not_connected',
+            ];
+        }
+
+        // Full listings sell the stock kept in the Mercado Livre warehouse: the local stock must never overwrite it.
+        $item = $this->mercadoLivreClient->getItem($itemId, $provider);
+        if (is_array($item) && strtolower((string) ($item['shipping']['logistic_type'] ?? '')) === 'fulfillment') {
+            return [
+                'success' => true,
+                'skipped' => true,
+                'item_id' => $itemId,
+                'available_quantity' => isset($item['available_quantity']) ? (int) $item['available_quantity'] : null,
+                'error' => 'fulfillment_item',
             ];
         }
 
@@ -728,7 +748,9 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $row = $this->pushItemStock($provider, $itemId, $qty);
             $row['product_id'] = (int) $product->getId();
             $results[] = $row;
-            if (!empty($row['success'])) {
+            if (!empty($row['skipped'])) {
+                $skipped++;
+            } elseif (!empty($row['success'])) {
                 $pushed++;
             } else {
                 $failed++;
@@ -1165,6 +1187,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return $order;
         }
 
+        if (str_starts_with($topic, 'shipments') || str_starts_with($resource, '/shipments/')) {
+            $provider = $this->resolveProviderFromPayload($payload);
+            $order = $this->syncShipmentById($this->extractResourceId($resource), $provider);
+            if ($provider instanceof People) {
+                $this->storeWebhookState($provider, $webhook, $payload, [
+                    'last_webhook_shipment_id' => $this->extractResourceId($resource),
+                ]);
+            }
+
+            return $order;
+        }
+
         self::$logger?->info('Mercado Livre webhook archived without importer', [
             'integration_id' => $integration->getId(),
             'topic' => $topic,
@@ -1299,10 +1333,11 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $this->entityManager->persist($order);
         }
 
-        $status = $this->resolveOrderStatus(trim((string) ($payload['status'] ?? 'pending')));
+        $remoteStatus = trim((string) ($payload['status'] ?? 'pending'));
+        $tags = is_array($payload['tags'] ?? null) ? array_values(array_map('strval', $payload['tags'])) : [];
         $total = (float) ($payload['total_amount'] ?? $payload['paid_amount'] ?? 0);
 
-        $order->setStatus($status);
+        $order->setStatus($this->resolveOrderStatus($remoteStatus, self::readOrderShipment($order), $tags));
         $order->setPrice($total);
         $order->setAlterDate(new \DateTimeImmutable());
         $order->setComments('Mercado Livre #' . $remoteId);
@@ -1310,6 +1345,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             'id' => $remoteId,
             'pack_id' => $payload['pack_id'] ?? null,
             'status' => $payload['status'] ?? null,
+            'tags' => $tags,
             'date_created' => $payload['date_created'] ?? null,
             'last_synced_at' => date('Y-m-d H:i:s'),
         ]);
@@ -1328,12 +1364,171 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
         $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
         if ($shipmentId !== '') {
-            $this->syncOrderShipment($order, $shipmentId, $provider);
+            $summary = $this->syncOrderShipment($order, $shipmentId, $provider);
+            if (is_array($summary)) {
+                $order->setStatus($this->resolveOrderStatus($remoteStatus, $summary, $tags));
+            }
         }
 
         $this->entityManager->flush();
 
         return $order;
+    }
+
+    /**
+     * Shipments webhook: refreshes the shipment and the status of the order it belongs to, importing the order
+     * when it is not in the ERP yet.
+     */
+    public function syncShipmentById(string $shipmentId, ?People $provider): ?Order
+    {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        $order = $this->findOrderByShipmentId($shipmentId);
+        if ($order instanceof Order) {
+            $provider ??= $order->getProvider();
+            $orderId = trim((string) ($this->readOrderRemoteState($order)['id'] ?? $order->getExternalCode() ?? ''));
+            if ($orderId !== '' && $provider instanceof People) {
+                $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+                if (is_array($payload)) {
+                    return $this->importOrderPayload($payload, $provider);
+                }
+            }
+
+            return null;
+        }
+
+        if (!$provider instanceof People) {
+            return null;
+        }
+
+        $shipment = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+        $orderId = trim((string) ($shipment['order_id'] ?? ''));
+        if ($orderId === '') {
+            return null;
+        }
+
+        $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+
+        return is_array($payload) ? $this->importOrderPayload($payload, $provider) : null;
+    }
+
+    private function readOrderRemoteState(Order $order): array
+    {
+        $info = $order->getOtherInformations(true);
+        $key = self::APP_CONTEXT;
+        $value = is_object($info) && isset($info->$key) ? $info->$key : null;
+
+        return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
+    }
+
+    /**
+     * Periodic reconciliation (maintenance routine and console): imports and refreshes the orders created in the
+     * last $days days, then refreshes up to $openLimit older ERP orders that are still not final, oldest sync
+     * first, so status changes missed by the webhook still reach the ERP.
+     *
+     * @return array{success: bool, imported: int, updated: int, failed: int, refreshed_open: int, total: ?int}
+     */
+    public function reconcileOrders(People $provider, int $days = 3, int $openLimit = 40, int $maxPages = 20): array
+    {
+        $imported = 0;
+        $updated = 0;
+        $failed = 0;
+        $total = null;
+        $seen = [];
+
+        for ($page = 0, $offset = 0; $page < $maxPages; $page++, $offset += 50) {
+            $result = $this->importRecentOrders($provider, 50, null, $offset, $days);
+            if (empty($result['orders']) && !empty($result['error'])) {
+                $failed++;
+                break;
+            }
+            $imported += (int) ($result['imported'] ?? 0);
+            $updated += (int) ($result['updated'] ?? 0);
+            $failed += (int) ($result['failed'] ?? 0);
+            foreach ($result['orders'] ?? [] as $row) {
+                $seen[(string) ($row['remote_id'] ?? '')] = true;
+            }
+            $total = isset($result['paging']['total']) ? (int) $result['paging']['total'] : null;
+            if ($total === null || $offset + 50 >= $total) {
+                break;
+            }
+        }
+
+        $refreshed = 0;
+        if ($openLimit > 0) {
+            $openOrders = $this->entityManager->createQueryBuilder()
+                ->select('o')
+                ->from(Order::class, 'o')
+                ->join('o.status', 's')
+                ->andWhere('o.provider = :provider')
+                ->andWhere('o.app = :app')
+                ->andWhere('s.realStatus IN (:open)')
+                ->andWhere('o.orderDate >= :since')
+                ->setParameter('provider', $provider)
+                ->setParameter('app', Order::APP_MERCADO_LIVRE)
+                ->setParameter('open', ['open', 'pending'])
+                ->setParameter('since', new \DateTimeImmutable('-60 days'))
+                ->orderBy('o.alterDate', 'ASC')
+                ->setMaxResults($openLimit + count($seen))
+                ->getQuery()
+                ->getResult();
+
+            foreach ($openOrders as $order) {
+                if ($refreshed >= $openLimit) {
+                    break;
+                }
+                $remoteId = trim((string) ($this->readOrderRemoteState($order)['id'] ?? $order->getExternalCode() ?? ''));
+                if ($remoteId === '' || isset($seen[$remoteId])) {
+                    continue;
+                }
+                $payload = $this->mercadoLivreClient->getOrder($remoteId, $provider);
+                if (!is_array($payload)) {
+                    $failed++;
+                    continue;
+                }
+                try {
+                    $this->importOrderPayload($payload, $provider);
+                    $refreshed++;
+                } catch (\Throwable $exception) {
+                    $failed++;
+                    self::$logger?->error('Mercado Livre order reconcile failed', [
+                        'order_id' => $remoteId,
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            }
+        }
+
+        $this->storeProviderState($provider, [
+            'last_orders_reconcile_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return [
+            'success' => $failed === 0,
+            'imported' => $imported,
+            'updated' => $updated,
+            'failed' => $failed,
+            'refreshed_open' => $refreshed,
+            'total' => $total,
+        ];
+    }
+
+    /** @return list<People> companies of the current tenant connected to Mercado Livre */
+    public function listConnectedProviders(): array
+    {
+        $configs = $this->entityManager->getRepository(Config::class)->findBy(['configKey' => self::CONFIG_USER_ID]);
+        $providers = [];
+        foreach ($configs as $config) {
+            $people = $config instanceof Config ? $config->getPeople() : null;
+            if ($people instanceof People && $this->readConfigValue($people, self::CONFIG_ACCESS_TOKEN) !== '') {
+                $providers[(int) $people->getId()] = $people;
+            }
+        }
+
+        return array_values($providers);
     }
 
     /**
@@ -1531,16 +1726,37 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         );
     }
 
-    private function resolveOrderStatus(string $remoteStatus): \ControleOnline\Entity\Status
+    private function resolveOrderStatus(string $remoteStatus, array $shipment = [], array $tags = []): \ControleOnline\Entity\Status
     {
-        $normalized = strtolower($remoteStatus);
+        [$realStatus, $label] = MercadoLivreOrderStatus::resolve($remoteStatus, $shipment, $tags);
 
-        return match ($normalized) {
-            'paid', 'confirmed' => $this->statusService->discoveryStatus('open', 'open', 'order'),
-            'cancelled', 'canceled' => $this->statusService->discoveryStatus('canceled', 'canceled', 'order'),
-            'delivered', 'completed' => $this->statusService->discoveryStatus('closed', 'closed', 'order'),
-            default => $this->statusService->discoveryStatus('pending', 'waiting payment', 'order'),
-        };
+        return $this->discoverOrderStatus($realStatus, $label);
+    }
+
+    /**
+     * Finds the tenant order status by its label, creating it when missing. StatusService::discoveryStatus falls
+     * back to any status with the same real_status, which would collapse paid, ready to ship and shipped into one.
+     */
+    private function discoverOrderStatus(string $realStatus, string $label): \ControleOnline\Entity\Status
+    {
+        $repository = $this->entityManager->getRepository(\ControleOnline\Entity\Status::class);
+        $status = $repository->findOneBy(['status' => $label, 'context' => 'order']);
+        if ($status instanceof \ControleOnline\Entity\Status) {
+            return $status;
+        }
+
+        $status = new \ControleOnline\Entity\Status();
+        $status->setRealStatus($realStatus);
+        $status->setStatus($label);
+        $status->setContext('order');
+        $status->setVisibility('public');
+        $status->setNotify(0);
+        $status->setSystem(0);
+        $status->setColor(self::STATUS_COLORS[$label] ?? '');
+        $this->entityManager->persist($status);
+        $this->entityManager->flush();
+
+        return $status;
     }
 
     private function resolveProviderUserId(People $provider): string
