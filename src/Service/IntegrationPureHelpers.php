@@ -33,4 +33,48 @@ class IntegrationPureHelpers
         ));
     }
 
+
+    public const ORDERS_BATCH_CREATED_EVENT = 'orders.batch_created';
+
+    /**
+     * Manager push for the orders created inside one batch (api-platform-integration#221): the original message
+     * when there is one order, otherwise a single summary ("N pedidos novos") with the order ids.
+     *
+     * @param list<string> $messages order.created push payloads of one company
+     */
+    public static function batchedOrderCreatedPush(array $messages): string
+    {
+        $orders = [];
+        $first = null;
+        foreach ($messages as $message) {
+            $payload = json_decode((string) $message, true);
+            if (!is_array($payload)) {
+                continue;
+            }
+            $first ??= $payload;
+            $id = (string) ($payload['orderId'] ?? $payload['order'] ?? '');
+            $orders[$id !== '' ? $id : 'msg' . count($orders)] = $message;
+        }
+
+        if (count($orders) <= 1) {
+            return (string) (reset($orders) ?: ($messages[0] ?? '{}'));
+        }
+
+        $count = count($orders);
+        $ids = array_values(array_filter(array_keys($orders), static fn (string $id): bool => !str_starts_with($id, 'msg')));
+        $summary = [
+            'store' => 'orders',
+            'event' => self::ORDERS_BATCH_CREATED_EVENT,
+            'company' => (string) ($first['company'] ?? $first['companyId'] ?? ''),
+            'companyId' => (string) ($first['companyId'] ?? $first['company'] ?? ''),
+            'provider' => (string) ($first['provider'] ?? $first['companyId'] ?? ''),
+            'count' => $count,
+            'orders' => array_slice($ids, 0, 50),
+            'notificationHeader' => sprintf('%d pedidos novos', $count),
+            'notificationBody' => 'Toque para ver os pedidos.',
+            'sentAt' => date(DATE_ATOM),
+        ];
+
+        return (string) json_encode($summary, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
 }
