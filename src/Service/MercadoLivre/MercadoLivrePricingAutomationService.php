@@ -332,7 +332,8 @@ class MercadoLivrePricingAutomationService
     }
 
     /** Re-floors the products relinked before (extra data relinked_from) with the price of their listing today. */
-    public function refloorRelinked(People $company, bool $dryRun = true): array
+    /** @param array<int, float> $prices explicit floor per product (e.g. the listing price before the first push) */
+    public function refloorRelinked(People $company, bool $dryRun = true, array $prices = []): array
     {
         $out = ['products' => 0, 'dry_run' => $dryRun, 'results' => []];
         $rows = $this->entityManager->getConnection()->fetchAllAssociative(
@@ -345,7 +346,15 @@ class MercadoLivrePricingAutomationService
             $productId = (int) $row['entity_id'];
             $itemId = $this->remoteItemId($productId);
             $price = $itemId !== '' ? $this->livePrice($company, $itemId) : null;
-            if (!$dryRun && $itemId !== '') {
+            if (isset($prices[$productId]) && $prices[$productId] > 0) {
+                $price = round((float) $prices[$productId], 2);
+                if (!$dryRun) {
+                    $this->entityManager->getConnection()->executeStatement(
+                        'UPDATE product SET price_floor = ?, price_floor_at = ? WHERE id = ? AND price_floor IS NOT NULL',
+                        [number_format($price, 2, '.', ''), date('Y-m-d H:i:s'), $productId]
+                    );
+                }
+            } elseif (!$dryRun && $itemId !== '') {
                 $price = $this->refloor($company, $productId, $itemId);
             }
             $out['products']++;
