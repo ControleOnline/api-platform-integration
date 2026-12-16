@@ -67,6 +67,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?TokenStorageInterface $tokenStorage = null,
         private readonly ?MercadoLivre\MercadoLivreStockService $stockService = null,
         private readonly ?MercadoLivre\MercadoLivreProductMergeService $productMerge = null,
+        private readonly ?Picking\ProductBarcodeService $productBarcodes = null,
         private readonly ?MercadoLivre\MercadoLivreInvoiceService $invoiceService = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
@@ -1613,6 +1614,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'category_id', $item['category_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'listing_type_id', $item['listing_type_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'catalog_product_id', $item['catalog_product_id'] ?? '', 'text', 'mercadolivre');
+        // GTIN of the listing (and of each variation when the payload carries it) feeds the picking scan (#274).
+        $this->productBarcodes?->syncMercadoLivreItem((int) $product->getId(), $item);
 
         $settings = [
             'source' => 'mercadolivre',
@@ -2165,6 +2168,12 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     public function getOrderProductVariation(OrderProduct $orderProduct): string
     {
         return (string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'OrderProduct', (int) $orderProduct->getId(), 'variation') ?? '');
+    }
+
+    /** Mercado Livre variation id of the order item ('' for listings without variations). */
+    public function getOrderProductVariationId(OrderProduct $orderProduct): string
+    {
+        return (string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'OrderProduct', (int) $orderProduct->getId(), 'variation_id') ?? '');
     }
 
     /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
