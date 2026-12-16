@@ -213,11 +213,21 @@ class MercadoLivrePricingAutomationService
     public function relinkClosed(People $company, bool $dryRun = true): array
     {
         $sellerId = trim((string) ($this->configService->getConfig($company, 'mercado-livre-user-id') ?? ''), "\" \n");
-        $linked = array_map('strval', $this->entityManager->getConnection()->fetchFirstColumn(
-            "SELECT de.data_value FROM extra_data de INNER JOIN extra_fields ef ON ef.id = de.extra_fields_id
-              WHERE ef.context = ? AND ef.field_name = 'id' AND de.entity_name = 'Product'",
+        // item id => owner product, and duplicate => main product (merge-duplicates "merged_into").
+        $owners = [];
+        $mergedInto = [];
+        foreach ($this->entityManager->getConnection()->fetchAllAssociative(
+            "SELECT de.entity_id, de.data_value, ef.field_name FROM extra_data de INNER JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE ef.context = ? AND ef.field_name IN ('id', 'merged_into') AND de.entity_name = 'Product' ORDER BY de.id",
             [self::CONTEXT]
-        ));
+        ) as $row) {
+            if ($row['field_name'] === 'id') {
+                $owners[(string) $row['data_value']] = (int) $row['entity_id'];
+            } elseif (is_numeric($row['data_value'])) {
+                $mergedInto[(int) $row['entity_id']] = (int) $row['data_value'];
+            }
+        }
+        $linked = array_map('strval', array_keys($owners));
         $summary = ['closed' => 0, 'relinked' => 0, 'would_relink' => 0, 'not_safe' => 0, 'dry_run' => $dryRun, 'results' => []];
         foreach (array_keys($this->eligibleRanges($company, null)) as $productId) {
             $itemId = $this->remoteItemId($productId);
@@ -256,10 +266,12 @@ class MercadoLivrePricingAutomationService
                     $candidates[] = $body;
                 }
             }
-            $target = MercadoLivrePricingAutomation::relinkTarget($closed, $candidates, $linked);
+            // A listing of a duplicate already merged into this product is not "linked to another product".
+            $linkedElsewhere = array_values(array_filter($linked, static fn (string $id): bool => ($mergedInto[$owners[$id] ?? 0] ?? null) !== $productId));
+            $target = MercadoLivrePricingAutomation::relinkTarget($closed, $candidates, $linkedElsewhere);
             $row = [
                 'product_id' => $productId, 'closed_item' => $itemId, 'title' => (string) ($closed['title'] ?? ''), 'sku' => $sku, 'user_product' => $up,
-                'candidates' => array_map(static fn(array $c): string => $c['id'] . ':' . ($c['status'] ?? '') . (in_array((string) $c['id'], $linked, true) ? ':linked' : ''), $candidates),
+                'candidates' => array_map(static fn(array $c): string => $c['id'] . ':' . ($c['status'] ?? '') . (isset($owners[(string) $c['id']]) ? ':product' . $owners[(string) $c['id']] : ''), $candidates),
                 'target' => $target,
             ];
             if ($target === null) {
