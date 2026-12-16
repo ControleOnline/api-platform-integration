@@ -52,6 +52,9 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             ->addOption('revert', null, InputOption::VALUE_NONE, 'Desfaz a última unificação (ou a de --file)')
             ->addOption('file', null, InputOption::VALUE_REQUIRED, 'ID do arquivo de backup a desfazer')
             ->addOption('history', null, InputOption::VALUE_NONE, 'Lista as unificações feitas')
+            ->addOption('products', null, InputOption::VALUE_REQUIRED, 'Só os grupos com estes produtos (ids separados por vírgula)')
+            ->addOption('by-sku', null, InputOption::VALUE_NONE, 'Une também anúncios com o mesmo SKU no formato GTIN')
+            ->addOption('skip-conflicts', null, InputOption::VALUE_NONE, 'Aplica só os grupos sem pedido em aberto nem estoque nos dois produtos')
             ->addOption('json', null, InputOption::VALUE_NONE, 'Saída em JSON');
     }
 
@@ -86,7 +89,20 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             return $this->print($output, $result, $json) ?: ($result['success'] ? Command::SUCCESS : Command::FAILURE);
         }
 
-        $plan = $this->mergeService->plan($company);
+        $only = trim((string) $input->getOption('products'));
+        $plan = $this->mergeService->plan($company, $only !== '' ? array_map('intval', explode(',', $only)) : null, (bool) $input->getOption('by-sku'));
+        if (!empty($plan['success']) && $input->getOption('skip-conflicts')) {
+            $plan['skipped_conflicts'] = [];
+            $plan['groups'] = array_values(array_filter($plan['groups'], static function (array $group) use (&$plan): bool {
+                foreach ($group['duplicates'] as $duplicate) {
+                    if (!empty($duplicate['conflict'])) {
+                        $plan['skipped_conflicts'][] = $group['main']['product_id'];
+                        return false;
+                    }
+                }
+                return true;
+            }));
+        }
         if (empty($plan['success'])) {
             $output->writeln(sprintf('<error>Falhou: %s</error>', $plan['error'] ?? 'erro'));
             return Command::FAILURE;
@@ -98,17 +114,22 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             }
             foreach ($plan['groups'] as $group) {
                 $output->writeln(sprintf(
-                    'Principal %d (%d pedidos) <- %s',
+                    'Principal %d %s (%d pedidos) [%s] <- %s',
                     $group['main']['product_id'],
+                    $group['main']['product'],
                     $group['main']['orders'],
+                    implode(',', $group['main']['items']),
                     implode(', ', array_map(
-                        static fn (array $d): string => sprintf('%d (%d pedidos, %d itens, %d estoques)', $d['product_id'], $d['orders'], $d['order_items'], $d['stock_rows']),
+                        static fn (array $d): string => sprintf('%d (%d pedidos, %d itens, %d estoques, %d em aberto%s) [%s]', $d['product_id'], $d['orders'], $d['order_items'], $d['stock_rows'], $d['open_orders'] ?? 0, !empty($d['conflict']) ? ', CONFLITO' : '', implode(',', $d['items'])),
                         $group['duplicates']
                     ))
                 ));
             }
             foreach ($plan['warnings'] as $warning) {
                 $output->writeln('<comment>' . $warning . '</comment>');
+            }
+            if (!empty($plan['skipped_conflicts'])) {
+                $output->writeln('Com conflito (fora): ' . implode(',', array_unique($plan['skipped_conflicts'])));
             }
             $output->writeln('Totais: ' . json_encode($plan['totals']));
             return Command::SUCCESS;
