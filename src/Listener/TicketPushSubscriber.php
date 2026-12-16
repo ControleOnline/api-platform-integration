@@ -21,12 +21,18 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
  * - responsible changed: the responsible person;
  * - new request (created, escalated by the AI from an /ai chat, or out of the triage menu): the responsible
  *   person, whoever answers that context and the company's owners/directors/managers/admins
- *   (api-platform-integration#267). The first message of that request does not repeat the warning.
+ *   (api-platform-integration#267). The first message of that request does not repeat the warning;
+ * - customer contacts the AI is triaging (types ia/triage, the /ia tab): a new contact and every new customer
+ *   message reach the responsible person, else whoever answers support and the company's admins. The internal
+ *   /ai chat (announce channel mcp) never pushes.
  */
 class TicketPushSubscriber implements EventSubscriberInterface
 {
     /** Link types of the people who run the company: they hear of every new request. */
     public const ADMIN_LINKS = ['owner', 'director', 'manager', 'admin'];
+
+    /** Customer conversations still with the AI or in the department menu (the /ia tab). */
+    public const CONTACT_TYPES = ['ia', 'triage'];
 
     /** Who got "Novo chamado" is not warned again by the first message of the request within this window. */
     private const DEDUP_SECONDS = 120;
@@ -54,7 +60,11 @@ class TicketPushSubscriber implements EventSubscriberInterface
             if ($entity instanceof TaskInteration && in_array($phase, ['postPersist', EntityChangedEvent::POST_PERSIST], true)) {
                 $this->onMessage($entity);
             } elseif ($entity instanceof Task && in_array($phase, ['postPersist', EntityChangedEvent::POST_PERSIST], true)) {
-                $this->onNewTicket($entity, $entity->getRegisteredBy());
+                if (self::isContact($entity)) {
+                    $this->onNewContact($entity);
+                } else {
+                    $this->onNewTicket($entity, $entity->getRegisteredBy());
+                }
             } elseif ($entity instanceof Task && in_array($phase, ['postUpdate', EntityChangedEvent::POST_UPDATE], true)) {
                 $old = $event->getOldEntity();
                 if ($old instanceof Task && !TicketRulesService::isTicket($old) && TicketRulesService::isTicket($entity)) {
@@ -70,9 +80,63 @@ class TicketPushSubscriber implements EventSubscriberInterface
         }
     }
 
+    /** A customer conversation of the /ia tab (not the internal /ai chat). */
+    public static function isContact(?Task $task): bool
+    {
+        if (!$task instanceof Task || !in_array($task->getType(), self::CONTACT_TYPES, true)) {
+            return false;
+        }
+        $announce = $task->getAnnounce(true);
+
+        return !(is_array($announce) && ($announce['channel'] ?? null) === 'mcp');
+    }
+
+    /** Who hears of a contact: the responsible person, else whoever answers support and the company's admins. */
+    private function contactRecipients(Task $task): array
+    {
+        if ($task->getTaskFor()) {
+            return [$task->getTaskFor()];
+        }
+        $company = $task->getProvider();
+        if (!$company instanceof People) {
+            return [];
+        }
+
+        return array_merge($this->ticketRules->responders($company, TicketRulesService::SUPPORT), $this->admins($company));
+    }
+
+    private function onNewContact(Task $task): void
+    {
+        $client = $task->getClient();
+        $recipients = array_filter(
+            $this->contactRecipients($task),
+            static fn($people) => $people instanceof People && $people->getId() !== $client?->getId(),
+        );
+        $this->dispatch($task, $recipients, $task->getRegisteredBy(), 'Novo contato', $this->label($task), true, true);
+    }
+
+    /** A customer message in a contact: the company hears of it (the AI and the attendants' own replies do not push). */
+    private function onContactMessage(TaskInteration $interaction): void
+    {
+        $task = $interaction->getTask();
+        $author = $interaction->getRegisteredBy();
+        if ($interaction->getType() !== 'comment' || !$author instanceof People || !$this->ticketRules->isCustomerSide($task, $author)) {
+            return;
+        }
+        $from = $author->getAlias() ?: $author->getName();
+        $body = trim((string) $interaction->getBody());
+        $body = $body !== '' ? mb_substr($body, 0, 140) : ($interaction->getFile() ? 'Anexo' : 'Nova mensagem');
+        $this->dispatch($task, $this->contactRecipients($task), $author, trim($from . ' · ' . $this->label($task), ' ·'), $body, true);
+    }
+
     private function onMessage(TaskInteration $interaction): void
     {
         $task = $interaction->getTask();
+        if (self::isContact($task)) {
+            $this->onContactMessage($interaction);
+
+            return;
+        }
         if (!TicketRulesService::isTicket($task) || $interaction->getType() !== 'comment') {
             return;
         }
