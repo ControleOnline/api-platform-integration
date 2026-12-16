@@ -747,6 +747,27 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ];
         }
 
+        // Same quantity in ML already: nothing to send, only keep the listing status in line with the stock (#143).
+        $remoteQuantity = is_array($item) && isset($item['available_quantity']) && is_numeric($item['available_quantity'])
+            ? (int) $item['available_quantity']
+            : null;
+        if ($remoteQuantity !== null && $remoteQuantity === $availableQuantity) {
+            $statusChange = $this->syncItemStatusWithStock($provider, $itemId, $availableQuantity, $item);
+
+            return [
+                'success' => true,
+                'unchanged' => true,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'status_change' => $statusChange,
+                'remote' => [
+                    'id' => $item['id'] ?? $itemId,
+                    'status' => $item['status'] ?? null,
+                    'available_quantity' => $remoteQuantity,
+                ],
+            ];
+        }
+
         $remote = $this->mercadoLivreClient->updateItemAvailableQuantity($itemId, $availableQuantity, $provider);
         if (!is_array($remote)) {
             $this->storeProviderState($provider, [
@@ -784,6 +805,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             );
         }
 
+        $statusChange = $this->syncItemStatusWithStock($provider, $itemId, $availableQuantity, $remote + (is_array($item) ? $item : []));
+
         $this->storeProviderState($provider, [
             'last_stock_push_at' => date('Y-m-d H:i:s'),
             'last_error_code' => null,
@@ -792,6 +815,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
         return [
             'success' => true,
+            'status_change' => $statusChange,
             'item_id' => $itemId,
             'available_quantity' => isset($remote['available_quantity'])
                 ? (int) $remote['available_quantity']
@@ -949,6 +973,138 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             'skipped' => $skipped,
             'results' => $results,
         ];
+    }
+
+    /**
+     * Keeps the listing status in line with the ERP stock (api-platform-integration#143): stock 0 pauses an active
+     * listing; stock back reactivates a listing paused for lack of stock (ML "out_of_stock") or paused by this sync.
+     * A listing paused by the seller, closed or under review is never touched.
+     *
+     * @param array<string, mixed> $remote listing as answered by Mercado Livre (status, sub_status)
+     * @return string|null "paused", "activated", "pause_failed", "activate_failed" or null when nothing changed
+     */
+    private function syncItemStatusWithStock(People $provider, string $itemId, int $availableQuantity, ?array $remote): ?string
+    {
+        if (!is_array($remote)) {
+            return null;
+        }
+        $status = strtolower(trim((string) ($remote['status'] ?? '')));
+        $subStatus = array_map(static fn ($value): string => strtolower((string) $value), (array) ($remote['sub_status'] ?? []));
+        $product = $this->findProductByRemoteId($itemId);
+        $pausedByErp = $product instanceof Product && trim((string) ($this->extraDataService->getExtraDataValue(
+            self::APP_CONTEXT,
+            'Product',
+            (int) $product->getId(),
+            'paused_by_erp'
+        ) ?? '')) === '1';
+
+        if ($availableQuantity === 0 && $status === 'active') {
+            if (!is_array($this->mercadoLivreClient->updateItemStatus($itemId, 'paused', $provider))) {
+                return 'pause_failed';
+            }
+            $this->markPausedByErp($product, true);
+
+            return 'paused';
+        }
+
+        if ($availableQuantity > 0 && $status === 'paused' && ($pausedByErp || in_array('out_of_stock', $subStatus, true))) {
+            if (!is_array($this->mercadoLivreClient->updateItemStatus($itemId, 'active', $provider))) {
+                return 'activate_failed';
+            }
+            $this->markPausedByErp($product, false);
+
+            return 'activated';
+        }
+
+        if ($pausedByErp && $status === 'active') {
+            $this->markPausedByErp($product, false);
+        }
+
+        return null;
+    }
+
+    private function markPausedByErp(?Product $product, bool $paused): void
+    {
+        if (!$product instanceof Product) {
+            return;
+        }
+        $this->extraDataService->upsertExtraDataValue(
+            self::APP_CONTEXT,
+            'Product',
+            (int) $product->getId(),
+            'paused_by_erp',
+            $paused ? '1' : '0',
+            'text',
+            'mercadolivre'
+        );
+    }
+
+    /**
+     * Sends the ERP stock of the own warehouse ("Galpão", linked on the integration screen) to every Mercado Livre
+     * listing of the company that is not Full, pausing and reactivating listings with the stock (#143).
+     * Does nothing while "marketplace-stock-master" is not "erp": the owner turns the ERP -> ML stock on there.
+     * Products without a stock row in the own warehouse are skipped, never sent as zero.
+     */
+    public function syncStockToMarketplace(People $provider): array
+    {
+        if ($this->stockService === null || !$this->stockService->canPushToMarketplace($provider)) {
+            return ['success' => true, 'skipped' => 'stock_master_is_marketplace'];
+        }
+        $mapping = $this->stockService->getMapping($provider);
+        if ($mapping === null) {
+            return ['success' => true, 'skipped' => 'missing_mapping'];
+        }
+
+        $inventoryRepository = $this->entityManager->getRepository(ProductInventory::class);
+        $counts = ['pushed' => 0, 'unchanged' => 0, 'skipped' => 0, 'failed' => 0, 'paused' => 0, 'activated' => 0];
+        $errors = [];
+        $products = $this->entityManager->getRepository(Product::class)->findBy(['company' => $provider], ['id' => 'ASC']);
+        foreach ($products as $product) {
+            if (!$product instanceof Product) {
+                continue;
+            }
+            $itemId = $this->resolveRemoteItemIdForProduct($product);
+            if ($itemId === '') {
+                continue;
+            }
+            $row = $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]);
+            if (!$row instanceof ProductInventory) {
+                $counts['skipped']++;
+                continue;
+            }
+
+            try {
+                $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
+            } catch (\Throwable $exception) {
+                $result = ['success' => false, 'error' => $exception->getMessage()];
+            }
+
+            match (true) {
+                !empty($result['skipped']) => $counts['skipped']++,
+                !empty($result['unchanged']) => $counts['unchanged']++,
+                !empty($result['success']) => $counts['pushed']++,
+                default => $counts['failed']++,
+            };
+            if (in_array($result['status_change'] ?? null, ['paused', 'activated'], true)) {
+                $counts[$result['status_change']]++;
+            } elseif (in_array($result['status_change'] ?? null, ['pause_failed', 'activate_failed'], true)) {
+                $counts['failed']++;
+            }
+            if (empty($result['success']) && count($errors) < 5) {
+                $errors[] = $itemId . ': ' . (string) ($result['error'] ?? 'error');
+            }
+        }
+
+        $this->storeProviderState($provider, [
+            'last_stock_sync_at' => date('Y-m-d H:i:s'),
+            'last_stock_sync_pushed' => $counts['pushed'],
+            'last_stock_sync_failed' => $counts['failed'],
+            'last_stock_sync_paused' => $counts['paused'],
+            'last_stock_sync_activated' => $counts['activated'],
+            'last_stock_sync_errors' => $errors,
+        ]);
+
+        return ['success' => $counts['failed'] === 0] + $counts + ['errors' => $errors];
     }
 
     private function resolveRemoteItemIdForProduct(Product $product): string

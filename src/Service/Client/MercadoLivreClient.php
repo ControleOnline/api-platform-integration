@@ -255,6 +255,21 @@ class MercadoLivreClient
         ], $provider);
     }
 
+    /** Pauses or reactivates a listing ("paused" or "active"). */
+    public function updateItemStatus(string $itemId, string $status, ?People $provider = null): ?array
+    {
+        $itemId = trim($itemId);
+        if ($itemId === '' || !in_array($status, ['paused', 'active'], true)) {
+            return null;
+        }
+
+        return $this->requestApi('PUT', '/items/' . rawurlencode($itemId), [
+            'json' => [
+                'status' => $status,
+            ],
+        ], $provider);
+    }
+
     public function buildAuthorizationUrl(string $clientId, string $redirectUri, string $state, array $extraParams = []): array
     {
         $authorizationBaseUrl = trim((string) ($_ENV['OAUTH_MERCADO_LIVRE_AUTHORIZATION_URL'] ?? $_SERVER['OAUTH_MERCADO_LIVRE_AUTHORIZATION_URL'] ?? ''))

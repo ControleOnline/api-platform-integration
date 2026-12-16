@@ -21,6 +21,9 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
      */
     public const MIN_INTERVAL_SECONDS = 600;
 
+    /** ERP -> ML stock (#143) runs at most every 30 minutes, and only where "marketplace-stock-master" is "erp". */
+    public const STOCK_INTERVAL_SECONDS = 1800;
+
     public function __construct(private readonly MercadoLivreService $mercadoLivreService)
     {
     }
@@ -38,22 +41,37 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
     public function description(): string
     {
         return 'Importa os pedidos dos últimos 3 dias e atualiza o status (pagamento, envio, Full, entrega, devolução, '
-            . 'cancelamento) dos pedidos ainda em aberto, para não depender só do webhook.';
+            . 'cancelamento) dos pedidos ainda em aberto, para não depender só do webhook. Se o estoque mestre for o ERP, '
+            . 'envia o estoque do galpão aos anúncios (pausa sem estoque, reativa quando volta).';
     }
 
     public function run(): array
     {
         $summary = [];
         foreach ($this->mercadoLivreService->listConnectedProviders() as $provider) {
-            $last = strtotime((string) ($this->mercadoLivreService->getStoredIntegrationState($provider)['last_orders_reconcile_at'] ?? '')) ?: 0;
+            $id = (string) $provider->getId();
+            $state = $this->mercadoLivreService->getStoredIntegrationState($provider);
+            $last = strtotime((string) ($state['last_orders_reconcile_at'] ?? '')) ?: 0;
             if (time() - $last < self::MIN_INTERVAL_SECONDS) {
-                $summary[(string) $provider->getId()] = ['skipped' => 'recent', 'last' => date('Y-m-d H:i:s', $last)];
-                continue;
+                $summary[$id] = ['skipped' => 'recent', 'last' => date('Y-m-d H:i:s', $last)];
+            } else {
+                try {
+                    $summary[$id] = $this->mercadoLivreService->reconcileOrders($provider);
+                } catch (\Throwable $exception) {
+                    $summary[$id] = ['success' => false, 'error' => $exception->getMessage()];
+                }
             }
-            try {
-                $summary[(string) $provider->getId()] = $this->mercadoLivreService->reconcileOrders($provider);
-            } catch (\Throwable $exception) {
-                $summary[(string) $provider->getId()] = ['success' => false, 'error' => $exception->getMessage()];
+
+            $lastStock = strtotime((string) ($state['last_stock_sync_at'] ?? '')) ?: 0;
+            if (time() - $lastStock >= self::STOCK_INTERVAL_SECONDS) {
+                try {
+                    $stock = $this->mercadoLivreService->syncStockToMarketplace($provider);
+                } catch (\Throwable $exception) {
+                    $stock = ['success' => false, 'error' => $exception->getMessage()];
+                }
+                if (($stock['skipped'] ?? null) !== 'stock_master_is_marketplace') {
+                    $summary[$id] = ['orders' => $summary[$id], 'stock' => $stock];
+                }
             }
         }
 
