@@ -504,25 +504,39 @@ class MercadoLivreOrderFinanceService
         return $invoices;
     }
 
+    /**
+     * All the rows of a billing details resource. The API sometimes answers a page with fewer rows than "total"
+     * while last_id is already the last one (#203): fetch again (up to 3 times) and merge by detail_id.
+     */
     private function fetchBillingDetails(People $provider, string $path): ?array
     {
         $rows = [];
-        $fromId = 0;
-        for ($page = 0; $page < 50; $page++) {
-            $data = $this->billingRequest($provider, $path, ['document_type' => 'BILL', 'limit' => 1000, 'from_id' => $fromId, 'sort_by' => 'ID', 'order_by' => 'ASC']);
-            if (!is_array($data)) {
-                return null;
+        $total = 0;
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $fromId = 0;
+            for ($page = 0; $page < 50; $page++) {
+                $data = $this->billingRequest($provider, $path, ['document_type' => 'BILL', 'limit' => 1000, 'from_id' => $fromId, 'sort_by' => 'ID', 'order_by' => 'ASC']);
+                if (!is_array($data)) {
+                    return null;
+                }
+                $total = max($total, (int) ($data['total'] ?? 0));
+                $results = is_array($data['results'] ?? null) ? $data['results'] : [];
+                foreach ($results as $row) {
+                    $id = (string) ($row['charge_info']['detail_id'] ?? '');
+                    $id === '' ? $rows[] = $row : $rows[$id] = $row;
+                }
+                $lastId = (int) ($data['last_id'] ?? 0);
+                if ($results === [] || count($rows) >= $total || $lastId <= $fromId) {
+                    break;
+                }
+                $fromId = $lastId;
             }
-            $results = is_array($data['results'] ?? null) ? $data['results'] : [];
-            array_push($rows, ...$results);
-            $lastId = (int) ($data['last_id'] ?? 0);
-            if ($results === [] || count($rows) >= (int) ($data['total'] ?? 0) || $lastId <= $fromId) {
+            if (count($rows) >= $total) {
                 break;
             }
-            $fromId = $lastId;
         }
-
-        return $rows;
+        // Still incomplete: fail the period (keeps what was booked) instead of booking partial charges.
+        return count($rows) < $total ? null : array_values($rows);
     }
 
     private function markOrderSynced(Order $order, array $reconciliation): void
