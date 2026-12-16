@@ -112,6 +112,26 @@ final class MercadoLivreInvoiceData
     }
 
     /**
+     * CFOP of a sale: 5102/5101 inside the state; interstate 6102/6101 to an ICMS contributor and
+     * 6108/6107 to a non-contributor (final consumer), as the Mercado Livre Faturador does. The company
+     * configs override the internal or the interstate CFOP.
+     */
+    public static function cfop(string $emitUf, string $destUf, bool $ownProduction, bool $contributor, array $defaults = []): string
+    {
+        if (strtoupper(trim($emitUf)) === strtoupper(trim($destUf))) {
+            return (string) (($defaults['cfop_internal'] ?? null) ?: ($ownProduction ? '5101' : '5102'));
+        }
+        if (!empty($defaults['cfop_interstate'])) {
+            return (string) $defaults['cfop_interstate'];
+        }
+        if ($contributor) {
+            return $ownProduction ? '6101' : '6102';
+        }
+
+        return $ownProduction ? '6107' : '6108';
+    }
+
+    /**
      * Item of the invoice from an order item and the fiscal data registered for it in Mercado Livre
      * (GET /items/{id}/fiscal_information/detail). Throws when the NCM is missing.
      */
@@ -139,21 +159,15 @@ final class MercadoLivreInvoiceData
             'xProd' => $title,
             'NCM' => $ncm,
             'CEST' => !empty($tax['cest']) ? (string) $tax['cest'] : null,
-            'CFOP' => \ControleOnline\Service\Fiscal\NFeSaleXmlBuilder::cfop(
-                $emitUf,
-                $destUf,
-                $ownProduction,
-                $defaults['cfop_internal'] ?? null,
-                $defaults['cfop_interstate'] ?? null
-            ),
+            'CFOP' => self::cfop($emitUf, $destUf, $ownProduction, !empty($defaults['dest_contributor']), $defaults),
             'unit' => (string) (($fiscal['measurement_unit'] ?? null) ?: ($tax['measurement_unit'] ?? 'UN')),
             'qCom' => $quantity,
             'vUnCom' => $unitPrice,
             'vProd' => round($quantity * $unitPrice, 2),
             'orig' => (int) ($tax['origin_detail'] ?? 0),
             'CSOSN' => (string) (($defaults['csosn_override'] ?? null) ?: (($tax['csosn'] ?? null) ?: ($defaults['csosn'] ?? '102'))),
-            'PIS_CST' => (string) ($defaults['pis_cst'] ?? '49'),
-            'COFINS_CST' => (string) ($defaults['cofins_cst'] ?? '49'),
+            'PIS_CST' => (string) ($defaults['pis_cst'] ?? '07'),
+            'COFINS_CST' => (string) ($defaults['cofins_cst'] ?? '07'),
             'ownProduction' => $ownProduction,
             'xPed' => $orderId,
         ];

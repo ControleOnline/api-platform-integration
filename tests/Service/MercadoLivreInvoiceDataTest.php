@@ -1,0 +1,44 @@
+<?php
+
+namespace ControleOnline\Integration\Tests\Service;
+
+use ControleOnline\Service\MercadoLivre\MercadoLivreInvoiceData;
+use PHPUnit\Framework\TestCase;
+
+class MercadoLivreInvoiceDataTest extends TestCase
+{
+    public function testCfopFollowsTheFaturadorRules(): void
+    {
+        self::assertSame('5102', MercadoLivreInvoiceData::cfop('SP', 'SP', false, false));
+        self::assertSame('5101', MercadoLivreInvoiceData::cfop('SP', 'sp', true, false));
+        self::assertSame('6108', MercadoLivreInvoiceData::cfop('SP', 'RJ', false, false));
+        self::assertSame('6107', MercadoLivreInvoiceData::cfop('SP', 'RJ', true, false));
+        self::assertSame('6102', MercadoLivreInvoiceData::cfop('SP', 'RJ', false, true));
+        self::assertSame('6101', MercadoLivreInvoiceData::cfop('SP', 'RJ', true, true));
+    }
+
+    public function testCfopConfigsOverrideTheDefaults(): void
+    {
+        $defaults = ['cfop_internal' => '5405', 'cfop_interstate' => '6404'];
+        self::assertSame('5405', MercadoLivreInvoiceData::cfop('SP', 'SP', false, false, $defaults));
+        self::assertSame('6404', MercadoLivreInvoiceData::cfop('SP', 'MG', false, false, $defaults));
+    }
+
+    public function testItemUsesNonContributorCfopAndFaturadorPisCofins(): void
+    {
+        $item = MercadoLivreInvoiceData::item(
+            ['item' => ['id' => 'MLB1', 'title' => 'Fone', 'seller_sku' => 'SKU1'], 'quantity' => 2, 'unit_price' => 10.5],
+            ['tax_information' => ['ncm' => '8518.30.00', 'cest' => '2110200', 'origin_type' => 'reseller', 'origin_detail' => '2', 'csosn' => '102']],
+            '2000001',
+            'SP',
+            'BA',
+            []
+        );
+
+        self::assertSame('6108', $item['CFOP']);
+        self::assertSame('07', $item['PIS_CST']);
+        self::assertSame('07', $item['COFINS_CST']);
+        self::assertSame(2, $item['orig']);
+        self::assertSame(21.0, $item['vProd']);
+    }
+}
