@@ -42,7 +42,7 @@ class ShippingLabelController extends AbstractController
         $refresh = !in_array((string) $request->query->get('refresh', '1'), ['0', 'false'], true);
 
         return new JsonResponse($this->shippingService->summarize(
-            $this->shippingService->listPendingShipments($provider, $refresh)
+            $this->shippingService->collectShipments($provider, $refresh)
         ));
     }
 
