@@ -6,6 +6,9 @@ use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\iFoodService;
+use ControleOnline\Service\Marketplace\Jobs\IfoodMenuImportJob;
+use ControleOnline\Service\Marketplace\Jobs\IfoodMenuSyncJob;
+use ControleOnline\Service\Marketplace\Jobs\MarketplaceJobService;
 use ControleOnline\Service\RequestPayloadService;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,6 +31,7 @@ class IntegrationController extends AbstractController
         private PeopleService $peopleService,
         private iFoodService $iFoodService,
         private RequestPayloadService $requestPayloadService,
+        private MarketplaceJobService $jobService,
     ) {}
 
     private function normalizeString(mixed $value): string
@@ -45,6 +49,11 @@ class IntegrationController extends AbstractController
         }
 
         return trim((string) $value);
+    }
+
+    private function wantsQueue(Request $request, array $payload): bool
+    {
+        return in_array($payload['queue'] ?? $request->query->get('queue'), [true, 1, '1', 'true'], true);
     }
 
     private function getAuthenticatedPeople(): ?People
@@ -1568,6 +1577,14 @@ class IntegrationController extends AbstractController
             return $this->providerNotFound();
         }
 
+        // queue=1: recorded for the imports worker instead of running in the request (#176).
+        if ($this->wantsQueue($request, $payload)) {
+            return new JsonResponse(
+                $this->jobService->enqueue($provider, IfoodMenuSyncJob::TYPE, [], $this->getAuthenticatedPeople()),
+                Response::HTTP_ACCEPTED
+            );
+        }
+
         try {
             $result = $this->iFoodService->syncCatalogFromIfood($provider);
         } catch (\Throwable $e) {
@@ -1598,6 +1615,14 @@ class IntegrationController extends AbstractController
         $provider = $this->resolveProvider($request, $payload);
         if (!$provider) {
             return $this->providerNotFound();
+        }
+
+        // queue=1: recorded for the imports worker instead of running in the request (#176).
+        if ($this->wantsQueue($request, $payload)) {
+            return new JsonResponse(
+                $this->jobService->enqueue($provider, IfoodMenuImportJob::TYPE, [], $this->getAuthenticatedPeople()),
+                Response::HTTP_ACCEPTED
+            );
         }
 
         try {

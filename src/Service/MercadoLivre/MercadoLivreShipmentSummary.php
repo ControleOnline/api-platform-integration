@@ -1,0 +1,116 @@
+<?php
+
+namespace ControleOnline\Service\MercadoLivre;
+
+/**
+ * Pure helpers for Mercado Livre shipments: the summary kept on the order, which logistic types print a
+ * label here, and how a scanned label code maps back to a shipment.
+ */
+final class MercadoLivreShipmentSummary
+{
+    public const ORDER_KEY = 'MercadoLivreShipment';
+
+    /** Flex, agency drop-off and collection print a label here; fulfillment (Full) never does. */
+    public const LABEL_LOGISTIC_TYPES = ['self_service', 'xd_drop_off', 'cross_docking', 'drop_off'];
+
+    public const MODE_LABELS = [
+        'self_service' => 'Flex',
+        'xd_drop_off' => 'Agência',
+        'cross_docking' => 'Coleta',
+        'drop_off' => 'Correios',
+    ];
+
+    public static function fromRemote(string $shipmentId, ?array $remote, array $current = []): array
+    {
+        $logistic = is_array($remote['logistic'] ?? null) ? $remote['logistic'] : [];
+        $leadTime = is_array($remote['lead_time'] ?? null) ? $remote['lead_time'] : [];
+        $handling = is_array($leadTime['estimated_handling_limit'] ?? null) ? $leadTime['estimated_handling_limit'] : [];
+
+        $logisticType = (string) ($logistic['type'] ?? $remote['logistic_type'] ?? $current['logistic_type'] ?? '');
+
+        return [
+            'id' => $shipmentId,
+            'mode' => (string) ($logistic['mode'] ?? $remote['mode'] ?? $current['mode'] ?? ''),
+            'logistic_type' => $logisticType,
+            'status' => (string) ($remote['status'] ?? $current['status'] ?? ''),
+            'substatus' => (string) ($remote['substatus'] ?? $current['substatus'] ?? ''),
+            'handling_limit' => $handling['date'] ?? $current['handling_limit'] ?? null,
+            'printed_at' => $current['printed_at'] ?? null,
+            'printed_by' => $current['printed_by'] ?? null,
+            'packed_at' => $current['packed_at'] ?? null,
+            'invoice_key' => $current['invoice_key'] ?? null,
+            'synced_at' => $remote !== null ? date('Y-m-d H:i:s') : ($current['synced_at'] ?? null),
+        ];
+    }
+
+    public static function usesLabel(array $summary): bool
+    {
+        return in_array((string) ($summary['logistic_type'] ?? ''), self::LABEL_LOGISTIC_TYPES, true);
+    }
+
+    /** Mercado Livre prints only ready_to_ship shipments that are ready_to_print (first time) or printed (reprint). */
+    public static function isPrintable(array $summary): bool
+    {
+        return self::usesLabel($summary)
+            && ($summary['status'] ?? '') === 'ready_to_ship'
+            && in_array((string) ($summary['substatus'] ?? ''), ['ready_to_print', 'printed'], true);
+    }
+
+    public static function modeLabel(array $summary): string
+    {
+        return self::MODE_LABELS[(string) ($summary['logistic_type'] ?? '')] ?? '';
+    }
+
+    /**
+     * Reads what a barcode scanner typed from a printed label.
+     *  - Flex QR code: JSON carrying the shipment id ({"id":"4884...","t":"lm",...}).
+     *  - Agency / collection barcode (Code128): the shipment id digits.
+     *  - DANFE simplificado barcode: the 44-digit NF-e access key.
+     *
+     * @return array{type: 'shipment'|'invoice_key', value: string}|null
+     */
+    public static function parseScanCode(string $raw): ?array
+    {
+        $code = trim($raw);
+        if ($code === '') {
+            return null;
+        }
+
+        // Leitores USB em modo teclado (ABNT2/US trocado) e colagens em editores de texto
+        // trocam aspas retas por tipográficas ou omitem aspas, chaves e dois-pontos.
+        if ($code[0] === '{' || preg_match('/(?<![a-z_])(?:shipment_)?id(?![a-z_])/i', $code)) {
+            $normalized = self::normalizeQuotes($code);
+            $decoded = json_decode($normalized, true);
+            $id = is_array($decoded) ? trim((string) ($decoded['id'] ?? $decoded['shipment_id'] ?? '')) : '';
+            if (ctype_digit($id)) {
+                return ['type' => 'shipment', 'value' => $id];
+            }
+
+            if (preg_match('/(?<![a-z_])(?:shipment_)?id[^0-9a-z]{0,12}(\d{8,14})(?!\d)/i', $normalized, $match)) {
+                return ['type' => 'shipment', 'value' => $match[1]];
+            }
+
+            return null;
+        }
+
+        $digits = preg_replace('/\D+/', '', $code) ?? '';
+        if (strlen($digits) === 44) {
+            return ['type' => 'invoice_key', 'value' => $digits];
+        }
+
+        if ($digits !== '' && strlen($digits) >= 8 && strlen($digits) <= 14 && $digits === preg_replace('/\s+/', '', $code)) {
+            return ['type' => 'shipment', 'value' => $digits];
+        }
+
+        return null;
+    }
+
+    private static function normalizeQuotes(string $code): string
+    {
+        return str_replace(
+            ["\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{2033}", "\u{2036}", "\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}", "\u{2032}", "\u{2035}", "\u{00AB}", "\u{00BB}", "\u{00B4}", "\u{FF02}", "\u{FF07}", "'", '`'],
+            '"',
+            $code
+        );
+    }
+}

@@ -60,7 +60,18 @@ class TenantIntegrationCommand extends DefaultCommand
 
         try {
             $this->addLog('Iniciando a verificação da fila de integração...');
-            $integrations = $this->integrationService->getAllOpenIntegrations(1000);
+            // Conversations whose run died in 'processing' (#131): the customer must still get an answer.
+            try {
+                $reopened = $this->integrationService->reopenStaleProcessing();
+                if ($reopened > 0) {
+                    $this->addLog(sprintf('Reabertas %d integrações presas em processamento.', $reopened));
+                }
+            } catch (Throwable $e) {
+                $this->addLog('<error>Falha ao reabrir integrações presas: ' . $e->getMessage() . '</error>');
+            }
+            // Fallback: the webhook already dispatched each row to Messenger, so only the ones
+            // still open after 2 minutes (worker down, lost message) are picked here.
+            $integrations = $this->integrationService->getAllOpenIntegrations(1000, 120);
 
             foreach ($integrations as $integration)
                 try {

@@ -1,0 +1,44 @@
+<?php
+
+namespace ControleOnline\Tests\Service;
+
+use ControleOnline\Service\MercadoLivre\MercadoLivrePricingAutomation as P;
+use PHPUnit\Framework\TestCase;
+
+/** api-platform-integration#167 */
+class MercadoLivrePricingAutomationTest extends TestCase
+{
+    public function testPicksTheRuleToWinOnMercadoLivreFirst(): void
+    {
+        self::assertSame('INT', P::pickRule(['rules' => [['rule_id' => 'INT_EXT'], ['rule_id' => 'INT']]]));
+        self::assertSame('INT_EXT', P::pickRule(['rules' => [['rule_id' => 'int_ext']]]));
+        self::assertNull(P::pickRule(null));
+        self::assertNull(P::pickRule(['rules' => []]));
+    }
+
+    public function testPayloadNeedsRuleAndMinimum(): void
+    {
+        self::assertSame(['rule_id' => 'INT', 'min_price' => 150.0, 'max_price' => 200.0], P::payload('INT', 150, 200));
+        self::assertSame(['rule_id' => 'INT', 'min_price' => 150.0, 'max_price' => 150.0], P::payload('INT', 150, 100));
+        self::assertNull(P::payload(null, 150, 200));
+        self::assertNull(P::payload('INT', 0, 200));
+    }
+
+    public function testSyncDetection(): void
+    {
+        $automation = ['item_rule' => ['rule_id' => 'INT'], 'min_price' => 150, 'max_price' => 200];
+        self::assertSame('INT', P::currentRule($automation));
+        self::assertTrue(P::isInSync($automation, 150.0, 200.0));
+        self::assertFalse(P::isInSync($automation, 151.0, 200.0));
+        self::assertFalse(P::isInSync(null, 150.0, 200.0));
+    }
+
+    public function testSuggestedQuantityFromReplenishmentPlanning(): void
+    {
+        self::assertSame(510, P::suggestedQuantity(['recommendation' => ['recommendation_type' => 'REPLENISH', 'suggested_quantity' => ['type' => 'exact', 'value' => 510]]]));
+        self::assertSame(40, P::suggestedQuantity(['recommendation' => ['recommendation_type' => 'REPLENISH', 'suggested_quantity' => ['type' => 'range', 'min' => 20, 'max' => 40]]]));
+        self::assertSame(0, P::suggestedQuantity(['recommendation' => ['recommendation_type' => 'NO_REPLENISHMENT', 'suggested_quantity' => null]]));
+        self::assertNull(P::suggestedQuantity(['recommendation' => null]));
+        self::assertNull(P::suggestedQuantity(['recommendation' => ['recommendation_type' => 'REPLENISH', 'suggested_quantity' => null]]));
+    }
+}

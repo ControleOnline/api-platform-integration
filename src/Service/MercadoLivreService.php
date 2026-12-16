@@ -14,12 +14,17 @@ use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductCategory;
 use ControleOnline\Entity\ProductFile;
 use ControleOnline\Entity\ProductShowcase;
+use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Entity\ProductShowcaseItem;
 use ControleOnline\Entity\ProductUnity;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderStatus;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationStateProviderInterface;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, MarketplaceIntegrationStateProviderInterface
 {
@@ -32,6 +37,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     private const CONFIG_CLIENT_SECRET = 'OAUTH_MERCADO_LIVRE_CLIENT_SECRET';
     private const DEFAULT_SHOP_SOURCE = 'mercado-livre';
     private const CONFIG_MODULE_NAME = 'integration';
+    private const STATUS_COLORS = [
+        'waiting payment' => '#9e9e9e',
+        'paid' => '#ff9800',
+        'ready to ship' => '#2196f3',
+        'shipped' => '#3f51b5',
+        'full' => '#ffc107',
+        'shipped by full' => '#673ab7',
+        'delivered' => '#4caf50',
+        'not delivered' => '#e91e63',
+        'returned' => '#795548',
+        'canceled' => '#f44336',
+    ];
 
     protected static $logger;
 
@@ -45,8 +62,16 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly PeopleRoleService $peopleRoleService,
         private readonly StatusService $statusService,
         private readonly LoggerService $loggerService,
+        private readonly ?TokenStorageInterface $tokenStorage = null,
+        private readonly ?MercadoLivre\MercadoLivreStockService $stockService = null,
+        private readonly ?MercadoLivre\MercadoLivreProductMergeService $productMerge = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
+        // Every ML API call (orders, webhooks, stock, labels) renews an expired
+        // access token through here; before this only product import did.
+        $this->mercadoLivreClient->setTokenRefresher(
+            fn (People $provider): bool => $this->refreshProviderAccessToken($provider)
+        );
     }
 
     public function getMarketplaceKey(): string
@@ -57,6 +82,55 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     public function integrate(Integration $integration): ?Order
     {
         $body = $this->decodeJson($integration->getBody());
+        $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
+        $provider = $integration->getPeople() ?? $this->resolveProviderFromPayload($payload);
+
+        return $this->runAsProviderAdmin($provider, fn (): ?Order => $this->integrateBody($integration, $body));
+    }
+
+    /**
+     * Webhooks and queued imports run without a logged user, but catalog writes (products and categories created
+     * from an order item) require a company management grant. Runs $fn as an enabled owner/manager of the
+     * provider when there is no authenticated user, restoring the previous token afterwards.
+     */
+    public function runAsProviderAdmin(?People $provider, callable $fn): mixed
+    {
+        if (!$provider instanceof People || $this->tokenStorage === null || $this->tokenStorage->getToken()?->getUser() !== null) {
+            return $fn();
+        }
+
+        $user = $this->findProviderAdminUser($provider);
+        if ($user === null) {
+            return $fn();
+        }
+
+        $previous = $this->tokenStorage->getToken();
+        $this->tokenStorage->setToken(new UsernamePasswordToken($user, 'mercadolivre_sync', $user->getRoles()));
+        try {
+            return $fn();
+        } finally {
+            $this->tokenStorage->setToken($previous);
+        }
+    }
+
+    private function findProviderAdminUser(People $provider): ?\ControleOnline\Entity\User
+    {
+        $links = $this->entityManager->getRepository(\ControleOnline\Entity\PeopleLink::class)->findBy(
+            ['company' => $provider, 'linkType' => ['owner', 'manager'], 'enable' => true],
+            ['id' => 'ASC']
+        );
+        foreach ($links as $link) {
+            $user = $this->entityManager->getRepository(\ControleOnline\Entity\User::class)->findOneBy(['people' => $link->getPeople()]);
+            if ($user instanceof \ControleOnline\Entity\User) {
+                return $user;
+            }
+        }
+
+        return null;
+    }
+
+    private function integrateBody(Integration $integration, array $body): ?Order
+    {
         $action = strtolower(trim((string) ($body['action'] ?? '')));
 
         if ($action === 'products_import') {
@@ -104,9 +178,32 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ];
     }
 
+    /** Nickname of the connected ML account (read once from /users/me and kept in the provider state). */
+    private function withAccountNickname(People $provider, array $state): array
+    {
+        if (empty($state['connected']) || !empty($state['nickname'])) {
+            return $state;
+        }
+        try {
+            $user = $this->mercadoLivreClient->getCurrentUser($provider);
+        } catch (\Throwable) {
+            return $state;
+        }
+        $nickname = is_array($user) ? trim((string) ($user['nickname'] ?? '')) : '';
+        if ($nickname === '') {
+            return $state;
+        }
+        $this->storeProviderState($provider, ['nickname' => $nickname]);
+        $state['nickname'] = $nickname;
+
+        return $state;
+    }
+
     public function buildIntegrationDetail(People $provider, string $apiBaseUrl, string $appDomain): array
     {
-        $state = $this->getStoredIntegrationState($provider);
+        $state = $this->withAccountNickname($provider, $this->getStoredIntegrationState($provider));
+        // OAuth internals never go to the screen.
+        unset($state['oauth_pkce']);
         $shopShowcase = $this->findShopShowcase($provider);
         $oauthCallbackUrl = $this->buildOAuthCallbackUrl($apiBaseUrl, $appDomain);
         $notificationUrl = rtrim($apiBaseUrl, '/') . '/oauth/mercadolivre/notifications';
@@ -129,7 +226,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ],
             'configs' => [
                 self::CONFIG_USER_ID => $this->readConfigValue($provider, self::CONFIG_USER_ID),
-                self::CONFIG_REFRESH_TOKEN => $this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN),
+                self::CONFIG_REFRESH_TOKEN => $this->maskValue($this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN)),
                 self::CONFIG_ACCESS_TOKEN => $this->maskValue($this->readConfigValue($provider, self::CONFIG_ACCESS_TOKEN)),
                 self::CONFIG_SHOP_DOMAIN => $this->readConfigValue($provider, self::CONFIG_SHOP_DOMAIN),
             ],
@@ -327,6 +424,641 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ];
     }
 
+    /** Removes the ML authorization of the company; imported orders, products and stock stay. */
+    public function disconnect(People $provider): array
+    {
+        $this->persistProviderConfig($provider, self::CONFIG_ACCESS_TOKEN, '');
+        $this->persistProviderConfig($provider, self::CONFIG_REFRESH_TOKEN, '');
+        $this->storeProviderState($provider, [
+            'connected_at' => null,
+            'disconnected_at' => date('Y-m-d H:i:s'),
+            'nickname' => null,
+            'oauth_pkce' => null,
+        ]);
+
+        return ['success' => true];
+    }
+
+    /** MCP wrappers reuse the existing seller configuration and API client. */
+    public function mcpGetCurrentUser(People $provider): array
+    {
+        return $this->mercadoLivreClient->getCurrentUser($provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpSearchItems(People $provider, int $offset = 0, int $limit = 50): array
+    {
+        $userId = trim((string) ($this->getStoredIntegrationState($provider)['user_id'] ?? ''));
+        if ($userId === '') {
+            throw new \InvalidArgumentException('Mercado Livre seller id is not configured');
+        }
+        return $this->mercadoLivreClient->searchUserItems($userId, $provider, max(0, $offset), min(100, max(1, $limit)))
+            ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetItem(People $provider, string $itemId): array
+    {
+        return $this->mercadoLivreClient->getItem($itemId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetItemDescription(People $provider, string $itemId): array
+    {
+        return $this->mercadoLivreClient->getItemDescription($itemId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetCategory(People $provider, string $categoryId): array
+    {
+        return $this->mercadoLivreClient->getCategory($categoryId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetOrder(People $provider, string $orderId): array
+    {
+        return $this->mercadoLivreClient->getOrder($orderId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    /**
+     * List recent remote order ids for the connected seller.
+     *
+     * @return array{success:bool,seller_id?:string,results?:list<array>,paging?:array,error?:string}
+     */
+    public function searchOrders(People $provider, int $offset = 0, int $limit = 50, ?string $status = null, ?int $days = null): array
+    {
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return ['success' => false, 'error' => 'missing_user_id'];
+        }
+
+        $query = [
+            'offset' => max(0, $offset),
+            'limit' => max(1, min(50, $limit)),
+        ];
+        if ($status !== null && trim($status) !== '') {
+            $query['order.status'] = trim($status);
+        }
+        if ($days !== null && $days > 0) {
+            // Backfill window, e.g. re-import the last 30 days after an outage.
+            $query['order.date_created.from'] = (new \DateTimeImmutable('-' . min(365, $days) . ' days'))
+                ->setTime(0, 0)
+                ->format('Y-m-d\TH:i:s.000P');
+        }
+
+        $data = $this->mercadoLivreClient->searchOrders($userId, $query, $provider);
+        if (!is_array($data)) {
+            return ['success' => false, 'error' => 'api_error', 'seller_id' => $userId];
+        }
+
+        $results = [];
+        foreach (($data['results'] ?? []) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $results[] = [
+                'id' => $row['id'] ?? null,
+                'status' => $row['status'] ?? null,
+                'date_created' => $row['date_created'] ?? null,
+                'total_amount' => $row['total_amount'] ?? null,
+                'buyer_id' => $row['buyer']['id'] ?? null,
+            ];
+        }
+
+        return [
+            'success' => true,
+            'seller_id' => $userId,
+            'results' => $results,
+            'paging' => $data['paging'] ?? null,
+        ];
+    }
+
+    /**
+     * Imports every ML order created between $from and $to (cancelled included) with the idempotent importer
+     * (api-platform-integration#176). Stops at $deadline (unix time) and then reports incomplete = true.
+     *
+     * @return array{total:?int,imported:int,updated:int,failed:int,seen:int,incomplete:bool,error?:string}
+     */
+    public function importOrdersBetween(People $provider, \DateTimeInterface $from, \DateTimeInterface $to, ?int $deadline = null): array
+    {
+        $stats = ['total' => null, 'imported' => 0, 'updated' => 0, 'failed' => 0, 'seen' => 0, 'incomplete' => false];
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return $stats + ['error' => 'missing_user_id'];
+        }
+        $providerId = $provider->getId();
+
+        return $this->runAsProviderAdmin($provider, function () use ($stats, $userId, $providerId, $from, $to, $deadline): array {
+            $query = [
+                'order.date_created.from' => $from->format('Y-m-d\TH:i:s.000P'),
+                'order.date_created.to' => $to->format('Y-m-d\TH:i:s.000P'),
+                'sort' => 'date_asc',
+                'limit' => 50,
+            ];
+            $connection = $this->entityManager->getConnection();
+            for ($offset = 0; $stats['total'] === null || $offset < $stats['total']; $offset += 50) {
+                if ($deadline !== null && time() >= $deadline) {
+                    $stats['incomplete'] = true;
+                    break;
+                }
+                $provider = $this->entityManager->find(People::class, $providerId);
+                $data = $this->mercadoLivreClient->searchOrders($userId, $query + ['offset' => $offset], $provider);
+                if (!is_array($data)) {
+                    $stats['incomplete'] = true;
+                    $stats['error'] = 'api_error';
+                    break;
+                }
+                $stats['total'] = (int) ($data['paging']['total'] ?? 0);
+                foreach (($data['results'] ?? []) as $row) {
+                    $orderId = trim((string) ($row['id'] ?? ''));
+                    if ($orderId === '') {
+                        continue;
+                    }
+                    $stats['seen']++;
+                    $exists = (bool) $connection->fetchOne(
+                        "SELECT 1 FROM orders WHERE app = 'MercadoLivre' AND external_code = ?",
+                        [$orderId]
+                    );
+                    $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+                    if (!is_array($payload)) {
+                        $stats['failed']++;
+                        continue;
+                    }
+                    try {
+                        $this->importOrderPayload($payload, $provider);
+                        $exists ? $stats['updated']++ : $stats['imported']++;
+                    } catch (\Throwable $exception) {
+                        $stats['failed']++;
+                        if (!$this->entityManager->isOpen()) {
+                            $stats['incomplete'] = true;
+                            $stats['error'] = $exception->getMessage();
+
+                            return $stats;
+                        }
+                    }
+                }
+                // No EntityManager::clear() here: the queued Import being processed must stay managed.
+            }
+
+            return $stats;
+        });
+    }
+
+    /**
+     * Fetch and import up to $limit recent orders into local Order entities.
+     *
+     * @return array{success:bool,imported:int,skipped:int,failed:int,orders:list<array>,error?:string}
+     */
+    public function importRecentOrders(People $provider, int $limit = 20, ?string $status = null, int $offset = 0, ?int $days = null): array
+    {
+        return $this->runAsProviderAdmin($provider, fn (): array => $this->doImportRecentOrders($provider, $limit, $status, $offset, $days));
+    }
+
+    private function doImportRecentOrders(People $provider, int $limit, ?string $status, int $offset, ?int $days): array
+    {
+        $limit = max(1, min(50, $limit));
+        $search = $this->searchOrders($provider, $offset, $limit, $status, $days);
+        if (empty($search['success'])) {
+            return [
+                'success' => false,
+                'imported' => 0,
+                'skipped' => 0,
+                'failed' => 0,
+                'orders' => [],
+                'error' => $search['error'] ?? 'search_failed',
+            ];
+        }
+
+        $imported = 0;
+        $updated = 0;
+        $skipped = 0;
+        $failed = 0;
+        $orders = [];
+
+        foreach (($search['results'] ?? []) as $row) {
+            $orderId = trim((string) ($row['id'] ?? ''));
+            if ($orderId === '') {
+                $skipped++;
+                continue;
+            }
+
+            // Re-importing an order refreshes its status and shipment (idempotent: items are added only once).
+            $existing = $this->findOrderByRemoteId($orderId);
+
+            $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+            if (!is_array($payload)) {
+                $failed++;
+                $orders[] = ['remote_id' => $orderId, 'status' => 'fetch_failed'];
+                continue;
+            }
+
+            try {
+                $order = $this->importOrderPayload($payload, $provider);
+                if ($order instanceof \ControleOnline\Entity\Order) {
+                    $existing instanceof \ControleOnline\Entity\Order ? $updated++ : $imported++;
+                    $orders[] = [
+                        'remote_id' => $orderId,
+                        'local_id' => $order->getId(),
+                        'status' => $existing instanceof \ControleOnline\Entity\Order ? 'updated' : 'imported',
+                        'erp_status' => $order->getStatus()?->getStatus(),
+                    ];
+                } else {
+                    $failed++;
+                    $orders[] = ['remote_id' => $orderId, 'status' => 'import_null'];
+                }
+            } catch (\Throwable $e) {
+                $failed++;
+                $orders[] = [
+                    'remote_id' => $orderId,
+                    'status' => 'import_error',
+                    'error' => $e::class,
+                ];
+            }
+        }
+
+        $this->storeProviderState($provider, [
+            'last_orders_import_at' => date('Y-m-d H:i:s'),
+            'last_orders_import_count' => $imported,
+        ]);
+
+        return [
+            'success' => $failed === 0,
+            'imported' => $imported,
+            'updated' => $updated,
+            'skipped' => $skipped,
+            'failed' => $failed,
+            'orders' => $orders,
+            'paging' => $search['paging'] ?? null,
+        ];
+    }
+
+
+
+
+    /**
+     * Push available_quantity for a single ML item id (seller listing).
+     *
+     * @return array{success:bool,item_id:string,available_quantity:?int,error?:string,remote?:array}
+     */
+    public function pushItemStock(People $provider, string $itemId, int $availableQuantity): array
+    {
+        $itemId = trim($itemId);
+        if ($itemId === '') {
+            return [
+                'success' => false,
+                'item_id' => '',
+                'available_quantity' => null,
+                'error' => 'missing_item_id',
+            ];
+        }
+        if ($availableQuantity < 0) {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'error' => 'invalid_quantity',
+            ];
+        }
+
+        if ($this->readConfigValue($provider, self::CONFIG_ACCESS_TOKEN) === '') {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'error' => 'not_connected',
+            ];
+        }
+
+        // Until the company switches "marketplace-stock-master" to "erp", ML is the stock master: never overwrite it.
+        if ($this->stockService !== null && !$this->stockService->canPushToMarketplace($provider)) {
+            return [
+                'success' => false,
+                'skipped' => true,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'error' => 'stock_master_is_marketplace',
+            ];
+        }
+
+        // Full listings sell the stock kept in the Mercado Livre warehouse: the local stock must never overwrite it.
+        $item = $this->mercadoLivreClient->getItem($itemId, $provider);
+        if (is_array($item) && strtolower((string) ($item['shipping']['logistic_type'] ?? '')) === 'fulfillment') {
+            return [
+                'success' => true,
+                'skipped' => true,
+                'item_id' => $itemId,
+                'available_quantity' => isset($item['available_quantity']) ? (int) $item['available_quantity'] : null,
+                'error' => 'fulfillment_item',
+            ];
+        }
+
+        $remote = $this->mercadoLivreClient->updateItemAvailableQuantity($itemId, $availableQuantity, $provider);
+        if (!is_array($remote)) {
+            $this->storeProviderState($provider, [
+                'last_error_code' => 'stock_push_failed',
+                'last_error_message' => 'Falha ao atualizar estoque no Mercado Livre para ' . $itemId,
+            ]);
+
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'available_quantity' => $availableQuantity,
+                'error' => 'api_error',
+            ];
+        }
+
+        $product = $this->findProductByRemoteId($itemId);
+        if ($product instanceof Product) {
+            $this->extraDataService->upsertExtraDataValue(
+                self::APP_CONTEXT,
+                'Product',
+                (int) $product->getId(),
+                'available_quantity',
+                (string) $availableQuantity,
+                'text',
+                'mercadolivre'
+            );
+            $this->extraDataService->upsertExtraDataValue(
+                self::APP_CONTEXT,
+                'Product',
+                (int) $product->getId(),
+                'stock_pushed_at',
+                date('c'),
+                'text',
+                'mercadolivre'
+            );
+        }
+
+        $this->storeProviderState($provider, [
+            'last_stock_push_at' => date('Y-m-d H:i:s'),
+            'last_error_code' => null,
+            'last_error_message' => null,
+        ]);
+
+        return [
+            'success' => true,
+            'item_id' => $itemId,
+            'available_quantity' => isset($remote['available_quantity'])
+                ? (int) $remote['available_quantity']
+                : $availableQuantity,
+            'remote' => [
+                'id' => $remote['id'] ?? $itemId,
+                'status' => $remote['status'] ?? null,
+                'available_quantity' => $remote['available_quantity'] ?? $availableQuantity,
+            ],
+        ];
+    }
+
+    /**
+     * Push stock for a local product linked to Mercado Livre (ExtraData id).
+     * Quantity comes from argument or local inventory when available.
+     *
+     * @return array{success:bool,product_id:?int,item_id:?string,available_quantity:?int,error?:string}
+     */
+    public function pushProductStock(People $provider, int $productId, ?int $availableQuantity = null, mixed $showcaseId = null): array
+    {
+        $product = $this->entityManager->find(Product::class, $productId);
+        if (!$product instanceof Product) {
+            return [
+                'success' => false,
+                'product_id' => $productId,
+                'item_id' => null,
+                'available_quantity' => null,
+                'error' => 'product_not_found',
+            ];
+        }
+
+        if ((int) $product->getCompany()?->getId() !== (int) $provider->getId()) {
+            return [
+                'success' => false,
+                'product_id' => $productId,
+                'item_id' => null,
+                'available_quantity' => null,
+                'error' => 'product_company_mismatch',
+            ];
+        }
+
+        $itemId = $this->resolveRemoteItemIdForProduct($product);
+        if ($itemId === '') {
+            return [
+                'success' => false,
+                'product_id' => $productId,
+                'item_id' => null,
+                'available_quantity' => null,
+                'error' => 'missing_remote_item',
+            ];
+        }
+
+        $showcase = null;
+        if ($showcaseId !== null && trim((string) $showcaseId) !== '') {
+            $showcase = $this->resolveShowcaseForImport($provider, $showcaseId);
+            if (!$showcase instanceof ProductShowcase) {
+                return [
+                    'success' => false,
+                    'product_id' => $productId,
+                    'item_id' => $itemId,
+                    'available_quantity' => null,
+                    'error' => 'invalid_showcase',
+                ];
+            }
+        } else {
+            $showcase = $this->findDefaultMercadoLivreShowcase($provider);
+        }
+
+        if ($availableQuantity === null) {
+            $availableQuantity = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product), $showcase);
+        }
+        if ($availableQuantity === null) {
+            return [
+                'success' => false,
+                'product_id' => $productId,
+                'item_id' => $itemId,
+                'available_quantity' => null,
+                'error' => 'missing_quantity',
+            ];
+        }
+
+        $result = $this->pushItemStock($provider, $itemId, $availableQuantity);
+        $result['product_id'] = $productId;
+        if ($showcase instanceof ProductShowcase) {
+            $result['showcase_id'] = (int) $showcase->getId();
+            $result['showcase_name'] = $showcase->getName();
+        }
+
+        return $result;
+    }
+
+    /**
+     * Push stock for up to $limit products of the provider that are linked to ML.
+     *
+     * @return array{success:bool,pushed:int,failed:int,skipped:int,results:list<array>}
+     */
+    public function syncLinkedProductsStock(People $provider, int $limit = 50): array
+    {
+        $limit = max(1, min(100, $limit));
+        $products = $this->entityManager->getRepository(Product::class)->findBy(
+            ['company' => $provider],
+            ['id' => 'DESC'],
+            $limit * 3
+        );
+
+        $results = [];
+        $pushed = 0;
+        $failed = 0;
+        $skipped = 0;
+
+        foreach ($products as $product) {
+            if (!$product instanceof Product) {
+                continue;
+            }
+            if (count($results) >= $limit) {
+                break;
+            }
+            $itemId = $this->resolveRemoteItemIdForProduct($product);
+            if ($itemId === '') {
+                continue;
+            }
+            $qty = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product));
+            if ($qty === null) {
+                $skipped++;
+                $results[] = [
+                    'success' => false,
+                    'product_id' => (int) $product->getId(),
+                    'item_id' => $itemId,
+                    'error' => 'missing_quantity',
+                ];
+                continue;
+            }
+            $row = $this->pushItemStock($provider, $itemId, $qty);
+            $row['product_id'] = (int) $product->getId();
+            $results[] = $row;
+            if (!empty($row['skipped'])) {
+                $skipped++;
+            } elseif (!empty($row['success'])) {
+                $pushed++;
+            } else {
+                $failed++;
+            }
+        }
+
+        $this->storeProviderState($provider, [
+            'last_stock_sync_at' => date('Y-m-d H:i:s'),
+            'last_stock_sync_pushed' => $pushed,
+            'last_stock_sync_failed' => $failed,
+        ]);
+
+        return [
+            'success' => $failed === 0,
+            'pushed' => $pushed,
+            'failed' => $failed,
+            'skipped' => $skipped,
+            'results' => $results,
+        ];
+    }
+
+    private function resolveRemoteItemIdForProduct(Product $product): string
+    {
+        $remoteId = trim((string) ($this->extraDataService->getExtraDataValue(
+            self::APP_CONTEXT,
+            'Product',
+            (int) $product->getId(),
+            'id'
+        ) ?? ''));
+        if ($remoteId !== '') {
+            return $remoteId;
+        }
+
+        $code = trim((string) ($this->extraDataService->getExtraDataValue(
+            self::APP_CONTEXT,
+            'Product',
+            (int) $product->getId(),
+            'code'
+        ) ?? ''));
+        return $code;
+    }
+
+    private function resolveLocalAvailableQuantity(Product $product, ?ProductShowcase $showcase = null): ?int
+    {
+        if ($showcase instanceof ProductShowcase) {
+            $sum = $this->sumProductAvailableOnShowcase($product, $showcase);
+            if ($sum !== null) {
+                return $sum;
+            }
+        }
+
+        if (method_exists($product, 'getDefaultOutInventory')) {
+            try {
+                $inventory = $product->getDefaultOutInventory();
+                if (is_object($inventory)) {
+                    foreach (['getAvailable', 'getAvailableQuantity', 'getQuantity', 'getBalance'] as $method) {
+                        if (method_exists($inventory, $method)) {
+                            $value = $inventory->{$method}();
+                            if (is_numeric($value)) {
+                                return max(0, (int) $value);
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $fromExtra = trim((string) ($this->extraDataService->getExtraDataValue(
+            self::APP_CONTEXT,
+            'Product',
+            (int) $product->getId(),
+            'available_quantity'
+        ) ?? ''));
+        if ($fromExtra !== '' && is_numeric($fromExtra)) {
+            return max(0, (int) $fromExtra);
+        }
+
+        return null;
+    }
+
+    /**
+     * Sum ProductInventory.available across warehouses linked to the showcase.
+     */
+    private function sumProductAvailableOnShowcase(Product $product, ProductShowcase $showcase): ?int
+    {
+        if (!method_exists($showcase, 'getInventories')) {
+            return null;
+        }
+
+        $inventories = $showcase->getInventories();
+        if ($inventories === null || (method_exists($inventories, 'isEmpty') && $inventories->isEmpty())) {
+            return null;
+        }
+
+        $repo = $this->entityManager->getRepository(ProductInventory::class);
+        $total = 0;
+        $matched = false;
+
+        foreach ($inventories as $inventory) {
+            if ($inventory === null) {
+                continue;
+            }
+            $row = $repo->findOneBy([
+                'product' => $product,
+                'inventory' => $inventory,
+            ]);
+            if (!$row instanceof ProductInventory) {
+                continue;
+            }
+            $matched = true;
+            $total += max(0, (int) $row->getAvailable());
+        }
+
+        return $matched ? $total : null;
+    }
+
+    private function findDefaultMercadoLivreShowcase(People $provider): ?ProductShowcase
+    {
+        $repository = $this->entityManager->getRepository(ProductShowcase::class);
+        $showcase = $repository->findOneBy([
+            'company' => $provider,
+            'integrationKey' => 'mercadolivre',
+            'active' => true,
+        ], ['id' => 'ASC']);
+
+        return $showcase instanceof ProductShowcase ? $showcase : null;
+    }
+
     public function importProducts(People $provider, int $limit = 50, mixed $showcaseId = null): array
     {
         if ($showcaseId === null || trim((string) $showcaseId) === '') {
@@ -497,37 +1229,43 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         };
     }
 
-    private function refreshProviderAccessToken(People $provider): void
+    private function refreshProviderAccessToken(People $provider): bool
     {
         $refreshToken = $this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN);
         if ($refreshToken === '') {
-            return;
+            return false;
         }
 
         $clientId = $this->resolveClientId($provider);
         $clientSecret = $this->resolveClientSecret($provider);
         if ($clientId === '' || $clientSecret === '') {
-            return;
+            return false;
         }
 
         $token = $this->mercadoLivreClient->refreshAccessToken($clientId, $clientSecret, $refreshToken);
         if (!is_array($token)) {
+            self::$logger?->error('Mercado Livre token refresh returned no payload', ['provider_id' => $provider->getId()]);
             $this->storeProviderState($provider, [
                 'last_error_code' => 'token_refresh_failed',
                 'last_error_message' => 'Nao foi possivel renovar a conexao com o Mercado Livre.',
             ]);
 
-            return;
+            return false;
         }
 
         $accessToken = trim((string) ($token['access_token'] ?? ''));
         if ($accessToken === '') {
+            self::$logger?->error('Mercado Livre token refresh failed', [
+                'provider_id' => $provider->getId(),
+                'error' => $token['error'] ?? null,
+                'status' => $token['status'] ?? null,
+            ]);
             $this->storeProviderState($provider, [
                 'last_error_code' => trim((string) ($token['error'] ?? 'token_refresh_failed')),
                 'last_error_message' => $this->formatOAuthExchangeError($token)['message'],
             ]);
 
-            return;
+            return false;
         }
 
         $this->persistProviderConfig($provider, self::CONFIG_ACCESS_TOKEN, $accessToken);
@@ -547,10 +1285,24 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             'expires_in' => $token['expires_in'] ?? null,
             'last_error_code' => null,
             'last_error_message' => null,
+            'token_refreshed_at' => date('Y-m-d H:i:s'),
         ]);
+
+        return true;
     }
 
     public function handleWebhookCapture(Integration $integration): ?Order
+    {
+        $body = $this->decodeJson($integration->getBody());
+        $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
+
+        return $this->runAsProviderAdmin(
+            $this->resolveProviderFromPayload($payload),
+            fn (): ?Order => $this->doHandleWebhookCapture($integration)
+        );
+    }
+
+    private function doHandleWebhookCapture(Integration $integration): ?Order
     {
         $body = $this->decodeJson($integration->getBody());
         $payload = is_array($body['payload'] ?? null) ? $body['payload'] : $body;
@@ -622,6 +1374,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return $order;
         }
 
+        if (str_starts_with($topic, 'shipments') || str_starts_with($resource, '/shipments/')) {
+            $provider = $this->resolveProviderFromPayload($payload);
+            $order = $this->syncShipmentById($this->extractResourceId($resource), $provider);
+            if ($provider instanceof People) {
+                $this->storeWebhookState($provider, $webhook, $payload, [
+                    'last_webhook_shipment_id' => $this->extractResourceId($resource),
+                ]);
+            }
+
+            return $order;
+        }
+
         self::$logger?->info('Mercado Livre webhook archived without importer', [
             'integration_id' => $integration->getId(),
             'topic' => $topic,
@@ -671,7 +1435,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $product->setProduct($productName);
         $product->setDescription($productDescription);
         $product->setPrice($price);
-        $product->setActive(!in_array($status, ['closed', 'inactive', 'under_review'], true));
+        // A duplicate merged into another product (#206) stays inactive; its listing sells through the main one.
+        $product->setActive(!in_array($status, ['closed', 'inactive', 'under_review'], true) && !$this->isMergedProduct($product));
 
         $this->linkProductCategory($product, $category);
         $this->unlinkGenericMercadoLivreCategory($product, $provider, $category);
@@ -743,30 +1508,35 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return null;
         }
 
+        $remoteStatus = trim((string) ($payload['status'] ?? 'pending'));
+        $tags = is_array($payload['tags'] ?? null) ? array_values(array_map('strval', $payload['tags'])) : [];
         $order = $this->findOrderByRemoteId($remoteId);
+        // Resolved before persisting a new order: creating a missing status flushes, and the order needs one.
+        $status = $this->resolveOrderStatus($remoteStatus, $order instanceof Order ? self::readOrderShipment($order) : [], $tags);
         if (!$order instanceof Order) {
             $order = new Order();
+            $order->setStatus($status);
             $order->setProvider($provider);
             $order->setClient($this->resolveBuyer($payload));
             $order->setPayer($order->getClient());
             $order->setApp(Order::APP_MERCADO_LIVRE);
             $order->setOrderType(Order::ORDER_TYPE_SALE);
             $order->setExternalCode($remoteId);
-            $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTimeImmutable());
+            $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTime());
             $this->entityManager->persist($order);
         }
 
-        $status = $this->resolveOrderStatus(trim((string) ($payload['status'] ?? 'pending')));
         $total = (float) ($payload['total_amount'] ?? $payload['paid_amount'] ?? 0);
 
         $order->setStatus($status);
         $order->setPrice($total);
-        $order->setAlterDate(new \DateTimeImmutable());
+        $order->setAlterDate(new \DateTime());
         $order->setComments('Mercado Livre #' . $remoteId);
         $order->addOtherInformations(self::APP_CONTEXT, [
             'id' => $remoteId,
             'pack_id' => $payload['pack_id'] ?? null,
             'status' => $payload['status'] ?? null,
+            'tags' => $tags,
             'date_created' => $payload['date_created'] ?? null,
             'last_synced_at' => date('Y-m-d H:i:s'),
         ]);
@@ -778,18 +1548,318 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id', $payload['pack_id'] ?? '', 'text', 'mercadolivre');
 
         if ($order->getOrderProducts()->count() === 0) {
-            $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $variations = $this->addOrderProducts($order, $payload['order_items'] ?? []);
+            $this->entityManager->flush();
+            $this->storeOrderProductVariations($variations);
+        }
+
+        $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
+        if ($shipmentId !== '') {
+            $summary = $this->syncOrderShipment($order, $shipmentId, $provider);
+            if (is_array($summary)) {
+                $order->setStatus($this->resolveOrderStatus($remoteStatus, $summary, $tags));
+            }
         }
 
         $this->entityManager->flush();
 
+        // Sale takes the stock out of the warehouse of its logistic type (Full or own), once (#175).
+        $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
+
         return $order;
     }
 
-    private function addOrderProducts(Order $order, mixed $items): void
+    /**
+     * Shipments webhook: refreshes the shipment and the status of the order it belongs to, importing the order
+     * when it is not in the ERP yet.
+     */
+    public function syncShipmentById(string $shipmentId, ?People $provider): ?Order
     {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        $order = $this->findOrderByShipmentId($shipmentId);
+        if ($order instanceof Order) {
+            $provider ??= $order->getProvider();
+            $orderId = trim((string) ($this->readOrderRemoteState($order)['id'] ?? $order->getExternalCode() ?? ''));
+            if ($orderId !== '' && $provider instanceof People) {
+                $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+                if (is_array($payload)) {
+                    return $this->importOrderPayload($payload, $provider);
+                }
+            }
+
+            return null;
+        }
+
+        if (!$provider instanceof People) {
+            return null;
+        }
+
+        $shipment = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+        $orderId = trim((string) ($shipment['order_id'] ?? ''));
+        if ($orderId === '') {
+            return null;
+        }
+
+        $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+
+        return is_array($payload) ? $this->importOrderPayload($payload, $provider) : null;
+    }
+
+    private function readOrderRemoteState(Order $order): array
+    {
+        $info = $order->getOtherInformations(true);
+        $key = self::APP_CONTEXT;
+        $value = is_object($info) && isset($info->$key) ? $info->$key : null;
+
+        return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
+    }
+
+    /**
+     * Periodic reconciliation (maintenance routine and console): imports and refreshes the orders created in the
+     * last $days days, then refreshes up to $openLimit older ERP orders that are still not final, oldest sync
+     * first, so status changes missed by the webhook still reach the ERP.
+     *
+     * @return array{success: bool, imported: int, updated: int, failed: int, refreshed_open: int, total: ?int}
+     */
+    public function reconcileOrders(People $provider, int $days = 3, int $openLimit = 40, int $maxPages = 20): array
+    {
+        return $this->runAsProviderAdmin($provider, fn (): array => $this->doReconcileOrders($provider, $days, $openLimit, $maxPages));
+    }
+
+    private function doReconcileOrders(People $provider, int $days, int $openLimit, int $maxPages): array
+    {
+        $imported = 0;
+        $updated = 0;
+        $failed = 0;
+        $total = null;
+        $seen = [];
+
+        for ($page = 0, $offset = 0; $page < $maxPages; $page++, $offset += 50) {
+            $result = $this->importRecentOrders($provider, 50, null, $offset, $days);
+            if (empty($result['orders']) && !empty($result['error'])) {
+                $failed++;
+                break;
+            }
+            $imported += (int) ($result['imported'] ?? 0);
+            $updated += (int) ($result['updated'] ?? 0);
+            $failed += (int) ($result['failed'] ?? 0);
+            foreach ($result['orders'] ?? [] as $row) {
+                $seen[(string) ($row['remote_id'] ?? '')] = true;
+            }
+            $total = isset($result['paging']['total']) ? (int) $result['paging']['total'] : null;
+            if ($total === null || $offset + 50 >= $total) {
+                break;
+            }
+        }
+
+        $refreshed = 0;
+        if ($openLimit > 0) {
+            $openOrders = $this->entityManager->createQueryBuilder()
+                ->select('o')
+                ->from(Order::class, 'o')
+                ->join('o.status', 's')
+                ->andWhere('o.provider = :provider')
+                ->andWhere('o.app = :app')
+                ->andWhere('s.realStatus IN (:open)')
+                ->andWhere('o.orderDate >= :since')
+                ->setParameter('provider', $provider)
+                ->setParameter('app', Order::APP_MERCADO_LIVRE)
+                ->setParameter('open', ['open', 'pending'])
+                ->setParameter('since', new \DateTimeImmutable('-60 days'))
+                ->orderBy('o.alterDate', 'ASC')
+                ->setMaxResults($openLimit + count($seen))
+                ->getQuery()
+                ->getResult();
+
+            foreach ($openOrders as $order) {
+                if ($refreshed >= $openLimit) {
+                    break;
+                }
+                $remoteId = trim((string) ($this->readOrderRemoteState($order)['id'] ?? $order->getExternalCode() ?? ''));
+                if ($remoteId === '' || isset($seen[$remoteId])) {
+                    continue;
+                }
+                $payload = $this->mercadoLivreClient->getOrder($remoteId, $provider);
+                if (!is_array($payload)) {
+                    $failed++;
+                    continue;
+                }
+                try {
+                    $this->importOrderPayload($payload, $provider);
+                    $refreshed++;
+                } catch (\Throwable $exception) {
+                    $failed++;
+                    self::$logger?->error('Mercado Livre order reconcile failed', [
+                        'order_id' => $remoteId,
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            }
+        }
+
+        $this->storeProviderState($provider, [
+            'last_orders_reconcile_at' => date('Y-m-d H:i:s'),
+        ]);
+
+        return [
+            'success' => $failed === 0,
+            'imported' => $imported,
+            'updated' => $updated,
+            'failed' => $failed,
+            'refreshed_open' => $refreshed,
+            'total' => $total,
+        ];
+    }
+
+    /** @return list<People> companies of the current tenant connected to Mercado Livre */
+    public function listConnectedProviders(): array
+    {
+        $configs = $this->entityManager->getRepository(Config::class)->findBy(['configKey' => self::CONFIG_USER_ID]);
+        $providers = [];
+        foreach ($configs as $config) {
+            $people = $config instanceof Config ? $config->getPeople() : null;
+            if ($people instanceof People && $this->readConfigValue($people, self::CONFIG_ACCESS_TOKEN) !== '') {
+                $providers[(int) $people->getId()] = $people;
+            }
+        }
+
+        return array_values($providers);
+    }
+
+    /**
+     * Stores the Mercado Livre shipment summary on the order, so the conference display can list the day's
+     * labels and resolve a scanned label back to its order. Keeps the local print mark across refreshes.
+     */
+    public function syncOrderShipment(Order $order, string $shipmentId, People $provider): ?array
+    {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        $remote = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+        $current = self::readOrderShipment($order);
+        $summary = MercadoLivreShipmentSummary::fromRemote($shipmentId, is_array($remote) ? $remote : null, $current);
+
+        if (empty($summary['invoice_key']) && MercadoLivreShipmentSummary::isPrintable($summary)) {
+            $summary['invoice_key'] = $this->fetchShipmentInvoiceKey($shipmentId, $provider);
+        }
+
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'shipment_id', $shipmentId, 'text', 'mercadolivre');
+        if (!empty($summary['invoice_key'])) {
+            $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'invoice_key', (string) $summary['invoice_key'], 'text', 'mercadolivre');
+        }
+
+        return $summary;
+    }
+
+    public function storeOrderShipment(Order $order, array $summary): void
+    {
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+    }
+
+    public function findOrderByShipmentId(string $shipmentId): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'shipment_id', trim($shipmentId), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    public function findOrderByInvoiceKey(string $invoiceKey): ?Order
+    {
+        $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'invoice_key', trim($invoiceKey), Order::class);
+
+        return $order instanceof Order ? $order : null;
+    }
+
+    /** NF-e access key of the sale invoice the Mercado Livre invoicer issued for the shipment, when there is one. */
+    private function fetchShipmentInvoiceKey(string $shipmentId, People $provider): ?string
+    {
+        $userId = $this->resolveProviderUserId($provider);
+        if ($userId === '') {
+            return null;
+        }
+
+        $invoice = $this->mercadoLivreClient->requestApi(
+            'GET',
+            '/users/' . rawurlencode($userId) . '/invoices/shipments/' . rawurlencode($shipmentId),
+            [],
+            $provider
+        );
+        $key = preg_replace('/\D+/', '', (string) ($invoice['attributes']['invoice_key'] ?? '')) ?? '';
+
+        return strlen($key) === 44 ? $key : null;
+    }
+
+    public static function readOrderShipment(Order $order): array
+    {
+        $info = $order->getOtherInformations(true);
+        $key = MercadoLivreShipmentSummary::ORDER_KEY;
+        $value = is_object($info) && isset($info->$key) ? $info->$key : null;
+
+        return (is_array($value) || is_object($value)) ? (json_decode(json_encode($value), true) ?: []) : [];
+    }
+
+    /**
+     * Sold variation (color, size...) of each order item, kept in the extra data ("particulars") of the
+     * order product so the conference display can show what to pack.
+     *
+     * @param list<array{order_product: OrderProduct, variation_id: string, variation: string}> $variations
+     */
+    private function storeOrderProductVariations(array $variations): void
+    {
+        foreach ($variations as $variation) {
+            $orderProductId = (int) $variation['order_product']->getId();
+            if ($orderProductId <= 0) {
+                continue;
+            }
+            if ($variation['variation_id'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation_id', $variation['variation_id'], 'text', 'mercadolivre');
+            }
+            if ($variation['variation'] !== '') {
+                $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'OrderProduct', $orderProductId, 'variation', $variation['variation'], 'text', 'mercadolivre');
+            }
+        }
+    }
+
+    public function getOrderProductVariation(OrderProduct $orderProduct): string
+    {
+        return (string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'OrderProduct', (int) $orderProduct->getId(), 'variation') ?? '');
+    }
+
+    /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
+    public static function describeVariation(mixed $attributes): string
+    {
+        if (!is_array($attributes)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute)) {
+                continue;
+            }
+            $name = trim((string) ($attribute['name'] ?? $attribute['id'] ?? ''));
+            $value = trim((string) ($attribute['value_name'] ?? $attribute['value_id'] ?? ''));
+            if ($value !== '') {
+                $parts[] = $name !== '' ? $name . ': ' . $value : $value;
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
+    /** @return list<array{order_product: OrderProduct, variation_id: string, variation: string}> */
+    private function addOrderProducts(Order $order, mixed $items): array
+    {
+        $variations = [];
         if (!is_array($items)) {
-            return;
+            return $variations;
         }
 
         foreach ($items as $item) {
@@ -811,6 +1881,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if (!$product instanceof Product) {
                 continue;
             }
+            $product = $this->canonicalProduct($product);
 
             $quantity = (float) ($item['quantity'] ?? 1);
             $unitPrice = (float) ($item['unit_price'] ?? $item['full_unit_price'] ?? $product->getPrice());
@@ -826,7 +1897,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $orderProduct->setOutInventory($product->getDefaultOutInventory());
             $order->addOrderProduct($orderProduct);
             $this->entityManager->persist($orderProduct);
+
+            $variationId = trim((string) ($itemProduct['variation_id'] ?? ''));
+            $variation = self::describeVariation($itemProduct['variation_attributes'] ?? []);
+            if ($variationId !== '' || $variation !== '') {
+                $variations[] = ['order_product' => $orderProduct, 'variation_id' => $variationId, 'variation' => $variation];
+            }
         }
+
+        return $variations;
     }
 
     private function resolveBuyer(array $payload): People
@@ -847,16 +1926,37 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         );
     }
 
-    private function resolveOrderStatus(string $remoteStatus): \ControleOnline\Entity\Status
+    private function resolveOrderStatus(string $remoteStatus, array $shipment = [], array $tags = []): \ControleOnline\Entity\Status
     {
-        $normalized = strtolower($remoteStatus);
+        [$realStatus, $label] = MercadoLivreOrderStatus::resolve($remoteStatus, $shipment, $tags);
 
-        return match ($normalized) {
-            'paid', 'confirmed' => $this->statusService->discoveryStatus('open', 'open', 'order'),
-            'cancelled', 'canceled' => $this->statusService->discoveryStatus('canceled', 'canceled', 'order'),
-            'delivered', 'completed' => $this->statusService->discoveryStatus('closed', 'closed', 'order'),
-            default => $this->statusService->discoveryStatus('pending', 'waiting payment', 'order'),
-        };
+        return $this->discoverOrderStatus($realStatus, $label);
+    }
+
+    /**
+     * Finds the tenant order status by its label, creating it when missing. StatusService::discoveryStatus falls
+     * back to any status with the same real_status, which would collapse paid, ready to ship and shipped into one.
+     */
+    private function discoverOrderStatus(string $realStatus, string $label): \ControleOnline\Entity\Status
+    {
+        $repository = $this->entityManager->getRepository(\ControleOnline\Entity\Status::class);
+        $status = $repository->findOneBy(['status' => $label, 'context' => 'order']);
+        if ($status instanceof \ControleOnline\Entity\Status) {
+            return $status;
+        }
+
+        $status = new \ControleOnline\Entity\Status();
+        $status->setRealStatus($realStatus);
+        $status->setStatus($label);
+        $status->setContext('order');
+        $status->setVisibility('public');
+        $status->setNotify(0);
+        $status->setSystem(0);
+        $status->setColor(self::STATUS_COLORS[$label] ?? '');
+        $this->entityManager->persist($status);
+        $this->entityManager->flush();
+
+        return $status;
     }
 
     private function resolveProviderUserId(People $provider): string
@@ -912,6 +2012,23 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     {
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'People', (int) $provider->getId(), 'seller_id', $sellerId, 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'People', (int) $provider->getId(), 'user_id', $sellerId, 'text', 'mercadolivre');
+    }
+
+    private function isMergedProduct(Product $product): bool
+    {
+        return $this->productMerge !== null && (int) $product->getId() > 0
+            && $this->productMerge->isMerged((int) $product->getId());
+    }
+
+    /** Main product of a duplicate merged by mercadolivre:products:merge-duplicates (#206), or the product itself. */
+    private function canonicalProduct(Product $product): Product
+    {
+        if (!$this->isMergedProduct($product)) {
+            return $product;
+        }
+        $main = $this->entityManager->find(Product::class, $this->productMerge->canonicalProductId((int) $product->getId()));
+
+        return $main instanceof Product ? $main : $product;
     }
 
     private function findProductByRemoteId(string $remoteId): ?Product
@@ -1809,7 +2926,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return substr('ML' . $normalized, 0, 32);
     }
 
-    private function parseDate(mixed $value): ?\DateTimeImmutable
+    /** Order date columns are mutable "datetime": DateTimeImmutable fails on flush and closes the EntityManager. */
+    private function parseDate(mixed $value): ?\DateTime
     {
         $normalized = trim((string) $value);
         if ($normalized === '') {
@@ -1817,7 +2935,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         try {
-            return new \DateTimeImmutable($normalized);
+            return (new \DateTime($normalized))->setTimezone(new \DateTimeZone(date_default_timezone_get()));
         } catch (\Throwable) {
             return null;
         }

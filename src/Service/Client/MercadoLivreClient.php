@@ -16,12 +16,28 @@ class MercadoLivreClient
 
     private ?LoggerInterface $logger = null;
 
+    /**
+     * Renews the seller access token when the API answers 401. Registered by
+     * MercadoLivreService, which owns token persistence (the refresh token is
+     * single-use and rotates on every renewal). Returns true when a new
+     * access token was stored.
+     *
+     * @var (callable(People): bool)|null
+     */
+    private $tokenRefresher = null;
+
     public function __construct(
         private readonly HttpClientInterface $httpClient,
         private readonly ConfigService $configService,
         private readonly ?LoggerService $loggerService = null,
     ) {
         $this->logger = $this->loggerService?->getLogger('MercadoLivre');
+    }
+
+    /** @param (callable(People): bool)|null $refresher */
+    public function setTokenRefresher(?callable $refresher): void
+    {
+        $this->tokenRefresher = $refresher;
     }
 
     public function getCurrentUser(?People $provider = null): ?array
@@ -106,9 +122,137 @@ class MercadoLivreClient
         }
     }
 
+    public function getShipment(string $shipmentId, ?People $provider = null): ?array
+    {
+        $shipmentId = trim($shipmentId);
+        if ($shipmentId === '') {
+            return null;
+        }
+
+        return $this->requestApi('GET', '/shipments/' . rawurlencode($shipmentId), [
+            'headers' => ['X-Format-New' => 'true'],
+        ], $provider);
+    }
+
+    /**
+     * Downloads shipping labels (up to 50 shipments per call).
+     *
+     * @param list<string> $shipmentIds
+     * @return array{content: string, content_type: string}|array{error: string, status: int, body: mixed}|null
+     *
+     * @see https://developers.mercadolivre.com.br/pt_br/mercado-envios-2
+     */
+    public function getShipmentLabels(array $shipmentIds, string $responseType = 'pdf', ?People $provider = null): ?array
+    {
+        $shipmentIds = array_values(array_unique(array_filter(array_map(
+            static fn (mixed $id): string => trim((string) $id),
+            $shipmentIds
+        ), static fn (string $id): bool => $id !== '')));
+        if ($shipmentIds === [] || count($shipmentIds) > 50) {
+            return null;
+        }
+
+        $responseType = $responseType === 'zpl2' ? 'zpl2' : 'pdf';
+
+        try {
+            $allowRefresh = true;
+            do {
+                $headers = ['Accept' => $responseType === 'pdf' ? 'application/pdf,*/*;q=0.8' : '*/*'];
+                $token = $this->resolveAccessToken($provider);
+                if ($token !== '') {
+                    $headers['Authorization'] = 'Bearer ' . $token;
+                }
+
+                $response = $this->httpClient->request('GET', self::API_BASE_URL . '/shipment_labels', [
+                    'headers' => $headers,
+                    'query' => [
+                        'shipment_ids' => implode(',', $shipmentIds),
+                        'response_type' => $responseType,
+                    ],
+                    'timeout' => 30,
+                    'max_duration' => 60,
+                ]);
+
+                $status = $response->getStatusCode();
+                $retry = $status === 401 && $allowRefresh && $this->refreshProviderToken($provider);
+                $allowRefresh = false;
+            } while ($retry);
+            $content = $response->getContent(false);
+            if ($status < 200 || $status >= 300) {
+                $body = json_decode($content, true);
+                $this->logger?->warning('Mercado Livre shipment labels request failed', [
+                    'status' => $status,
+                    'shipments' => $shipmentIds,
+                    'body' => $body,
+                ]);
+
+                return ['error' => 'labels_request_failed', 'status' => $status, 'body' => $body];
+            }
+
+            $contentType = strtolower(trim((string) ($response->getHeaders(false)['content-type'][0] ?? '')));
+
+            return [
+                'content' => $content,
+                'content_type' => $contentType !== '' ? $contentType : ($responseType === 'pdf' ? 'application/pdf' : 'application/octet-stream'),
+            ];
+        } catch (\Throwable $exception) {
+            $this->logger?->error('Mercado Livre shipment labels exception', [
+                'shipments' => $shipmentIds,
+                'exception' => $exception,
+            ]);
+
+            return null;
+        }
+    }
+
     public function getOrder(string $orderId, ?People $provider = null): ?array
     {
         return $this->requestApi('GET', '/orders/' . rawurlencode($orderId), [], $provider);
+    }
+
+    /**
+     * Search seller orders (Mercado Livre Orders API).
+     *
+     * @param array<string, scalar|null> $query
+     */
+    public function searchOrders(string $sellerId, array $query = [], ?People $provider = null): ?array
+    {
+        $sellerId = trim($sellerId);
+        if ($sellerId === '') {
+            return null;
+        }
+
+        $params = array_merge([
+            'seller' => $sellerId,
+            'sort' => 'date_desc',
+            'offset' => 0,
+            'limit' => 50,
+        ], $query);
+
+        return $this->requestApi('GET', '/orders/search', [
+            'query' => $params,
+        ], $provider);
+    }
+
+    /**
+     * Updates listing available_quantity on Mercado Livre.
+     * @see https://developers.mercadolivre.com.br/pt_br/estoque
+     */
+    public function updateItemAvailableQuantity(string $itemId, int $availableQuantity, ?People $provider = null): ?array
+    {
+        $itemId = trim($itemId);
+        if ($itemId === '') {
+            return null;
+        }
+        if ($availableQuantity < 0) {
+            return null;
+        }
+
+        return $this->requestApi('PUT', '/items/' . rawurlencode($itemId), [
+            'json' => [
+                'available_quantity' => $availableQuantity,
+            ],
+        ], $provider);
     }
 
     public function buildAuthorizationUrl(string $clientId, string $redirectUri, string $state, array $extraParams = []): array
@@ -232,6 +376,11 @@ class MercadoLivreClient
 
     public function requestApi(string $method, string $path, array $options = [], ?People $provider = null): ?array
     {
+        return $this->doRequestApi($method, $path, $options, $provider, true);
+    }
+
+    private function doRequestApi(string $method, string $path, array $options, ?People $provider, bool $allowRefresh): ?array
+    {
         $headers = array_merge([
             'Accept' => 'application/json',
         ], is_array($options['headers'] ?? null) ? $options['headers'] : []);
@@ -253,6 +402,17 @@ class MercadoLivreClient
             $status = $response->getStatusCode();
             $body = $response->toArray(false);
 
+            // ML access tokens live 6 hours; renew once with the stored
+            // refresh token and replay the call instead of failing silently.
+            if (
+                $status === 401
+                && $allowRefresh
+                && !isset($options['headers']['Authorization'])
+                && $this->refreshProviderToken($provider)
+            ) {
+                return $this->doRequestApi($method, $path, $options, $provider, false);
+            }
+
             if ($status < 200 || $status >= 300) {
                 $this->logger?->warning('Mercado Livre API request failed', [
                     'method' => $method,
@@ -273,6 +433,23 @@ class MercadoLivreClient
             ]);
 
             return null;
+        }
+    }
+
+    private function refreshProviderToken(?People $provider): bool
+    {
+        if (!$provider instanceof People || $this->tokenRefresher === null) {
+            return false;
+        }
+
+        try {
+            return ($this->tokenRefresher)($provider) === true;
+        } catch (\Throwable $exception) {
+            $this->logger?->error('Mercado Livre token refresh callback failed', [
+                'exception' => $exception,
+            ]);
+
+            return false;
         }
     }
 

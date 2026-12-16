@@ -144,20 +144,65 @@ class IntegrationService
         return $integration;
     }
 
-    public function getAllOpenIntegrations($limit = 100): array
+    /**
+     * Open integrations for the fallback worker. Every row is also dispatched to Messenger when it is
+     * created, so $olderThanSeconds leaves the fresh ones to that immediate path.
+     */
+    public function getAllOpenIntegrations($limit = 100, int $olderThanSeconds = 0): array
     {
         $manager = $this->getManager();
-        $search = [
-            'status' => $this->statusService->discoveryStatus('open', 'open', 'integration')
-        ];
+        $status = $this->statusService->discoveryStatus('open', 'open', 'integration');
 
         $queryBuilder = $manager->getRepository(Integration::class)->createQueryBuilder('i')
             ->andWhere('i.queueName NOT IN (:queueNames)')
             ->andWhere('i.status = :status')
             ->setParameter('queueNames', ['Websocket'])
-            ->setParameter('status', $search['status'])
+            ->setParameter('status', $status)
+            ->orderBy('i.id', 'ASC')
             ->setMaxResults($limit);
+
+        if ($olderThanSeconds > 0) {
+            // created_at is filled by the database and not mapped on the entity.
+            $ids = $manager->getConnection()->fetchFirstColumn(
+                'SELECT id FROM integration WHERE queue_status_id = :status AND queue_name <> :websocket
+                 AND created_at <= DATE_SUB(NOW(), INTERVAL ' . $olderThanSeconds . ' SECOND)
+                 ORDER BY id LIMIT ' . max(1, (int) $limit),
+                ['status' => $status->getId(), 'websocket' => 'Websocket'],
+            );
+            if ($ids === []) {
+                return [];
+            }
+            $queryBuilder->andWhere('i.id IN (:ids)')->setParameter('ids', array_map('intval', $ids));
+        }
+
         return $queryBuilder->getQuery()->getResult();
+    }
+
+    /**
+     * Rows left in pending/processing by a process that died mid-run (api-platform-integration#131): back to open,
+     * counting one retry, so the fallback worker runs them again. Only queues whose handlers are idempotent.
+     *
+     * @param list<string> $queues
+     * @return int rows reopened
+     */
+    public function reopenStaleProcessing(array $queues = ['McpChat'], int $olderThanSeconds = 900): int
+    {
+        if ($queues === []) {
+            return 0;
+        }
+        $manager = $this->getManager();
+        $processing = $this->statusService->discoveryStatus('pending', 'processing', 'integration');
+        $open = $this->statusService->discoveryStatus('open', 'open', 'integration');
+        $connection = $manager->getConnection();
+        $placeholders = implode(',', array_fill(0, count($queues), '?'));
+
+        // created_at is filled by the database and not mapped on the entity.
+        return (int) $connection->executeStatement(
+            'UPDATE integration SET queue_status_id = ?, retry = retry + 1
+             WHERE queue_status_id = ? AND queue_name IN (' . $placeholders . ') AND retry < ?
+             AND created_at <= DATE_SUB(NOW(), INTERVAL ' . max(60, $olderThanSeconds) . ' SECOND)',
+            [$open->getId(), $processing->getId(), ...$queues, self::MAX_RETRIES],
+        );
     }
 
     public function executeIntegration(Integration $integration)

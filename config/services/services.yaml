@@ -3,9 +3,16 @@ services:
         autowire: true
         autoconfigure: true
         public: true
+    # Queued integration jobs run by the imports worker (import:start), api-platform-integration#176
+    _instanceof:
+        ControleOnline\Service\Imports\ImportProcessorInterface:
+            tags: ['app.import_processor']
     ControleOnline\:
         resource: '../../src/*'
-        exclude: '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,EventSubscriber,Tests,Kernel.php}'
+        exclude:
+            - '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,EventSubscriber,Tests,Kernel.php}'
+            # Exceptions carry scalar constructor arguments and are never injected.
+            - '../../src/**/*Exception.php'
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
@@ -30,6 +37,14 @@ services:
     ControleOnline\Service\N8NService:
         arguments:
             $n8nClient: '@http_client.n8n'
+    ControleOnline\Service\McpMercadoLivreProviderInterface:
+        alias: ControleOnline\Service\Mcp\MercadoLivreMcpProvider
+    # Amazon SP-API tools, tenant-scoped (app-community#1209)
+    ControleOnline\Service\McpAmazonProviderInterface:
+        alias: ControleOnline\Service\Mcp\AmazonMcpProvider
+    ControleOnline\Service\Client\AmazonSpClient:
+        arguments:
+            $sleeper: null
     ControleOnline\Service\FirebaseCloudMessagingService:
         arguments:
             $projectId: '%env(string:FIREBASE_PROJECT_ID)%'
@@ -40,3 +55,28 @@ services:
         factory: ['Symfony\Component\HttpClient\HttpClient', 'create']
         arguments:
             - { base_uri: '%env(N8N_WEBHOOK)%' }
+
+    ControleOnline\Service\McpLinkedInProviderInterface:
+        alias: ControleOnline\Service\Mcp\LinkedInMcpProvider
+
+    ControleOnline\Service\Mcp\LinkedInMcpProvider:
+        autowire: true
+        autoconfigure: true
+
+    # Read + "digitando..." on WhatsApp while the AI answers (app-community#1783)
+    ControleOnline\Service\WhatsAppTypingService:
+        autowire: true
+        arguments:
+            $http: null
+    # AI answers in audio: text to speech on api-whisper (api-whisper#19)
+    ControleOnline\Service\SpeechSynthesisService:
+        autowire: true
+        arguments:
+            $http: null
+    # Shopee Open Platform tools, tenant-scoped (app-community#1208)
+    ControleOnline\Service\McpShopeeProviderInterface:
+        alias: ControleOnline\Service\Mcp\ShopeeMcpProvider
+    ControleOnline\Service\Client\ShopeeClient:
+        arguments:
+            $sleeper: null
+            $clock: null
