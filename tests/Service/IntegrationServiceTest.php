@@ -10,6 +10,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Status;
 use ControleOnline\Service\IntegrationService;
 use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\RealtimeBatch;
 use ControleOnline\Service\StatusService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -456,6 +457,53 @@ class IntegrationServiceTest extends TestCase
         self::assertStringContainsString('retry = retry + 1', $captured[0]);
         self::assertStringContainsString('INTERVAL 900 SECOND', $captured[0]);
         self::assertSame([1, 7, 'McpChat', 3], $captured[1]);
+    }
+
+    public function testOrderWebsocketEventsInsideARealtimeBatchAreQueuedOnceGrouped(): void
+    {
+        RealtimeBatch::reset();
+        $device = new Device();
+        $device->setDevice('pdv');
+        $otherDevice = new Device();
+        $otherDevice->setDevice('display');
+
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+
+        $persisted = [];
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->method('isOpen')->willReturn(true);
+        $entityManager->method('getConnection')->willReturn($this->createStub(Connection::class));
+        $entityManager->method('persist')->willReturnCallback(function (Integration $integration) use (&$persisted): void {
+            $this->setEntityId($integration, 100 + count($persisted));
+            $persisted[] = $integration;
+        });
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $message, array $stamps = []): Envelope => new Envelope($message, $stamps));
+
+        $service = $this->buildService($entityManager, $statusService, $bus);
+        $event = static fn (string $name, int $order): string => json_encode([[
+            'store' => 'orders', 'event' => $name, 'company' => 1, 'order' => $order, 'realStatus' => 'open',
+        ]]);
+
+        RealtimeBatch::run(function () use ($service, $device, $otherDevice, $event, &$persisted): void {
+            $service->addIntegration($event('order.created', 1), 'Websocket', $device);
+            $service->addIntegration($event('order.updated', 1), 'Websocket', $device);
+            $service->addDeviceIntegrations($event('order.updated', 2), 'Websocket', [$device, $otherDevice]);
+            // Not an order refresh event: queued at once.
+            $service->addIntegration('{"action":"print"}', 'Websocket', $device);
+            self::assertCount(1, $persisted);
+        });
+
+        self::assertCount(3, $persisted);
+        $grouped = json_decode($persisted[1]->getBody(), true);
+        self::assertSame($device, $persisted[1]->getDevice());
+        self::assertSame(RealtimeBatch::BATCH_EVENT, $grouped[0]['event']);
+        self::assertSame(3, $grouped[0]['count']);
+        $single = json_decode($persisted[2]->getBody(), true);
+        self::assertSame($otherDevice, $persisted[2]->getDevice());
+        self::assertSame('order.updated', $single[0]['event']);
+        RealtimeBatch::reset();
     }
 
     private function buildService(
