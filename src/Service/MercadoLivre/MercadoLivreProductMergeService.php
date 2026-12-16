@@ -5,6 +5,7 @@ namespace ControleOnline\Service\MercadoLivre;
 use ControleOnline\Entity\File;
 use ControleOnline\Entity\Module;
 use ControleOnline\Entity\People;
+use ControleOnline\Service\Client\MercadoLivreClient;
 use ControleOnline\Service\ConfigService;
 use ControleOnline\Service\ExtraDataService;
 use ControleOnline\Service\FileService;
@@ -41,7 +42,28 @@ class MercadoLivreProductMergeService
         private readonly ConfigService $configService,
         private readonly FileService $fileService,
         private readonly ExtraDataService $extraDataService,
+        private readonly MercadoLivreClient $client,
     ) {}
+
+    /** GTIN-like SKU of a listing (SELLER_SKU attribute or seller_custom_field, 8 to 14 digits), or ''. */
+    public static function gtinSku(array $item): string
+    {
+        $values = [];
+        foreach ((array) ($item['attributes'] ?? []) as $attribute) {
+            if (is_array($attribute) && ($attribute['id'] ?? '') === 'SELLER_SKU') {
+                $values[] = (string) ($attribute['value_name'] ?? '');
+            }
+        }
+        $values[] = (string) ($item['seller_custom_field'] ?? '');
+        foreach ($values as $value) {
+            $value = trim($value);
+            if (preg_match('/^\d{8,14}$/', $value)) {
+                return ltrim($value, '0');
+            }
+        }
+
+        return '';
+    }
 
     /** Main product of a merged duplicate (or the product itself). */
     public function canonicalProductId(int $productId): int
@@ -74,7 +96,7 @@ class MercadoLivreProductMergeService
      *
      * @return array{success:bool,error?:string,groups?:list<array>,totals?:array,warnings?:list<string>}
      */
-    public function plan(People $company): array
+    public function plan(People $company, ?array $onlyProducts = null, bool $bySku = false): array
     {
         $connection = $this->connection();
         $links = $connection->fetchAllAssociative(
@@ -117,6 +139,16 @@ class MercadoLivreProductMergeService
                 $productsByUp[$up][] = $productId;
             }
         }
+        if ($bySku) {
+            // Same GTIN-like SKU = same product (api-platform-integration: merge by SKU).
+            foreach ($links as $link) {
+                $item = $this->client->requestApi('GET', '/items/' . rawurlencode((string) $link['item_id']), ['query' => ['attributes' => 'id,seller_custom_field,attributes', 'include_attributes' => 'all']], $company);
+                $sku = is_array($item) ? self::gtinSku($item) : '';
+                if ($sku !== '') {
+                    $productsByUp['sku:' . $sku][] = (int) $link['product_id'];
+                }
+            }
+        }
         foreach ($productsByUp as $ids) {
             $first = $find($ids[0]);
             foreach ($ids as $id) {
@@ -131,6 +163,10 @@ class MercadoLivreProductMergeService
             $members[$find($id)][] = $id;
         }
         $members = array_values(array_filter($members, static fn (array $ids): bool => count($ids) > 1));
+        if ($onlyProducts !== null) {
+            $only = array_map('intval', $onlyProducts);
+            $members = array_values(array_filter($members, static fn (array $ids): bool => array_intersect($ids, $only) !== []));
+        }
         if ($members === []) {
             return ['success' => true, 'groups' => [], 'totals' => $this->totals([]), 'warnings' => $warnings];
         }
@@ -141,6 +177,16 @@ class MercadoLivreProductMergeService
         $parents = $this->countBy('SELECT parent_product_id AS id, COUNT(*) AS n FROM order_product WHERE parent_product_id IN (?) GROUP BY parent_product_id', $ids);
         $stock = $this->countBy('SELECT product_id AS id, COUNT(*) AS n FROM product_inventory WHERE product_id IN (?) GROUP BY product_id', $ids);
         $people = $this->countBy('SELECT product_id AS id, COUNT(*) AS n FROM product_people WHERE product_id IN (?) GROUP BY product_id', $ids);
+        $openOrders = $this->countBy("SELECT op.product_id AS id, COUNT(DISTINCT op.order_id) AS n FROM order_product op JOIN orders o ON o.id = op.order_id JOIN status s ON s.id = o.status_id
+                                       WHERE op.product_id IN (?) AND s.real_status IN ('open', 'pending') GROUP BY op.product_id", $ids);
+        $inventories = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            foreach ($this->connection()->fetchAllAssociative('SELECT product_id, inventory_id, available FROM product_inventory WHERE product_id IN (?)', [$chunk], [ArrayParameterType::INTEGER]) as $row) {
+                if ((int) $row['available'] !== 0) {
+                    $inventories[(int) $row['product_id']][(int) $row['inventory_id']] = (int) $row['available'];
+                }
+            }
+        }
         $composition = $this->countBy('SELECT product_id AS id, COUNT(*) AS n FROM product_group_product WHERE product_id IN (?) GROUP BY product_id', $ids);
         foreach ($this->countBy('SELECT product_child_id AS id, COUNT(*) AS n FROM product_group_product WHERE product_child_id IN (?) GROUP BY product_child_id', $ids) as $id => $n) {
             $composition[$id] = ($composition[$id] ?? 0) + $n;
@@ -177,6 +223,9 @@ class MercadoLivreProductMergeService
                     'parent_order_items' => $parents[$id] ?? 0,
                     'stock_rows' => $stock[$id] ?? 0,
                     'suppliers' => $people[$id] ?? 0,
+                    'open_orders' => $openOrders[$id] ?? 0,
+                    // Conflict: stock with units on both products in the same warehouse, or open orders on the duplicate.
+                    'conflict' => ($openOrders[$id] ?? 0) > 0 || array_intersect_key($inventories[$id] ?? [], $inventories[$main] ?? []) !== [],
                 ];
             }
             if ($duplicates === []) {
