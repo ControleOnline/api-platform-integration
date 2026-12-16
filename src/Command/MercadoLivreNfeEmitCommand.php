@@ -1,0 +1,111 @@
+<?php
+
+namespace ControleOnline\Command;
+
+use ControleOnline\Entity\Order;
+use ControleOnline\Entity\People;
+use ControleOnline\Service\DatabaseSwitchService;
+use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreInvoiceService;
+use ControleOnline\Service\SkyNetService;
+use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Lock\LockFactory;
+
+/**
+ * Automatic sale NF-e of Mercado Livre orders (api-platform-integration#148). Always with --domain.
+ *
+ *   mercadolivre:nfe:emit --company=1 --order=72765 --dry-run        dados da nota, sem emitir (sem dados do comprador)
+ *   mercadolivre:nfe:emit --company=1 --order=72765 --homologation   emite em homologação (não envia ao ML)
+ *   mercadolivre:nfe:emit --company=1 --order=72765 [--force]        processa o envio agora (produção, com a emissão ligada)
+ *   mercadolivre:nfe:emit --company=1 --pending                      todos os envios aguardando NF-e
+ *   mercadolivre:nfe:emit --company=1 --faturador=<shipment id>      resumo da nota do Faturador do ML para esse envio
+ */
+#[AsCommand(name: 'mercadolivre:nfe:emit', description: 'Emite a NF-e das vendas do Mercado Livre que aguardam nota e envia o XML ao envio (com --dry-run e --homologation).')]
+class MercadoLivreNfeEmitCommand extends DefaultCommand
+{
+    public function __construct(
+        LockFactory $lockFactory,
+        DatabaseSwitchService $databaseSwitchService,
+        LoggerService $loggerService,
+        SkyNetService $skyNetService,
+        private readonly MercadoLivreInvoiceService $invoiceService,
+        private readonly EntityManagerInterface $entityManager,
+    ) {
+        $this->lockFactory = $lockFactory;
+        $this->databaseSwitchService = $databaseSwitchService;
+        $this->loggerService = $loggerService;
+        $this->skyNetService = $skyNetService;
+        parent::__construct('mercadolivre:nfe:emit');
+    }
+
+    protected function configure(): void
+    {
+        $this
+            ->addOption('company', null, InputOption::VALUE_REQUIRED, 'ID da empresa (people) conectada ao Mercado Livre')
+            ->addOption('order', null, InputOption::VALUE_REQUIRED, 'ID do pedido no ERP')
+            ->addOption('pending', null, InputOption::VALUE_NONE, 'Processa todos os envios aguardando NF-e')
+            ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Monta os dados da nota sem emitir')
+            ->addOption('homologation', null, InputOption::VALUE_NONE, 'Emite no ambiente de homologação da SEFAZ (não envia ao ML)')
+            ->addOption('force', null, InputOption::VALUE_NONE, 'Ignora a espera entre tentativas e o liga/desliga (só com --order)')
+            ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio');
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        if (trim((string) $input->getOption('domain')) === '') {
+            $output->writeln('<error>Informe --domain=<domínio do tenant>.</error>');
+            return Command::INVALID;
+        }
+
+        return parent::execute($input, $output);
+    }
+
+    protected function runCommand(): int
+    {
+        $input = $this->input;
+        $output = $this->output;
+        $company = $this->entityManager->getRepository(People::class)->find((int) $input->getOption('company'));
+        if (!$company instanceof People) {
+            $output->writeln('<error>Informe --company=<id da empresa>.</error>');
+            return Command::INVALID;
+        }
+        $print = static fn (mixed $data) => $output->writeln((string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        if ($input->getOption('faturador')) {
+            $print($this->invoiceService->inspectFaturador($company, (string) $input->getOption('faturador')));
+            return Command::SUCCESS;
+        }
+
+        if ($input->getOption('pending')) {
+            $print($this->invoiceService->processPending($company));
+            return Command::SUCCESS;
+        }
+
+        $order = $this->entityManager->getRepository(Order::class)->find((int) $input->getOption('order'));
+        if (!$order instanceof Order || (int) $order->getProvider()?->getId() !== (int) $company->getId()) {
+            $output->writeln('<error>Pedido não encontrado nesta empresa.</error>');
+            return Command::FAILURE;
+        }
+        $homologation = (bool) $input->getOption('homologation');
+        $dryRun = (bool) $input->getOption('dry-run');
+        if (!$homologation && !$dryRun && !$input->getOption('force') && !$this->invoiceService->isEnabled($company)) {
+            $output->writeln('<comment>Emissão automática desligada (mercadolivre-nfe-auto-emit). Use --force para emitir este pedido.</comment>');
+            return Command::FAILURE;
+        }
+
+        $result = $this->invoiceService->processOrder($order, $company, [
+            'homologation' => $homologation,
+            'dry_run' => $dryRun,
+            'force' => (bool) $input->getOption('force'),
+        ]);
+        unset($result['attempt']);
+        $print($result);
+
+        return in_array($result['status'] ?? '', ['authorized', 'uploaded', 'dry_run', 'external', 'faturador'], true) ? Command::SUCCESS : Command::FAILURE;
+    }
+}
