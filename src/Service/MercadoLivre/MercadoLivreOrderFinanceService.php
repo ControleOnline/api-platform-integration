@@ -41,6 +41,11 @@ class MercadoLivreOrderFinanceService
     private const MERCADO_PAGO_DOCUMENT = '10573521000191';
     private const MERCADO_PAGO_NAME = 'Mercado Pago Instituição de Pagamento Ltda';
     private const MERCADO_PAGO_API = 'https://api.mercadopago.com';
+    /** Billing API: periods page size limit and 5 requests per minute per resource (#189). */
+    private const BILLING_PERIODS_PAGE = 12;
+    private const BILLING_SPACING_SECONDS = 12.5;
+
+    private float $lastBillingCall = 0.0;
     /** invoice.other_informations is stored double encoded (a JSON string), so match without the quotes. */
     private const MANAGED_LIKE = '%generated_by%' . self::GENERATED_BY . '%';
 
@@ -160,20 +165,41 @@ class MercadoLivreOrderFinanceService
     /**
      * Books the monthly billing charges that are not taken from a sale (Product Ads, Full, advance of money, fees
      * charged on the invoice). $periods = how many monthly periods back (the API keeps about 13).
+     * The billing API allows 5 requests per minute per resource (api-platform-integration#189): the calls are
+     * spaced and a period that does not fit before $deadline is returned in "pending" for a follow-up run.
+     * $onlyKeys limits the run to those period keys.
      */
-    public function syncBilling(People $provider, int $periods = 2): array
+    public function syncBilling(People $provider, int $periods = 2, ?array $onlyKeys = null, ?int $deadline = null): array
     {
-        $list = $this->mercadoLivreClient->requestApi('GET', '/billing/integration/monthly/periods', [
-            'query' => ['group' => 'ML', 'document_type' => 'BILL', 'offset' => 0, 'limit' => max(1, min(24, $periods))],
-        ], $provider);
-        if (!is_array($list)) {
-            return ['success' => false, 'error' => 'billing_periods_failed'];
+        $list = ['results' => []];
+        $periods = max(1, min(24, $periods));
+        for ($offset = 0; $offset < $periods; $offset += self::BILLING_PERIODS_PAGE) {
+            $page = $this->billingRequest($provider, '/billing/integration/monthly/periods', [
+                'group' => 'ML', 'document_type' => 'BILL', 'offset' => $offset, 'limit' => min(self::BILLING_PERIODS_PAGE, $periods - $offset),
+            ]);
+            if (!is_array($page)) {
+                return ['success' => false, 'error' => 'billing_periods_failed'];
+            }
+            $results = (array) ($page['results'] ?? []);
+            array_push($list['results'], ...$results);
+            if (count($results) < self::BILLING_PERIODS_PAGE || $offset + count($results) >= (int) ($page['total'] ?? 0)) {
+                break;
+            }
+        }
+        if ($onlyKeys !== null) {
+            $list['results'] = array_values(array_filter($list['results'], static fn ($period): bool => in_array((string) ($period['key'] ?? ''), $onlyKeys, true)));
         }
 
         $summary = [];
+        $pending = [];
         foreach ((array) ($list['results'] ?? []) as $period) {
             $key = (string) ($period['key'] ?? '');
             if ($key === '') {
+                continue;
+            }
+            // A period takes at least 3 spaced calls; leave it for the follow-up if they do not fit.
+            if ($deadline !== null && time() + 3 * self::BILLING_SPACING_SECONDS > $deadline) {
+                $pending[] = $key;
                 continue;
             }
             $ml = $this->fetchBillingDetails($provider, sprintf('/billing/integration/periods/key/%s/group/ML/details', $key));
@@ -210,7 +236,25 @@ class MercadoLivreOrderFinanceService
             ];
         }
 
-        return ['success' => true, 'periods' => $summary];
+        return ['success' => true, 'periods' => $summary, 'pending' => $pending];
+    }
+
+    /** Spaced billing call (5 requests/minute) with one retry after the rate-limit window. */
+    private function billingRequest(People $provider, string $path, array $query): ?array
+    {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $wait = $this->lastBillingCall + ($attempt === 0 ? self::BILLING_SPACING_SECONDS : 61) - microtime(true);
+            if ($wait > 0) {
+                usleep((int) ($wait * 1000000));
+            }
+            $this->lastBillingCall = microtime(true);
+            $data = $this->mercadoLivreClient->requestApi('GET', $path, ['query' => $query], $provider);
+            if (is_array($data) && !isset($data['status']) && !isset($data['error'])) {
+                return $data;
+            }
+        }
+
+        return null;
     }
 
     /** Removes every invoice this service created for the company (undo). */
@@ -455,9 +499,7 @@ class MercadoLivreOrderFinanceService
         $rows = [];
         $fromId = 0;
         for ($page = 0; $page < 50; $page++) {
-            $data = $this->mercadoLivreClient->requestApi('GET', $path, [
-                'query' => ['document_type' => 'BILL', 'limit' => 1000, 'from_id' => $fromId, 'sort_by' => 'ID', 'order_by' => 'ASC'],
-            ], $provider);
+            $data = $this->billingRequest($provider, $path, ['document_type' => 'BILL', 'limit' => 1000, 'from_id' => $fromId, 'sort_by' => 'ID', 'order_by' => 'ASC']);
             if (!is_array($data)) {
                 return null;
             }
