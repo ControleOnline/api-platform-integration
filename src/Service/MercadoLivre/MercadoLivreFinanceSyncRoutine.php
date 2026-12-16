@@ -74,7 +74,7 @@ class MercadoLivreFinanceSyncRoutine implements MaintenanceRoutineInterface
                 $lastBilling = strtotime((string) ($state['last_billing_at'] ?? '')) ?: 0;
                 if (time() - $lastBilling >= self::BILLING_INTERVAL_SECONDS) {
                     try {
-                        $billing = $this->financeService->syncBilling($provider, 2);
+                        $billing = $this->financeService->syncBilling($provider, 2, null, time() + 150);
                         $result['billing'] = !empty($billing['success']) ? array_keys($billing['periods'] ?? []) : $billing;
                         $patch['last_billing_at'] = date('Y-m-d H:i:s');
                     } catch (\Throwable $exception) {
