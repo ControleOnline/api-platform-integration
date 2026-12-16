@@ -1,15 +1,15 @@
 {
-  "version": "1.0.46",
+  "version": "1.0.47",
   "rc": 1,
-  "branch": "rc/1.0.46-rc.1",
-  "baseMaster": "0ced38e25c7da457c469df7908dd0710e7c94940",
-  "baseTag": "v1.0.45",
+  "branch": "rc/1.0.47-rc.1",
+  "baseMaster": "4480e4f8e7f2e471a3742eba5be0e048ab056be4",
+  "baseTag": "v1.0.46",
   "tasks": [
-    192
+    197
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "654ca433860770ee0e4725806f9b55d3fa29286a"
+    "ControleOnline/api-platform-integration": "c8b31e4d870667bcf45818a520efc2332d5671b8"
   }
 }
