@@ -97,7 +97,7 @@ class MercadoLivreShippingService
             $this->entityManager->flush();
         }
 
-        return ['printable' => $printable, 'waiting' => $waiting];
+        return ['printable' => $printable, 'waiting' => $waiting, 'print_danfe' => $this->mercadoLivreService->isLabelDanfeEnabled($provider)];
     }
 
     /**
@@ -127,6 +127,7 @@ class MercadoLivreShippingService
             'unprinted' => count(array_filter($rows, static fn (array $row): bool => !$row['printed'])),
             'by_mode' => $byMode,
             'waiting' => (object) ($collected['waiting'] ?? []),
+            'print_danfe' => $collected['print_danfe'] ?? null,
             'shipments' => $rows,
         ];
     }
@@ -157,9 +158,14 @@ class MercadoLivreShippingService
         $documents = [];
         $printed = [];
         $failed = [];
-        foreach (array_chunk($pending, self::LABEL_BATCH) as $batch) {
+        $labelOnly = !$this->mercadoLivreService->isLabelDanfeEnabled($provider);
+        foreach (MercadoLivreShipmentSummary::labelBatches($pending, self::LABEL_BATCH, $labelOnly) as $batch) {
             $ids = array_map(static fn (array $entry): string => (string) $entry['shipment']['id'], $batch);
             $result = $this->mercadoLivreClient->getShipmentLabels($ids, $responseType, $provider);
+            $withDanfe = $labelOnly && !MercadoLivreShipmentSummary::isLabelOnlyShipment($batch[0]['shipment']);
+            if ($withDanfe && is_array($result) && isset($result['content']) && $responseType === 'zpl2') {
+                $result['content'] = MercadoLivreShipmentSummary::firstZplLabel((string) $result['content']);
+            }
             if (!is_array($result) || !isset($result['content'])) {
                 foreach ($batch as $entry) {
                     $failed[] = [
@@ -176,6 +182,8 @@ class MercadoLivreShippingService
                 'content_type' => $result['content_type'],
                 'content_base64' => base64_encode($result['content']),
                 'shipments' => $ids,
+                // One shipment whose PDF carries the simplified DANFE after the label: print only page 1.
+                'label_pages' => $withDanfe && $responseType === 'pdf' ? 1 : null,
             ];
 
             $now = date('Y-m-d H:i:s');
