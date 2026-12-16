@@ -98,7 +98,14 @@ class MercadoLivreStockService
             return ['success' => false, 'error' => $rows['error']];
         }
 
-        return ['success' => true, 'mapping' => $mapping, 'unlinked_listings' => $this->countUnlinkedListings($company, count(array_unique(array_column($rows, 'product_id'))))]
+        $linkedItems = [];
+        foreach ($rows as $row) {
+            foreach (explode(',', (string) $row['item_id']) as $itemId) {
+                $linkedItems[$itemId] = true;
+            }
+        }
+
+        return ['success' => true, 'mapping' => $mapping, 'unlinked_listings' => $this->countUnlinkedListings($company, count($linkedItems))]
             + $this->summarize($rows);
     }
 
@@ -279,14 +286,20 @@ class MercadoLivreStockService
     private function buildRows(People $company, array $mapping): array
     {
         $connection = $this->connection();
+        // A merged duplicate (api-platform-integration#206) keeps the link of its listing; the listing counts for
+        // the main product it was merged into.
         $linked = $connection->fetchAllAssociative(
-            "SELECT p.id AS product_id, p.product, p.sku, de.data_value AS item_id
+            "SELECT COALESCE(mp.id, p.id) AS product_id, COALESCE(mp.product, p.product) AS product,
+                    COALESCE(mp.sku, p.sku) AS sku, de.data_value AS item_id
                FROM extra_data de
                JOIN extra_fields ef ON ef.id = de.extra_fields_id
                JOIN product p ON p.id = de.entity_id
+               LEFT JOIN extra_data mi ON mi.entity_name = 'Product' AND mi.entity_id = p.id
+                    AND mi.extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :merged)
+               LEFT JOIN product mp ON mp.id = mi.data_value
               WHERE ef.context = :context AND ef.field_name = 'id' AND de.entity_name = 'Product' AND p.company_id = :company
-              ORDER BY p.id",
-            ['context' => self::CONTEXT, 'company' => (int) $company->getId()]
+              ORDER BY product_id, p.id",
+            ['context' => self::CONTEXT, 'company' => (int) $company->getId(), 'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO]
         );
 
         $items = [];
@@ -404,6 +417,31 @@ class MercadoLivreStockService
         }
 
         return $rows;
+    }
+
+    /**
+     * User products of each listing (variations first), or null when ML could not be read.
+     *
+     * @param list<string> $itemIds
+     * @return array<string,list<string>>|null
+     */
+    public function userProductsByItem(array $itemIds, People $company): ?array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('strval', $itemIds))), self::MULTIGET_SIZE) as $chunk) {
+            $response = $this->fetchItems($chunk, $company);
+            if ($response === null) {
+                return null;
+            }
+            foreach ($response as $entry) {
+                $body = is_array($entry['body'] ?? null) ? $entry['body'] : null;
+                if ((int) ($entry['code'] ?? 0) === 200 && $body !== null && isset($body['id'])) {
+                    $out[(string) $body['id']] = self::userProductIds($body);
+                }
+            }
+        }
+
+        return $out;
     }
 
     /**

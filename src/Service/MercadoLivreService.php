@@ -64,6 +64,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly LoggerService $loggerService,
         private readonly ?TokenStorageInterface $tokenStorage = null,
         private readonly ?MercadoLivre\MercadoLivreStockService $stockService = null,
+        private readonly ?MercadoLivre\MercadoLivreProductMergeService $productMerge = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -860,7 +861,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         if ($availableQuantity === null) {
-            $availableQuantity = $this->resolveLocalAvailableQuantity($product, $showcase);
+            $availableQuantity = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product), $showcase);
         }
         if ($availableQuantity === null) {
             return [
@@ -912,7 +913,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if ($itemId === '') {
                 continue;
             }
-            $qty = $this->resolveLocalAvailableQuantity($product);
+            $qty = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product));
             if ($qty === null) {
                 $skipped++;
                 $results[] = [
@@ -1434,7 +1435,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $product->setProduct($productName);
         $product->setDescription($productDescription);
         $product->setPrice($price);
-        $product->setActive(!in_array($status, ['closed', 'inactive', 'under_review'], true));
+        // A duplicate merged into another product (#206) stays inactive; its listing sells through the main one.
+        $product->setActive(!in_array($status, ['closed', 'inactive', 'under_review'], true) && !$this->isMergedProduct($product));
 
         $this->linkProductCategory($product, $category);
         $this->unlinkGenericMercadoLivreCategory($product, $provider, $category);
@@ -1879,6 +1881,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if (!$product instanceof Product) {
                 continue;
             }
+            $product = $this->canonicalProduct($product);
 
             $quantity = (float) ($item['quantity'] ?? 1);
             $unitPrice = (float) ($item['unit_price'] ?? $item['full_unit_price'] ?? $product->getPrice());
@@ -2009,6 +2012,23 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     {
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'People', (int) $provider->getId(), 'seller_id', $sellerId, 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'People', (int) $provider->getId(), 'user_id', $sellerId, 'text', 'mercadolivre');
+    }
+
+    private function isMergedProduct(Product $product): bool
+    {
+        return $this->productMerge !== null && (int) $product->getId() > 0
+            && $this->productMerge->isMerged((int) $product->getId());
+    }
+
+    /** Main product of a duplicate merged by mercadolivre:products:merge-duplicates (#206), or the product itself. */
+    private function canonicalProduct(Product $product): Product
+    {
+        if (!$this->isMergedProduct($product)) {
+            return $product;
+        }
+        $main = $this->entityManager->find(Product::class, $this->productMerge->canonicalProductId((int) $product->getId()));
+
+        return $main instanceof Product ? $main : $product;
     }
 
     private function findProductByRemoteId(string $remoteId): ?Product
