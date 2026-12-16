@@ -60,7 +60,64 @@ final class MercadoLivrePricingAutomation
             $minimum = max($minimum, round($currentPrice, 2));
         }
 
-        return [round($minimum, 2), round(max($maximum, $minimum), 2)];
+        $minimum = round($minimum, 2);
+
+        // Mercado Livre refuses max_price <= min_price: the maximum stays at least one cent above.
+        return [$minimum, round(max($maximum, $minimum + 0.01), 2)];
+    }
+
+    /**
+     * Correction target of a listing without automation, from the price snapshot: the price goes back to the
+     * highest of the minimum and the snapshot price, only when it is above that now. Never below the snapshot.
+     */
+    public static function correctionTarget(float $livePrice, float $minimum, ?float $snapshotPrice): ?float
+    {
+        if ($snapshotPrice === null || $snapshotPrice <= 0) {
+            return null;
+        }
+        $target = round(max($minimum, $snapshotPrice), 2);
+
+        return round($livePrice, 2) > $target ? $target : null;
+    }
+
+    /**
+     * Safe relink of a closed listing: exactly one active or paused candidate, with the same SKU or user product
+     * as the closed listing, and not linked to another ERP product.
+     *
+     * @param array<string, mixed> $closed item body (seller_custom_field, attributes, user_product_id)
+     * @param list<array<string, mixed>> $candidates item bodies
+     * @param list<string> $linkedIds item ids already linked to some ERP product
+     */
+    public static function relinkTarget(array $closed, array $candidates, array $linkedIds): ?string
+    {
+        $sku = self::itemSku($closed);
+        $up = trim((string) ($closed['user_product_id'] ?? ''));
+        $matches = [];
+        foreach ($candidates as $item) {
+            $id = (string) ($item['id'] ?? '');
+            if ($id === '' || $id === (string) ($closed['id'] ?? '') || !in_array($item['status'] ?? '', ['active', 'paused'], true)) {
+                continue;
+            }
+            $sameUp = $up !== '' && $up === trim((string) ($item['user_product_id'] ?? ''));
+            $sameSku = $sku !== '' && $sku === self::itemSku($item);
+            if (($sameUp || $sameSku) && !in_array($id, $linkedIds, true)) {
+                $matches[$id] = true;
+            }
+        }
+
+        return count($matches) === 1 ? (string) array_key_first($matches) : null;
+    }
+
+    /** SELLER_SKU attribute, else seller_custom_field. */
+    public static function itemSku(array $item): string
+    {
+        foreach ((array) ($item['attributes'] ?? []) as $attribute) {
+            if (is_array($attribute) && ($attribute['id'] ?? '') === 'SELLER_SKU' && trim((string) ($attribute['value_name'] ?? '')) !== '') {
+                return trim((string) $attribute['value_name']);
+            }
+        }
+
+        return trim((string) ($item['seller_custom_field'] ?? ''));
     }
 
     /**
