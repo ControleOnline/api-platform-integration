@@ -26,6 +26,8 @@ class ManagerOrderPushService
         'store.closed' => true,
         'order.canceled' => true,
         'order.cancelled' => true,
+        // Summary of the orders created in one worker batch (api-platform-integration#221).
+        IntegrationPureHelpers::ORDERS_BATCH_CREATED_EVENT => true,
     ];
 
     public function __construct(

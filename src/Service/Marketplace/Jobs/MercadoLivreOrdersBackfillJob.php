@@ -5,6 +5,7 @@ namespace ControleOnline\Service\Marketplace\Jobs;
 use ControleOnline\Entity\Import;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\MercadoLivreService;
+use ControleOnline\Service\RealtimeBatch;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -33,6 +34,10 @@ class MercadoLivreOrdersBackfillJob extends AbstractMarketplaceJobProcessor
 
     protected function run(People $company, array $params, Import $import): array
     {
+        // Old orders: no manager push for them (the import runs inside RealtimeBatch, api-platform-integration#221).
+        if (method_exists(RealtimeBatch::class, 'markHistorical')) {
+            RealtimeBatch::markHistorical();
+        }
         $from = new \DateTime((string) ($params['from'] ?? '-365 days'));
         $to = new \DateTime((string) ($params['to'] ?? 'now'));
         $deadline = time() + self::TIME_BUDGET_SECONDS;
