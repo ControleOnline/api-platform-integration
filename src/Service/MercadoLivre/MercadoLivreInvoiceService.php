@@ -536,6 +536,24 @@ class MercadoLivreInvoiceService
     }
 
     /** Summary of the latest invoice issued by the Mercado Livre invoicer for a shipment (company data only). */
+    private function sellerAddress(People $provider, string $userId): ?array
+    {
+        $user = $this->client->requestApi('GET', '/users/' . rawurlencode($userId), [], $provider);
+        if (!is_array($user)) {
+            return null;
+        }
+        $address = is_array($user['address'] ?? null) ? $user['address'] : [];
+
+        return ['address' => $address['address'] ?? null, 'city' => $address['city'] ?? null, 'state' => $address['state'] ?? null, 'zip_code' => $address['zip_code'] ?? null];
+    }
+
+    public function shipmentId(Order $order): string
+    {
+        $summary = self::orderJson($order, MercadoLivreShipmentSummary::ORDER_KEY);
+
+        return trim((string) ($summary['id'] ?? ''));
+    }
+
     public function inspectFaturador(People $provider, string $shipmentId): ?array
     {
         $userId = $this->config($provider, 'mercado-livre-user-id');
@@ -552,6 +570,7 @@ class MercadoLivreInvoiceService
             'series' => $invoice['invoice_series'] ?? null,
             'number' => $invoice['invoice_number'] ?? null,
             'issuer' => $invoice['issuer'] ?? null,
+            'seller_address' => $this->sellerAddress($provider, $userId),
             'recipient_uf' => $invoice['recipient']['address']['state'] ?? null,
             'shipment' => ['logistic_type' => $invoice['shipment']['logistic_type'] ?? null, 'buyer_cost' => $invoice['shipment']['buyer_cost'] ?? null],
             'items' => array_map(static fn (array $item): array => [
