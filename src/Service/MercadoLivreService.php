@@ -4,6 +4,8 @@ namespace ControleOnline\Service;
 
 use ControleOnline\Entity\Category;
 use ControleOnline\Entity\Config;
+use ControleOnline\Entity\ExtraData;
+use ControleOnline\Entity\ExtraFields;
 use ControleOnline\Entity\File;
 use ControleOnline\Entity\Integration;
 use ControleOnline\Entity\Module;
@@ -2038,6 +2040,62 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $order = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'shipment_id', trim($shipmentId), Order::class);
 
         return $order instanceof Order ? $order : null;
+    }
+
+    /**
+     * Every order shipped in the same parcel as $order: a Mercado Livre cart (pack) with several orders
+     * has one shipment and one label. Matched by the shipment id and by the pack id; always includes
+     * $order itself, ordered by id.
+     *
+     * @return list<Order>
+     */
+    public function findShipmentOrders(Order $order): array
+    {
+        $ids = [(int) $order->getId()];
+        $shipmentId = trim((string) (self::readOrderShipment($order)['id'] ?? ''));
+        if ($shipmentId !== '') {
+            $ids = array_merge($ids, $this->findEntityIdsByExtraData('shipment_id', $shipmentId, 'Order'));
+        }
+        $packId = trim((string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id') ?? ''));
+        if ($packId !== '' && $packId !== '0') {
+            $ids = array_merge($ids, $this->findEntityIdsByExtraData('pack_id', $packId, 'Order'));
+        }
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (count($ids) === 1) {
+            return [$order];
+        }
+
+        $providerId = $order->getProvider()?->getId();
+        $orders = $this->entityManager->getRepository(Order::class)->findBy(['id' => $ids], ['id' => 'ASC']);
+
+        return array_values(array_filter(
+            $orders,
+            static fn (mixed $candidate): bool => $candidate instanceof Order && $candidate->getProvider()?->getId() === $providerId
+        )) ?: [$order];
+    }
+
+    /** @return list<int> */
+    private function findEntityIdsByExtraData(string $fieldName, string $value, string $entityName): array
+    {
+        $extraFields = $this->extraDataService->discoveryExtraFields($fieldName, self::APP_CONTEXT, '{}');
+        if (!$extraFields instanceof ExtraFields || (int) $extraFields->getId() <= 0) {
+            return [];
+        }
+
+        $rows = $this->entityManager->getRepository(ExtraData::class)->createQueryBuilder('ed')
+            ->select('ed.entity_id')
+            ->andWhere('ed.extra_fields = :extraFields')
+            ->andWhere('ed.entity_name = :entityName')
+            ->andWhere('ed.value = :value')
+            ->setParameter('extraFields', $extraFields)
+            ->setParameter('entityName', $entityName)
+            ->setParameter('value', $value)
+            ->setMaxResults(20)
+            ->getQuery()
+            ->getSingleColumnResult();
+
+        return array_values(array_filter(array_map('intval', $rows)));
     }
 
     public function findOrderByInvoiceKey(string $invoiceKey): ?Order
