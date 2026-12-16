@@ -50,4 +50,13 @@ class MercadoLivrePricingAutomationTest extends TestCase
         self::assertSame([100.0, 100.0], P::floorRange(80.0, 90.0, 100.0));
         self::assertSame([80.0, 90.0], P::floorRange(80.0, 90.0, null));
     }
+
+    public function testShouldRaiseOnlyWhenMinimumIsAbovePrice(): void
+    {
+        self::assertTrue(MercadoLivrePricingAutomation::shouldRaise(6.53, 13.05));
+        self::assertFalse(MercadoLivrePricingAutomation::shouldRaise(39.90, 39.90));
+        self::assertFalse(MercadoLivrePricingAutomation::shouldRaise(39.90, 30.00));
+        self::assertFalse(MercadoLivrePricingAutomation::shouldRaise(0.0, 10.00));
+        self::assertFalse(MercadoLivrePricingAutomation::shouldRaise(10.001, 10.004));
+    }
 }
