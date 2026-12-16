@@ -7,6 +7,9 @@ use ControleOnline\Entity\File;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderInvoiceTax;
 use ControleOnline\Entity\People;
+use ControleOnline\Entity\Phone;
+use ControleOnline\Service\AddressService;
+use ControleOnline\Service\ConfigService;
 use ControleOnline\Service\Client\MercadoLivreClient;
 use ControleOnline\Service\Fiscal\NFeSaleEmissionService;
 use ControleOnline\Service\Fiscal\NFeSaleXmlBuilder;
@@ -48,6 +51,8 @@ class MercadoLivreInvoiceService
         private readonly FileService $fileService,
         private readonly LoggerService $loggerService,
         private readonly ?NFeSaleEmissionService $emission = null,
+        private readonly ?AddressService $addressService = null,
+        private readonly ?ConfigService $configService = null,
     ) {
         $this->logger = $this->loggerService->getLogger('MercadoLivreNFe');
     }
@@ -469,8 +474,10 @@ class MercadoLivreInvoiceService
 
         $defaults = [
             'csosn' => $this->config($provider, 'receita-federal-nfe-csosn') ?: '102',
-            'pis_cst' => $this->config($provider, 'receita-federal-nfe-pis-cst') ?: '49',
-            'cofins_cst' => $this->config($provider, 'receita-federal-nfe-cofins-cst') ?: '49',
+            // Same default as the Mercado Livre Faturador for Simples Nacional sellers (PIS/COFINS CST 07).
+            'pis_cst' => $this->config($provider, 'receita-federal-nfe-pis-cst') ?: '07',
+            'cofins_cst' => $this->config($provider, 'receita-federal-nfe-cofins-cst') ?: '07',
+            'dest_contributor' => !empty($dest['IE']),
             'cfop_internal' => $this->config($provider, 'receita-federal-nfe-cfop-internal') ?: null,
             'cfop_interstate' => $this->config($provider, 'receita-federal-nfe-cfop-interstate') ?: null,
         ];
@@ -545,6 +552,83 @@ class MercadoLivreInvoiceService
         $address = is_array($user['address'] ?? null) ? $user['address'] : [];
 
         return ['address' => $address['address'] ?? null, 'city' => $address['city'] ?? null, 'state' => $address['state'] ?? null, 'zip_code' => $address['zip_code'] ?? null];
+    }
+
+    /**
+     * Issuer data registered in the Mercado Livre Faturador (tax identity) for a shipment it invoiced:
+     * fills what the company lacks for the NF-e emitter (address, phone, legal name). Changes nothing
+     * without $apply, and never overwrites existing data.
+     */
+    public function syncIssuer(People $provider, string $shipmentId, bool $apply): array
+    {
+        $userId = $this->config($provider, 'mercado-livre-user-id');
+        $invoice = $userId !== '' ? $this->client->requestApi('GET', '/users/' . rawurlencode($userId) . '/invoices/shipments/' . rawurlencode($shipmentId), [], $provider) : null;
+        $issuer = is_array($invoice['issuer'] ?? null) ? $invoice['issuer'] : null;
+        if ($issuer === null) {
+            return ['status' => 'error', 'message' => 'Nota do Faturador não encontrada para este envio.'];
+        }
+        $cnpj = (string) preg_replace('/\D+/', '', (string) ($issuer['identifications']['cnpj'] ?? ''));
+        $companyCnpj = $this->emission?->companyCnpj($provider) ?? '';
+        if ($cnpj === '' || $cnpj !== $companyCnpj) {
+            return ['status' => 'error', 'message' => 'CNPJ do emitente no Faturador diferente do CNPJ da empresa.'];
+        }
+
+        $plan = [];
+        $address = is_array($issuer['address'] ?? null) ? $issuer['address'] : [];
+        if (count($provider->getAddress()) === 0 && !empty($address['zip_code']) && !empty($address['street_name'])) {
+            $plan['address'] = [
+                'street' => $address['street_name'], 'number' => $address['street_number'] ?? null, 'complement' => $address['complement'] ?? null,
+                'district' => $address['neighborhood'] ?? '', 'city' => $address['city'] ?? '', 'state' => $address['state'] ?? '', 'zip_code' => $address['zip_code'],
+            ];
+        }
+        $ddd = (int) preg_replace('/\D+/', '', (string) ($issuer['phone']['area_code'] ?? ''));
+        $number = (int) preg_replace('/\D+/', '', (string) ($issuer['phone']['number'] ?? ''));
+        if (count($provider->getPhone()) === 0 && $ddd > 0 && $number > 0) {
+            $owner = $this->entityManager->getRepository(Phone::class)->findOneBy(['ddd' => $ddd, 'phone' => $number]);
+            $plan['phone'] = $owner instanceof Phone ? ['skipped' => 'Telefone já pertence a outro cadastro.'] : ['ddd' => $ddd, 'phone' => $number];
+        }
+        $name = trim((string) ($issuer['name'] ?? ''));
+        if ($name !== '' && $this->config($provider, 'receita-federal-company-name') === '') {
+            $plan['company_name'] = $name;
+        }
+        if (!$apply || $plan === []) {
+            return ['status' => $plan === [] ? 'nothing_to_do' : 'preview', 'plan' => $plan];
+        }
+
+        if (isset($plan['address'])) {
+            if (!$this->addressService) {
+                return ['status' => 'error', 'message' => 'Serviço de endereços indisponível.', 'plan' => $plan];
+            }
+            $a = $plan['address'];
+            $created = $this->addressService->discoveryAddress($a['zip_code'], $a['number'], $a['street'], $a['district'], $a['city'], $a['state'], 'BR', $provider, $a['complement'], null, null, 'Fiscal');
+            $plan['address']['id'] = $created->getId();
+        }
+        if (isset($plan['phone']['phone'])) {
+            $phone = new Phone();
+            $phone->setDdi(55);
+            $phone->setDdd($plan['phone']['ddd']);
+            $phone->setPhone($plan['phone']['phone']);
+            $phone->setConfirmed(false);
+            $phone->setPeople($provider);
+            $this->entityManager->persist($phone);
+            $this->entityManager->flush();
+            $plan['phone']['id'] = $phone->getId();
+        }
+        if (isset($plan['company_name'])) {
+            $config = new Config();
+            $config->setConfigKey('receita-federal-company-name');
+            $config->setPeople($provider);
+            if ($this->configService) {
+                $config->setModule($this->configService->discoveryModule('integration', '$primary', 'link', 'Integracoes'));
+            }
+            $config->setConfigValue($plan['company_name']);
+            $config->setVisibility('private');
+            $this->entityManager->persist($config);
+            $this->entityManager->flush();
+        }
+        $this->logger?->info('NF-e ML: dados do emitente completados pelo Faturador', ['company' => $provider->getId(), 'fields' => array_keys($plan)]);
+
+        return ['status' => 'applied', 'plan' => $plan];
     }
 
     public function shipmentId(Order $order): string
