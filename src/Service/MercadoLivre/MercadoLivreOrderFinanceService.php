@@ -59,6 +59,7 @@ class MercadoLivreOrderFinanceService
         private readonly PeopleService $peopleService,
         private readonly WalletService $walletService,
         private readonly StatusService $statusService,
+        private readonly ?MercadoLivreFeesService $feesService = null,
     ) {
     }
 
@@ -135,6 +136,7 @@ class MercadoLivreOrderFinanceService
         }
 
         $breakdown = MercadoLivreFinanceBreakdown::forSale($payload, $payments, is_array($costs) ? $costs : null);
+        $ownDelivery = $this->ownDeliveryCost($order, $provider, $shipmentId);
 
         $connection = $this->connection();
         $connection->beginTransaction();
@@ -144,7 +146,7 @@ class MercadoLivreOrderFinanceService
                 'logistic_type' => self::readShipmentLogisticType($order),
             ]);
             $this->entityManager->flush();
-            $this->markOrderSynced($order, $breakdown['reconciliation']);
+            $this->markOrderSynced($order, $breakdown['reconciliation'], $ownDelivery);
             $this->recomputeWalletBalance($provider);
             $connection->commit();
         } catch (\Throwable $exception) {
@@ -159,7 +161,27 @@ class MercadoLivreOrderFinanceService
             'remote_id' => $remoteId,
             'entries' => $written,
             'reconciliation' => $breakdown['reconciliation'],
+            'own_delivery_cost' => $ownDelivery,
         ];
+    }
+
+    /**
+     * What the company pays its own courier for a Flex order (api-platform-integration#251): config
+     * mercado-livre-flex-cost, by the region of the buyer zip when regions are configured. Kept on the order
+     * (other_informations.MercadoLivreFinance.own_delivery_cost) as a cost of the sale; no invoice is booked.
+     */
+    private function ownDeliveryCost(Order $order, People $provider, string $shipmentId): ?float
+    {
+        if ($this->feesService === null || self::readShipmentLogisticType($order) !== 'self_service') {
+            return null;
+        }
+        $zip = null;
+        if ($shipmentId !== '' && $this->feesService->hasFlexRegions($provider)) {
+            $shipment = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
+            $zip = is_array($shipment) ? (string) ($shipment['receiver_address']['zip_code'] ?? $shipment['destination']['shipping_address']['zip_code'] ?? '') : null;
+        }
+
+        return $this->feesService->flexDeliveryCost($provider, $zip);
     }
 
     /**
@@ -539,7 +561,7 @@ class MercadoLivreOrderFinanceService
         return count($rows) < $total ? null : array_values($rows);
     }
 
-    private function markOrderSynced(Order $order, array $reconciliation): void
+    private function markOrderSynced(Order $order, array $reconciliation, ?float $ownDeliveryCost = null): void
     {
         $differences = array_values(array_filter($reconciliation, static fn (array $row): bool => abs((float) ($row['difference'] ?? 0)) > 0.01));
         $state = json_encode([
@@ -547,6 +569,7 @@ class MercadoLivreOrderFinanceService
             'payments' => count($reconciliation),
             'net' => round(array_sum(array_map(static fn (array $row): float => (float) $row['computed_net'], $reconciliation)), 2),
             'divergent' => $differences !== [],
+            'own_delivery_cost' => $ownDeliveryCost,
         ]);
         // Plain SQL: keeps alter_date and does not fire the order listeners (status, push, websocket).
         $this->connection()->executeStatement(
