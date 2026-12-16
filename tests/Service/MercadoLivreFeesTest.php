@@ -95,4 +95,23 @@ final class MercadoLivreFeesTest extends TestCase
         self::assertTrue($logistics['flex']);
         self::assertTrue($logistics['free_shipping']);
     }
+
+    public function testApplyObservedRaisesFixedFeeAndShipping(): void
+    {
+        $row = ['logistic_type' => 'fulfillment', 'percentage_fee' => 17.0, 'fixed_fee' => 0.0, 'shipping_cost' => null];
+        $result = MercadoLivreFees::applyObserved($row, ['orders' => 10, 'units' => 10, 'revenue' => 171.0, 'fees' => 79.07, 'shipping' => 45.0]);
+        self::assertSame(5.0, $result['fixed_fee']);
+        self::assertSame('observed', $result['fixed_fee_source']);
+        self::assertSame(4.5, $result['shipping_cost']);
+        self::assertSame('observed', $result['shipping_source']);
+
+        $flex = MercadoLivreFees::applyObserved(['logistic_type' => 'self_service', 'percentage_fee' => 12.0, 'fixed_fee' => 6.65, 'shipping_cost' => null], ['units' => 2, 'revenue' => 40.0, 'fees' => 18.0, 'shipping' => 10.0]);
+        self::assertSame(6.65, $flex['fixed_fee']);
+        self::assertNull($flex['shipping_cost']);
+
+        $none = MercadoLivreFees::applyObserved($row, null);
+        self::assertSame(0.0, $none['fixed_fee']);
+        self::assertSame('mercadolivre', $none['fixed_fee_source']);
+        self::assertArrayNotHasKey('observed', $none);
+    }
 }
