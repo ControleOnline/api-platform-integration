@@ -24,6 +24,7 @@ use Symfony\Component\Lock\LockFactory;
  *   mercadolivre:nfe:emit --company=1 --order=72765 [--force]        processa o envio agora (produção, com a emissão ligada)
  *   mercadolivre:nfe:emit --company=1 --pending                      todos os envios aguardando NF-e
  *   mercadolivre:nfe:emit --company=1 --faturador=<shipment id>      resumo da nota do Faturador do ML para esse envio
+ *   mercadolivre:nfe:emit --company=1 --order=72765 --faturador=order  idem, pelo envio do pedido
  */
 #[AsCommand(name: 'mercadolivre:nfe:emit', description: 'Emite a NF-e das vendas do Mercado Livre que aguardam nota e envia o XML ao envio (com --dry-run e --homologation).')]
 class MercadoLivreNfeEmitCommand extends DefaultCommand
@@ -52,7 +53,7 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Monta os dados da nota sem emitir')
             ->addOption('homologation', null, InputOption::VALUE_NONE, 'Emite no ambiente de homologação da SEFAZ (não envia ao ML)')
             ->addOption('force', null, InputOption::VALUE_NONE, 'Ignora a espera entre tentativas e o liga/desliga (só com --order)')
-            ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio');
+            ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio (ou "order" com --order)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -77,7 +78,16 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
         $print = static fn (mixed $data) => $output->writeln((string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
         if ($input->getOption('faturador')) {
-            $print($this->invoiceService->inspectFaturador($company, (string) $input->getOption('faturador')));
+            $shipmentId = (string) $input->getOption('faturador');
+            if ($shipmentId === 'order') {
+                $order = $this->entityManager->getRepository(Order::class)->find((int) $input->getOption('order'));
+                $shipmentId = $order instanceof Order ? $this->invoiceService->shipmentId($order) : '';
+                if ($shipmentId === '') {
+                    $output->writeln('<error>Pedido sem envio do Mercado Livre.</error>');
+                    return Command::FAILURE;
+                }
+            }
+            $print($this->invoiceService->inspectFaturador($company, $shipmentId));
             return Command::SUCCESS;
         }
 
