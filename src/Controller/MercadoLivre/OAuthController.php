@@ -53,6 +53,24 @@ class OAuthController extends AbstractController
         return new JsonResponse($result, !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_BAD_REQUEST);
     }
 
+    #[Route('/marketplace/integrations/mercadolivre/disconnect', name: 'marketplace_integrations_mercadolivre_disconnect', methods: ['POST'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function disconnect(Request $request): JsonResponse
+    {
+        try {
+            $payload = $this->parseJsonBody($request);
+        } catch (\InvalidArgumentException) {
+            return new JsonResponse(['error' => 'Invalid JSON'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $provider = $this->resolveProvider($request, $payload);
+        if (!$provider instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+
+        return new JsonResponse($this->mercadoLivreService->disconnect($provider));
+    }
+
     #[Route('/oauth/mercadolivre/return', name: 'marketplace_integrations_mercadolivre_oauth_callback', methods: ['GET'])]
     public function callback(Request $request, ?string $appDomain = null): RedirectResponse
     {
