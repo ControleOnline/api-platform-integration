@@ -24,8 +24,10 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
     /** ERP -> ML stock (#143) runs at most every 30 minutes, and only where "marketplace-stock-master" is "erp". */
     public const STOCK_INTERVAL_SECONDS = 1800;
 
-    public function __construct(private readonly MercadoLivreService $mercadoLivreService)
-    {
+    public function __construct(
+        private readonly MercadoLivreService $mercadoLivreService,
+        private readonly ?MercadoLivreInvoiceService $invoiceService = null,
+    ) {
     }
 
     public function key(): string
@@ -60,6 +62,16 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
                 } catch (\Throwable $exception) {
                     $summary[$id] = ['success' => false, 'error' => $exception->getMessage()];
                 }
+            }
+
+            // Automatic NF-e (#148): shipments still waiting for the invoice, retries and uploads (only where enabled).
+            if (!isset($summary[$id]['skipped']) && $this->invoiceService?->isEnabled($provider)) {
+                try {
+                    $nfe = $this->invoiceService->processPending($provider);
+                } catch (\Throwable $exception) {
+                    $nfe = ['error' => $exception->getMessage()];
+                }
+                $summary[$id] = ['orders' => $summary[$id], 'nfe' => ['processed' => $nfe['processed'] ?? 0, 'error' => $nfe['error'] ?? null]];
             }
 
             $lastStock = strtotime((string) ($state['last_stock_sync_at'] ?? '')) ?: 0;

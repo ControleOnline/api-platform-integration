@@ -461,6 +461,71 @@ class MercadoLivreClient
         }
     }
 
+    /**
+     * Sends a raw body (e.g. the NF-e XML) and returns the HTTP status with the decoded body, success or not.
+     *
+     * @return array{status: int, body: array}
+     */
+    public function requestRaw(string $method, string $path, string $body, string $contentType, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh($method, $path, ['body' => $body, 'headers' => ['Content-Type' => $contentType]], $provider);
+    }
+
+    /**
+     * Uploads one file as multipart/form-data (field $field).
+     *
+     * @return array{status: int, body: array}
+     */
+    public function requestMultipart(string $path, string $field, string $filename, string $content, string $contentType, ?People $provider = null): array
+    {
+        $form = new \Symfony\Component\Mime\Part\Multipart\FormDataPart([
+            $field => new \Symfony\Component\Mime\Part\DataPart($content, $filename, $contentType),
+        ]);
+
+        return $this->sendWithRefresh('POST', $path, [
+            'headers' => $form->getPreparedHeaders()->toArray(),
+            'body' => $form->bodyToIterable(),
+        ], $provider);
+    }
+
+    /** @return array{status: int, body: array} */
+    private function sendWithRefresh(string $method, string $path, array $options, ?People $provider): array
+    {
+        $this->lastError = null;
+        $url = str_starts_with($path, 'http') ? $path : self::API_BASE_URL . $path;
+        $allowRefresh = true;
+        try {
+            do {
+                $headers = $options['headers'] ?? [];
+                $headers['Accept'] = 'application/json';
+                $token = $this->resolveAccessToken($provider);
+                if ($token !== '') {
+                    $headers['Authorization'] = 'Bearer ' . $token;
+                }
+                $response = $this->httpClient->request($method, $url, array_merge($options, [
+                    'headers' => $headers,
+                    'timeout' => 30,
+                    'max_duration' => 60,
+                ]));
+                $status = $response->getStatusCode();
+                $retry = $status === 401 && $allowRefresh && $this->refreshProviderToken($provider);
+                $allowRefresh = false;
+            } while ($retry);
+
+            $body = $this->decodeResponseBody($response->getContent(false));
+            if ($status < 200 || $status >= 300) {
+                $this->lastError = ['status' => $status, 'body' => $body];
+                $this->logger?->warning('Mercado Livre API request failed', ['method' => $method, 'path' => $path, 'status' => $status, 'body' => $body]);
+            }
+
+            return ['status' => $status, 'body' => $body];
+        } catch (\Throwable $exception) {
+            $this->logger?->error('Mercado Livre API request exception', ['method' => $method, 'path' => $path, 'exception' => $exception->getMessage()]);
+
+            return ['status' => 0, 'body' => ['error' => 'request_exception', 'message' => $exception->getMessage()]];
+        }
+    }
+
     private function refreshProviderToken(?People $provider): bool
     {
         if (!$provider instanceof People || $this->tokenRefresher === null) {
