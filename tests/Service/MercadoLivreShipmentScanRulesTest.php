@@ -59,4 +59,27 @@ class MercadoLivreShipmentScanRulesTest extends TestCase
         self::assertTrue(MercadoLivreShipmentSummary::isStale(['synced_at' => '2026-12-16 11:54:59'], 300, $now));
         self::assertFalse(MercadoLivreShipmentSummary::isStale(['synced_at' => '2026-12-16 11:56:00'], 300, $now));
     }
+
+    public function testWithoutDanfeEveryNonFlexShipmentIsRequestedAlone(): void
+    {
+        $flexA = ['shipment' => ['id' => '1', 'logistic_type' => 'self_service']];
+        $flexB = ['shipment' => ['id' => '2', 'logistic_type' => 'self_service']];
+        $agencyA = ['shipment' => ['id' => '3', 'logistic_type' => 'xd_drop_off']];
+        $agencyB = ['shipment' => ['id' => '4', 'logistic_type' => 'xd_drop_off']];
+
+        self::assertSame(
+            [[$flexA, $flexB], [$agencyA], [$agencyB]],
+            MercadoLivreShipmentSummary::labelBatches([$flexA, $agencyA, $flexB, $agencyB], 50, true)
+        );
+        self::assertSame(
+            [[$flexA, $agencyA, $flexB, $agencyB]],
+            MercadoLivreShipmentSummary::labelBatches([$flexA, $agencyA, $flexB, $agencyB], 50, false)
+        );
+    }
+
+    public function testZplKeepsOnlyTheLabelBlock(): void
+    {
+        self::assertSame('^XA^FDLABEL^FS^XZ', MercadoLivreShipmentSummary::firstZplLabel("^XA^FDLABEL^FS^XZ\n^XA^FDDANFE^FS^XZ"));
+        self::assertSame('sem zpl', MercadoLivreShipmentSummary::firstZplLabel('sem zpl'));
+    }
 }

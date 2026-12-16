@@ -97,6 +97,41 @@ final class MercadoLivreShipmentSummary
         return $syncedAt === false || (($now ?? time()) - $syncedAt) > $maxAgeSeconds;
     }
 
+    /** Flex labels never carry the DANFE page; agency, collection and post office ones may. */
+    public static function isLabelOnlyShipment(array $summary): bool
+    {
+        return (string) ($summary['logistic_type'] ?? '') === 'self_service';
+    }
+
+    /**
+     * Groups label requests. Mercado Livre has no parameter to leave the DANFE out of /shipment_labels,
+     * so without the DANFE every shipment that may carry it is requested alone (its label is page 1)
+     * and Flex shipments keep being requested together.
+     *
+     * @param list<array{shipment: array}> $entries
+     * @return list<list<array{shipment: array}>>
+     */
+    public static function labelBatches(array $entries, int $batchSize, bool $labelOnly): array
+    {
+        if (!$labelOnly) {
+            return array_chunk($entries, max(1, $batchSize));
+        }
+
+        $flex = array_values(array_filter($entries, static fn (array $entry): bool => self::isLabelOnlyShipment($entry['shipment'])));
+        $others = array_values(array_filter($entries, static fn (array $entry): bool => !self::isLabelOnlyShipment($entry['shipment'])));
+
+        return array_merge(
+            array_chunk($flex, max(1, $batchSize)),
+            array_map(static fn (array $entry): array => [$entry], $others)
+        );
+    }
+
+    /** First ^XA...^XZ block of a ZPL document (the label, without the DANFE block that follows it). */
+    public static function firstZplLabel(string $zpl): string
+    {
+        return preg_match('/\^XA.*?\^XZ/s', $zpl, $match) ? $match[0] : $zpl;
+    }
+
     public static function modeLabel(array $summary): string
     {
         return self::MODE_LABELS[(string) ($summary['logistic_type'] ?? '')] ?? '';
