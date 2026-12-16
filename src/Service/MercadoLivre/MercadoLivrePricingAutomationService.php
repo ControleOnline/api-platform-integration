@@ -37,7 +37,8 @@ class MercadoLivrePricingAutomationService
      * @return array{pushed: int, unchanged: int, failed: int, skipped: int, results: list<array<string, mixed>>}
      */
     /** @param array<string, float>|null $snapshotPrices item id => price in the snapshot: lowers listings raised above max(minimum, snapshot) */
-    public function syncCompany(People $company, ?array $productInventoryIds = null, int $limit = 200, bool $dryRun = false, ?array $snapshotPrices = null): array
+    /** @param list<int>|null $correctToFloor products whose stored floor is the correction reference (no snapshot file) */
+    public function syncCompany(People $company, ?array $productInventoryIds = null, int $limit = 200, bool $dryRun = false, ?array $snapshotPrices = null, ?array $correctToFloor = null): array
     {
         $this->snapshotPrices = $snapshotPrices;
         $summary = ['pushed' => 0, 'unchanged' => 0, 'failed' => 0, 'skipped' => 0, 'dry_run' => $dryRun, 'results' => []];
@@ -53,6 +54,15 @@ class MercadoLivrePricingAutomationService
         foreach ($this->eligibleRanges($company, $productInventoryIds) as $productId => $range) {
             if ($limit-- <= 0) {
                 break;
+            }
+            if ($correctToFloor !== null) {
+                if (!in_array($productId, $correctToFloor, true)) {
+                    continue;
+                }
+                $itemId = $this->remoteItemId($productId);
+                if ($itemId !== '' && $range['floor_price'] !== null) {
+                    $this->snapshotPrices = [$itemId => (float) $range['floor_price']];
+                }
             }
             $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $range['floor'], $dryRun, $range['floor_price']);
             $summary[$result['status']] = ($summary[$result['status']] ?? 0) + 1;
