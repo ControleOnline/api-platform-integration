@@ -69,6 +69,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?MercadoLivre\MercadoLivreProductMergeService $productMerge = null,
         private readonly ?Picking\ProductBarcodeService $productBarcodes = null,
         private readonly ?MercadoLivre\MercadoLivreInvoiceService $invoiceService = null,
+        private readonly ?MercadoLivre\MercadoLivreLabelCacheService $labelCache = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -1541,6 +1542,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                 $this->storeWebhookState($provider, $webhook, $payload, [
                     'last_webhook_shipment_id' => $this->extractResourceId($resource),
                 ]);
+            }
+            // The label of a shipment ready to print goes to the local cache; one that left is dropped.
+            $cacheProvider = $provider ?? $order?->getProvider();
+            if ($order instanceof Order && $cacheProvider instanceof People && $this->labelCache !== null) {
+                try {
+                    $this->labelCache->onShipmentChanged($cacheProvider, $order, self::readOrderShipment($order));
+                } catch (\Throwable $exception) {
+                    self::$logger?->warning('Mercado Livre label cache failed on webhook', [
+                        'order_id' => $order->getId(),
+                        'error' => $exception->getMessage(),
+                    ]);
+                }
             }
 
             return $order;

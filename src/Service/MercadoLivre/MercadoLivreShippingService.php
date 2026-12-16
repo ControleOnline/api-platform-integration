@@ -6,6 +6,8 @@ use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderProduct;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\Marketplace\Jobs\MarketplaceJobService;
+use ControleOnline\Service\Marketplace\Jobs\MercadoLivreLabelCacheJob;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\Picking\PickingLedger;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,6 +30,8 @@ class MercadoLivreShippingService
         private readonly MercadoLivreClient $mercadoLivreClient,
         private readonly MercadoLivreService $mercadoLivreService,
         private readonly PickingLedger $pickingLedger,
+        private readonly ?MercadoLivreLabelCacheService $labelCache = null,
+        private readonly ?MarketplaceJobService $jobService = null,
     ) {}
 
     /**
@@ -101,7 +105,13 @@ class MercadoLivreShippingService
             $this->entityManager->flush();
         }
 
+        $labelCached = $this->labelCache?->isEnabled($provider) ? $this->labelCache->cachedShipments($provider) : [];
+        if ($refresh && $this->labelCache?->isEnabled($provider)) {
+            $this->queueMissingLabels($provider, $printable, $labelCached);
+        }
+
         return [
+            'label_cached' => $labelCached,
             'printable' => $printable,
             'waiting' => $waiting,
             'waiting_entries' => $waitingEntries,
@@ -128,7 +138,9 @@ class MercadoLivreShippingService
             $shipment = $entry['shipment'];
             $mode = MercadoLivreShipmentSummary::modeLabel($shipment);
             $byMode[$mode] = ($byMode[$mode] ?? 0) + 1;
-            $rows[] = $this->describe($entry['orders'] ?? [$entry['order']], $shipment);
+            $row = $this->describe($entry['orders'] ?? [$entry['order']], $shipment);
+            $row['label_cached'] = !empty($collected['label_cached'][$row['shipment_id']]);
+            $rows[] = $row;
         }
 
         return [
@@ -168,6 +180,29 @@ class MercadoLivreShippingService
         $printed = [];
         $failed = [];
         $labelOnly = !$this->mercadoLivreService->isLabelDanfeEnabled($provider);
+
+        // Labels already in the cache (shipping_label_cache) print without asking Mercado Livre again;
+        // the browser merges the documents into one batch.
+        $now = date('Y-m-d H:i:s');
+        $uncached = [];
+        foreach ($pending as $entry) {
+            $cached = $this->labelCache?->document($provider, $entry, $responseType, false);
+            if ($cached === null) {
+                $uncached[] = $entry;
+                continue;
+            }
+            $documents[] = [
+                'content_type' => $cached['content_type'],
+                'content_base64' => base64_encode($cached['content']),
+                'shipments' => [(string) $entry['shipment']['id']],
+                'label_pages' => $cached['label_pages'],
+                'cached' => true,
+            ];
+            $this->markPrinted($entry, $now, $printedBy);
+            $printed[] = (int) $entry['order']->getId();
+        }
+        $pending = $uncached;
+
         foreach (MercadoLivreShipmentSummary::labelBatches($pending, self::LABEL_BATCH, $labelOnly) as $batch) {
             $ids = array_map(static fn (array $entry): string => (string) $entry['shipment']['id'], $batch);
             $result = $this->mercadoLivreClient->getShipmentLabels($ids, $responseType, $provider);
@@ -195,14 +230,8 @@ class MercadoLivreShippingService
                 'label_pages' => $withDanfe && $responseType === 'pdf' ? 1 : null,
             ];
 
-            $now = date('Y-m-d H:i:s');
             foreach ($batch as $entry) {
-                foreach ($entry['orders'] as $order) {
-                    $shipment = $this->mergeShipment($order, $entry['shipment']);
-                    $shipment['printed_at'] = $now;
-                    $shipment['printed_by'] = $printedBy?->getId();
-                    $this->mercadoLivreService->storeOrderShipment($order, $shipment);
-                }
+                $this->markPrinted($entry, $now, $printedBy);
                 $printed[] = (int) $entry['order']->getId();
             }
         }
@@ -284,6 +313,36 @@ class MercadoLivreShippingService
         $this->entityManager->flush();
 
         return $summary;
+    }
+
+    private function markPrinted(array $entry, string $now, ?People $printedBy): void
+    {
+        foreach ($entry['orders'] as $order) {
+            $shipment = $this->mergeShipment($order, $entry['shipment']);
+            $shipment['printed_at'] = $now;
+            $shipment['printed_by'] = $printedBy?->getId();
+            $this->mercadoLivreService->storeOrderShipment($order, $shipment);
+        }
+    }
+
+    /**
+     * The panel opened with labels not cached yet (or changed): the cache job is queued so they become local.
+     *
+     * @param array<string, bool> $labelCached
+     */
+    private function queueMissingLabels(People $provider, array $printable, array $labelCached): void
+    {
+        foreach ($printable as $entry) {
+            if (empty($labelCached[(string) ($entry['shipment']['id'] ?? '')])) {
+                try {
+                    $this->jobService?->enqueue($provider, MercadoLivreLabelCacheJob::TYPE);
+                } catch (\Throwable) {
+                    // The routine queues it again later.
+                }
+
+                return;
+            }
+        }
     }
 
     /** The shared shipment summary with this order's own print and pack marks kept. */
