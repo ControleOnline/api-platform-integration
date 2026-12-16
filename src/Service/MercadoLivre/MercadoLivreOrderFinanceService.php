@@ -255,6 +255,8 @@ class MercadoLivreOrderFinanceService
             if ($wait > 0) {
                 usleep((int) ($wait * 1000000));
             }
+            // The client reads the access token from the DB: reconnect after the idle wait (wait_timeout 15 s, #192).
+            $this->connection()->close();
             $this->lastBillingCall = microtime(true);
             $data = $this->mercadoLivreClient->requestApi('GET', $path, ['query' => $query], $provider);
             if (is_array($data) && !isset($data['status']) && !isset($data['error'])) {
