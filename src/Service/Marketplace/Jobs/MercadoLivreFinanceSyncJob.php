@@ -10,8 +10,8 @@ use Doctrine\ORM\EntityManagerInterface;
 
 /**
  * Books the financial entries of the ML sales in the queue (api-platform-integration#173, #183).
- * Params: all (every ML sale, not only new/changed), since (Y-m-d), billing (monthly billing periods, first job
- * only), after_id (continuation). Stops after a time budget and queues a follow-up from the next order.
+ * Params: all (every ML sale, not only new/changed), since (Y-m-d), billing (monthly billing periods, booked
+ * after the orders), billing_keys / after_id (continuation). Stops after a time budget and queues a follow-up from the next order.
  */
 class MercadoLivreFinanceSyncJob extends AbstractMarketplaceJobProcessor
 {
@@ -74,15 +74,25 @@ class MercadoLivreFinanceSyncJob extends AbstractMarketplaceJobProcessor
                 }
             }
 
-            $billing = null;
-            if ((int) ($params['billing'] ?? 0) > 0 && $afterId === 0) {
-                $billing = $this->financeService->syncBilling($company, (int) $params['billing']);
+            $remaining = count(array_filter($ids, static fn (int $id): bool => $id > $lastId));
+            $base = ['all' => !empty($params['all']), 'since' => $params['since'] ?? null, 'after_id' => $lastId, 'billing' => (int) ($params['billing'] ?? 0)];
+            if (isset($params['billing_keys'])) {
+                $base['billing_keys'] = array_values((array) $params['billing_keys']);
             }
 
-            $remaining = count(array_filter($ids, static fn (int $id): bool => $id > $lastId));
+            // Monthly billing after the orders, a few periods per job (5 requests/minute, #189).
+            $billing = null;
+            $pendingBilling = [];
+            if ($remaining === 0 && $base['billing'] > 0) {
+                $billing = $this->financeService->syncBilling($company, $base['billing'], $base['billing_keys'] ?? null, $deadline);
+                $pendingBilling = !empty($billing['success']) ? (array) ($billing['pending'] ?? []) : [];
+            }
+
             $next = null;
             if ($remaining > 0) {
-                $next = $this->jobService->enqueue($company, self::TYPE, ['all' => !empty($params['all']), 'since' => $params['since'] ?? null, 'after_id' => $lastId], $import->getCreatedBy(), true);
+                $next = $this->jobService->enqueue($company, self::TYPE, $base, $import->getCreatedBy(), true);
+            } elseif ($pendingBilling !== []) {
+                $next = $this->jobService->enqueue($company, self::TYPE, ['billing_keys' => array_values($pendingBilling)] + $base, $import->getCreatedBy(), true);
             }
 
             return ['success' => true, 'remaining' => $remaining, 'continues_in_job' => $next['id'] ?? null, 'errors' => array_slice($errors, 0, 20), 'billing' => $billing] + $stats;
