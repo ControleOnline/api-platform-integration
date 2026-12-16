@@ -465,7 +465,7 @@ class TableUtf8mb4ConvertCommand extends DefaultCommand
         try {
             do {
                 $chunk = $connection->fetchAllAssociative(
-                    sprintf('SELECT * FROM `%s` WHERE `id` > :last ORDER BY `id` LIMIT 5000', $table),
+                    sprintf('SELECT * FROM `%s` WHERE `id` > :last ORDER BY `id` LIMIT 500', $table),
                     ['last' => $last],
                     ['last' => ParameterType::INTEGER]
                 );
