@@ -1501,6 +1501,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return $product;
     }
 
+    /**
+     * Creates or refreshes the ERP order of a Mercado Livre order payload (idempotent).
+     *
+     * An existing order is written through the entity only when something relevant changed: status, total, the
+     * remote state (status, tags, pack) or the shipment summary, sync timestamps ignored. Otherwise only the sync
+     * timestamps are stored, with plain SQL that keeps alter_date and fires no order listener (websocket,
+     * production queue, settlement), so the periodic reconciliation does not rewrite unchanged orders
+     * (api-platform-integration#220).
+     */
     public function importOrderPayload(array $payload, People $provider): ?Order
     {
         $remoteId = trim((string) ($payload['id'] ?? $payload['order_id'] ?? ''));
@@ -1511,41 +1520,33 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $remoteStatus = trim((string) ($payload['status'] ?? 'pending'));
         $tags = is_array($payload['tags'] ?? null) ? array_values(array_map('strval', $payload['tags'])) : [];
         $order = $this->findOrderByRemoteId($remoteId);
-        // Resolved before persisting a new order: creating a missing status flushes, and the order needs one.
-        $status = $this->resolveOrderStatus($remoteStatus, $order instanceof Order ? self::readOrderShipment($order) : [], $tags);
-        if (!$order instanceof Order) {
-            $order = new Order();
-            $order->setStatus($status);
-            $order->setProvider($provider);
-            $order->setClient($this->resolveBuyer($payload));
-            $order->setPayer($order->getClient());
-            $order->setApp(Order::APP_MERCADO_LIVRE);
-            $order->setOrderType(Order::ORDER_TYPE_SALE);
-            $order->setExternalCode($remoteId);
-            $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTime());
-            $this->entityManager->persist($order);
+        if ($order instanceof Order && $order->getId()) {
+            return $this->refreshOrderPayload($order, $payload, $provider, $remoteId, $remoteStatus, $tags);
         }
 
-        $total = (float) ($payload['total_amount'] ?? $payload['paid_amount'] ?? 0);
-
+        // Resolved before persisting a new order: creating a missing status flushes, and the order needs one.
+        $status = $this->resolveOrderStatus($remoteStatus, [], $tags);
+        $order = new Order();
         $order->setStatus($status);
-        $order->setPrice($total);
+        $order->setProvider($provider);
+        $order->setClient($this->resolveBuyer($payload));
+        $order->setPayer($order->getClient());
+        $order->setApp(Order::APP_MERCADO_LIVRE);
+        $order->setOrderType(Order::ORDER_TYPE_SALE);
+        $order->setExternalCode($remoteId);
+        $order->setOrderDate($this->parseDate($payload['date_created'] ?? null) ?? new \DateTime());
+        $this->entityManager->persist($order);
+
+        $order->setPrice(self::orderTotal($payload));
         $order->setAlterDate(new \DateTime());
         $order->setComments('Mercado Livre #' . $remoteId);
-        $order->addOtherInformations(self::APP_CONTEXT, [
-            'id' => $remoteId,
-            'pack_id' => $payload['pack_id'] ?? null,
-            'status' => $payload['status'] ?? null,
-            'tags' => $tags,
-            'date_created' => $payload['date_created'] ?? null,
+        $order->addOtherInformations(self::APP_CONTEXT, self::orderRemoteState($payload, $remoteId, $tags) + [
             'last_synced_at' => date('Y-m-d H:i:s'),
         ]);
 
         $this->entityManager->flush();
 
-        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'id', $remoteId, 'text', 'mercadolivre');
-        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'code', $remoteId, 'text', 'mercadolivre');
-        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id', $payload['pack_id'] ?? '', 'text', 'mercadolivre');
+        $this->storeOrderExtraData($order, $payload, $remoteId);
 
         if ($order->getOrderProducts()->count() === 0) {
             $variations = $this->addOrderProducts($order, $payload['order_items'] ?? []);
@@ -1553,7 +1554,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $this->storeOrderProductVariations($variations);
         }
 
-        $shipmentId = trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
+        $shipmentId = self::payloadShipmentId($payload);
         if ($shipmentId !== '') {
             $summary = $this->syncOrderShipment($order, $shipmentId, $provider);
             if (is_array($summary)) {
@@ -1567,6 +1568,108 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
 
         return $order;
+    }
+
+    private function refreshOrderPayload(Order $order, array $payload, People $provider, string $remoteId, string $remoteStatus, array $tags): Order
+    {
+        $shipmentId = self::payloadShipmentId($payload);
+        $currentShipment = self::readOrderShipment($order);
+        $shipment = $shipmentId !== '' ? $this->fetchOrderShipmentSummary($order, $shipmentId, $provider) : null;
+        $status = $this->resolveOrderStatus($remoteStatus, is_array($shipment) ? $shipment : $currentShipment, $tags);
+        $total = self::orderTotal($payload);
+        $comments = 'Mercado Livre #' . $remoteId;
+        $state = self::orderRemoteState($payload, $remoteId, $tags);
+        $now = date('Y-m-d H:i:s');
+
+        $changed = $order->getStatus()?->getId() !== $status->getId()
+            || abs((float) $order->getPrice() - $total) > 0.004
+            || $order->getComments() !== $comments
+            || self::syncedOnly($this->readOrderRemoteState($order), 'last_synced_at') != $state
+            || (is_array($shipment) && self::syncedOnly($currentShipment, 'synced_at') != self::syncedOnly($shipment, 'synced_at'));
+        $needsItems = $order->getOrderProducts()->count() === 0;
+
+        if ($changed || $needsItems) {
+            $order->setStatus($status);
+            $order->setPrice($total);
+            $order->setAlterDate(new \DateTime());
+            $order->setComments($comments);
+            $order->addOtherInformations(self::APP_CONTEXT, $state + ['last_synced_at' => $now]);
+            if (is_array($shipment)) {
+                $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $shipment);
+            }
+            $this->entityManager->flush();
+            $this->storeOrderExtraData($order, $payload, $remoteId);
+
+            if ($needsItems) {
+                $variations = $this->addOrderProducts($order, $payload['order_items'] ?? []);
+                $this->entityManager->flush();
+                $this->storeOrderProductVariations($variations);
+            }
+        } else {
+            // The shipment timestamp moves only when Mercado Livre answered (fromRemote keeps the old one otherwise).
+            $shipmentFetched = is_array($shipment) && ($shipment['synced_at'] ?? null) !== ($currentShipment['synced_at'] ?? null);
+            $this->touchOrderSync($order, $now, $shipmentFetched);
+        }
+
+        // Sale takes the stock out of the warehouse of its logistic type (Full or own), once (#175).
+        $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
+
+        return $order;
+    }
+
+    /**
+     * Stores the sync timestamps of an unchanged order. Plain SQL: keeps alter_date and fires no order listener.
+     * JSON_SET only replaces keys that already exist under the Mercado Livre objects.
+     */
+    private function touchOrderSync(Order $order, string $now, bool $shipment): void
+    {
+        $paths = "'$." . self::APP_CONTEXT . ".last_synced_at', :now";
+        if ($shipment) {
+            $paths .= ", '$." . MercadoLivreShipmentSummary::ORDER_KEY . ".synced_at', :now";
+        }
+
+        $this->entityManager->getConnection()->executeStatement(
+            "UPDATE orders SET other_informations = JSON_SET(other_informations, {$paths}), alter_date = alter_date
+              WHERE id = :id AND other_informations IS NOT NULL AND JSON_VALID(other_informations)",
+            ['now' => $now, 'id' => $order->getId()]
+        );
+    }
+
+    private function storeOrderExtraData(Order $order, array $payload, string $remoteId): void
+    {
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'id', $remoteId, 'text', 'mercadolivre');
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'code', $remoteId, 'text', 'mercadolivre');
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'pack_id', $payload['pack_id'] ?? '', 'text', 'mercadolivre');
+    }
+
+    private static function orderTotal(array $payload): float
+    {
+        return (float) ($payload['total_amount'] ?? $payload['paid_amount'] ?? 0);
+    }
+
+    private static function payloadShipmentId(array $payload): string
+    {
+        return trim((string) (is_array($payload['shipping'] ?? null) ? ($payload['shipping']['id'] ?? '') : ''));
+    }
+
+    /** Remote state kept on the order, without the sync timestamp. */
+    public static function orderRemoteState(array $payload, string $remoteId, array $tags): array
+    {
+        return [
+            'id' => $remoteId,
+            'pack_id' => $payload['pack_id'] ?? null,
+            'status' => $payload['status'] ?? null,
+            'tags' => $tags,
+            'date_created' => $payload['date_created'] ?? null,
+        ];
+    }
+
+    /** $data without the sync timestamp $key, for comparing what Mercado Livre reports. */
+    public static function syncedOnly(array $data, string $key): array
+    {
+        unset($data[$key]);
+
+        return $data;
     }
 
     /**
@@ -1658,22 +1761,25 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
         $refreshed = 0;
         if ($openLimit > 0) {
-            $openOrders = $this->entityManager->createQueryBuilder()
-                ->select('o')
-                ->from(Order::class, 'o')
-                ->join('o.status', 's')
-                ->andWhere('o.provider = :provider')
-                ->andWhere('o.app = :app')
-                ->andWhere('s.realStatus IN (:open)')
-                ->andWhere('o.orderDate >= :since')
-                ->setParameter('provider', $provider)
-                ->setParameter('app', Order::APP_MERCADO_LIVRE)
-                ->setParameter('open', ['open', 'pending'])
-                ->setParameter('since', new \DateTimeImmutable('-60 days'))
-                ->orderBy('o.alterDate', 'ASC')
-                ->setMaxResults($openLimit + count($seen))
-                ->getQuery()
-                ->getResult();
+            // Oldest sync first. An unchanged order keeps its alter_date (#220), so the rotation follows the sync
+            // timestamp kept in other_informations.
+            $openIds = array_map('intval', $this->entityManager->getConnection()->fetchFirstColumn(
+                "SELECT o.id FROM orders o JOIN status s ON s.id = o.status_id
+                  WHERE o.provider_id = :provider AND o.app = :app AND s.real_status IN ('open', 'pending')
+                    AND o.order_date >= :since
+                  ORDER BY COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$." . self::APP_CONTEXT . ".last_synced_at')), '') ASC, o.id ASC
+                  LIMIT " . max(1, $openLimit + count($seen)),
+                [
+                    'provider' => $provider->getId(),
+                    'app' => Order::APP_MERCADO_LIVRE,
+                    'since' => (new \DateTimeImmutable('-60 days'))->format('Y-m-d H:i:s'),
+                ]
+            ));
+            $byId = [];
+            foreach ($openIds === [] ? [] : $this->entityManager->getRepository(Order::class)->findBy(['id' => $openIds]) as $found) {
+                $byId[(int) $found->getId()] = $found;
+            }
+            $openOrders = array_values(array_filter(array_map(static fn (int $id) => $byId[$id] ?? null, $openIds)));
 
             foreach ($openOrders as $order) {
                 if ($refreshed >= $openLimit) {
@@ -1741,6 +1847,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return null;
         }
 
+        $summary = $this->fetchOrderShipmentSummary($order, $shipmentId, $provider);
+        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
+
+        return $summary;
+    }
+
+    /** Shipment summary from Mercado Livre, with its extra data stored, without writing it on the order. */
+    private function fetchOrderShipmentSummary(Order $order, string $shipmentId, People $provider): array
+    {
         $remote = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
         $current = self::readOrderShipment($order);
         $summary = MercadoLivreShipmentSummary::fromRemote($shipmentId, is_array($remote) ? $remote : null, $current);
@@ -1749,7 +1864,6 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $summary['invoice_key'] = $this->fetchShipmentInvoiceKey($shipmentId, $provider);
         }
 
-        $order->addOtherInformations(MercadoLivreShipmentSummary::ORDER_KEY, $summary);
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'shipment_id', $shipmentId, 'text', 'mercadolivre');
         if (!empty($summary['invoice_key'])) {
             $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Order', (int) $order->getId(), 'invoice_key', (string) $summary['invoice_key'], 'text', 'mercadolivre');
