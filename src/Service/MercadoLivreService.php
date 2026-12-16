@@ -2883,6 +2883,19 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ], $extra));
     }
 
+    /** Company option of the Mercado Livre settings: print the simplified DANFE page with the label (default off). */
+    public const LABEL_PRINT_DANFE_CONFIG = 'mercadolivre-labels-print-danfe';
+
+    public function isLabelDanfeEnabled(People $provider): bool
+    {
+        return in_array(strtolower($this->readConfigValue($provider, self::LABEL_PRINT_DANFE_CONFIG)), ['1', 'true', 'yes', 'on'], true);
+    }
+
+    public function setLabelDanfeEnabled(People $provider, bool $enabled): void
+    {
+        $this->persistProviderConfig($provider, self::LABEL_PRINT_DANFE_CONFIG, $enabled ? '1' : '0');
+    }
+
     private function readConfigValue(People $provider, string $key): string
     {
         $value = trim((string) ($this->configService->getConfig($provider, $key) ?? ''));

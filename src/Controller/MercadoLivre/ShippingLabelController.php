@@ -5,6 +5,7 @@ namespace ControleOnline\Controller\MercadoLivre;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
+use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\RequestPayloadService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -28,6 +29,7 @@ class ShippingLabelController extends AbstractController
         private readonly PeopleService $peopleService,
         private readonly RequestPayloadService $requestPayloadService,
         private readonly MercadoLivreShippingService $shippingService,
+        private readonly MercadoLivreService $mercadoLivreService,
     ) {}
 
     #[Route('/marketplace/integrations/mercadolivre/shipments/pending', name: 'marketplace_integrations_mercadolivre_shipments_pending', methods: ['GET'])]
@@ -96,6 +98,27 @@ class ShippingLabelController extends AbstractController
         }
 
         return new JsonResponse(['order_id' => $orderId, 'shipment' => $this->shippingService->markPacked($order)]);
+    }
+
+    /** Label options of the company's Mercado Livre settings (read by the labels panel, edited on the settings page). */
+    #[Route('/marketplace/integrations/mercadolivre/labels/settings', name: 'marketplace_integrations_mercadolivre_labels_settings', methods: ['GET', 'PUT'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function labelSettings(Request $request): JsonResponse
+    {
+        $payload = $request->isMethod('PUT') ? $this->parseJsonBody($request) : [];
+        $provider = $this->resolveProvider($request, $payload);
+        if (!$provider instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+
+        if ($request->isMethod('PUT') && array_key_exists('print_danfe', $payload)) {
+            $this->mercadoLivreService->setLabelDanfeEnabled(
+                $provider,
+                in_array($payload['print_danfe'], [true, 1, '1', 'true', 'on'], true)
+            );
+        }
+
+        return new JsonResponse(['print_danfe' => $this->mercadoLivreService->isLabelDanfeEnabled($provider)]);
     }
 
     private function parseJsonBody(Request $request): array
