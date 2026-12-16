@@ -726,17 +726,40 @@ class MercadoLivreInvoiceService
     {
         $item = is_array($orderItem['item'] ?? null) ? $orderItem['item'] : [];
         $itemId = trim((string) ($item['id'] ?? ''));
+        $variationId = trim((string) ($item['variation_id'] ?? ''));
         $sku = trim((string) ($item['seller_sku'] ?? $item['seller_custom_field'] ?? ''));
-        $cacheKey = $itemId . '|' . $sku;
+        $cacheKey = $itemId . '|' . $variationId . '|' . $sku;
         if (array_key_exists($cacheKey, $this->fiscalCache)) {
             return $this->fiscalCache[$cacheKey];
         }
-        $data = $itemId !== '' ? $this->client->requestApi('GET', '/items/' . rawurlencode($itemId) . '/fiscal_information/detail', [], $provider) : null;
-        if ((!is_array($data) || empty($data['tax_information']['ncm'])) && $sku !== '') {
-            $data = $this->client->requestApi('GET', '/items/fiscal_information/' . rawurlencode($sku), [], $provider);
+        $raw = $itemId !== '' ? $this->client->requestApi('GET', '/items/' . rawurlencode($itemId) . '/fiscal_information/detail', [], $provider) : null;
+        $data = MercadoLivreInvoiceData::fiscalEntry($raw, $variationId);
+        if (empty($data['tax_information']['ncm']) && $sku !== '') {
+            $data = MercadoLivreInvoiceData::fiscalEntry($this->client->requestApi('GET', '/items/fiscal_information/' . rawurlencode($sku), [], $provider), $variationId) ?? $data;
         }
 
-        return $this->fiscalCache[$cacheKey] = is_array($data) ? $data : null;
+        return $this->fiscalCache[$cacheKey] = $data;
+    }
+
+    /** Shape of the fiscal data Mercado Livre returns for an item (no personal data): keys and tax information. */
+    public function inspectFiscal(People $provider, string $itemId): array
+    {
+        $raw = $this->client->requestApi('GET', '/items/' . rawurlencode($itemId) . '/fiscal_information/detail', [], $provider);
+        $shape = static function (mixed $value, int $depth = 0) use (&$shape): mixed {
+            if (!is_array($value)) {
+                return is_scalar($value) || $value === null ? $value : gettype($value);
+            }
+            if ($depth >= 4) {
+                return '[...]';
+            }
+            return array_map(static fn ($v) => $shape($v, $depth + 1), array_slice($value, 0, 5, true));
+        };
+
+        return [
+            'detail' => is_array($raw) ? $shape($raw) : ['error' => $this->client->getLastError()],
+            'normalized' => MercadoLivreInvoiceData::fiscalEntry($raw, ''),
+            'can_invoice' => $this->client->requestApi('GET', '/can_invoice/items/' . rawurlencode($itemId), [], $provider),
+        ];
     }
 
     private function fetchBilling(array $mlOrder, People $provider): array
