@@ -63,6 +63,8 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só mostra o que seria enviado (lê o preço atual no ML)')
             ->addOption('snapshot', null, InputOption::VALUE_NONE, 'Grava o preço atual (ML) de cada anúncio com preço automático')
             ->addOption('restore', null, InputOption::VALUE_REQUIRED, 'Reverte a partir de um snapshot deste comando')
+            ->addOption('correct-from', null, InputOption::VALUE_REQUIRED, 'Snapshot deste comando: anúncio sem automação acima de max(mínimo, preço do snapshot) volta para esse valor')
+            ->addOption('relink-closed', null, InputOption::VALUE_NONE, 'Revincula anúncio encerrado ao anúncio ativo do mesmo produto (com --dry-run só lista)')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Máximo de produtos', '200')
             ->addOption('backup-dir', null, InputOption::VALUE_REQUIRED, 'Pasta do snapshot (padrão: var/backups)');
     }
@@ -104,22 +106,51 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             return Command::SUCCESS;
         }
 
-        $result = $this->pricing->syncCompany($company, null, max(1, (int) $input->getOption('limit')), $dryRun);
+        if ($input->getOption('relink-closed')) {
+            $output->writeln(json_encode($this->pricing->relinkClosed($company, $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            return Command::SUCCESS;
+        }
+
+        $snapshotPrices = null;
+        if ($file = $input->getOption('correct-from')) {
+            $data = json_decode((string) @file_get_contents((string) $file), true);
+            if (!is_array($data['rows'] ?? null)) {
+                $output->writeln('<error>Snapshot inválido.</error>');
+                return Command::INVALID;
+            }
+            $snapshotPrices = [];
+            foreach ($data['rows'] as $row) {
+                if (is_numeric($row['price'] ?? null) && (float) $row['price'] > 0) {
+                    $snapshotPrices[(string) $row['item_id']] = (float) $row['price'];
+                }
+            }
+        }
+
+        $result = $this->pricing->syncCompany($company, null, max(1, (int) $input->getOption('limit')), $dryRun, $snapshotPrices);
         $rows = $result['results'];
         $raises = array_values(array_filter($rows, static fn(array $r): bool => (bool) ($r['raises_price'] ?? false)));
-        $below = array_values(array_filter($rows, static fn(array $r): bool => ($r['floor'] ?? false) && isset($r['live_price']) && $r['live_price'] !== null && $r['min_price'] < $r['live_price'] - 0.004));
+        // Floor violation: a minimum (or a corrected price) below the floor of the listing (snapshot price).
+        $below = array_values(array_filter($rows, static function (array $r) use ($snapshotPrices): bool {
+            $floor = $snapshotPrices[(string) ($r['item_id'] ?? '')] ?? ($r['floor_price'] ?? null);
+            if (!($r['floor'] ?? false) || $floor === null) {
+                return false;
+            }
+            return $r['min_price'] < $floor - 0.004 || (isset($r['new_price']) && $r['new_price'] < $floor - 0.004);
+        }));
         unset($result['results']);
         $result['listings'] = count($rows);
         $result['raises_price'] = count($raises);
         $result['floor_violations'] = count($below);
         $output->writeln(json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-        $output->writeln('produto;anuncio;status;piso;preco_atual_ml;min;max;sobe;erro');
+        $output->writeln('produto;anuncio;status;piso;preco_atual_ml;min;max;sobe;erro;preco_piso;novo_preco');
         foreach ($rows as $r) {
             $output->writeln(implode(';', [
                 $r['product_id'], $r['item_id'], $r['status'], ($r['floor'] ?? false) ? 'sim' : 'não',
                 isset($r['live_price']) && $r['live_price'] !== null ? number_format((float) $r['live_price'], 2, ',', '') : '',
                 number_format((float) $r['min_price'], 2, ',', ''), number_format((float) $r['max_price'], 2, ',', ''),
                 ($r['raises_price'] ?? false) ? 'sim' : 'não', (string) ($r['error'] ?? ''),
+                isset($r['floor_price']) && $r['floor_price'] !== null ? number_format((float) $r['floor_price'], 2, ',', '') : '',
+                isset($r['new_price']) ? number_format((float) $r['new_price'], 2, ',', '') : '',
             ]));
         }
 
