@@ -59,4 +59,10 @@ class MercadoLivrePricingAutomationTest extends TestCase
         self::assertFalse(P::shouldRaise(0.0, 10.00));
         self::assertFalse(P::shouldRaise(10.001, 10.004));
     }
+
+    public function testPricePayloadUsesVariationsWhenPresent(): void
+    {
+        self::assertSame(['price' => 13.05], P::pricePayload([], 13.051));
+        self::assertSame(['variations' => [['id' => 11, 'price' => 20.0], ['id' => 12, 'price' => 20.0]]], P::pricePayload([['id' => 11], ['id' => 12]], 20));
+    }
 }

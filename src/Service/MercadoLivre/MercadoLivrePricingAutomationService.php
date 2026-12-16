@@ -156,7 +156,7 @@ class MercadoLivrePricingAutomationService
         }
 
         if (!is_array($response) || ($response['_request_failed'] ?? false)) {
-            $error = $rule === null ? 'item_not_automatizable' : 'api_error';
+            $error = $rule === null ? 'item_not_automatizable' : 'api_error' . $this->lastErrorText();
             $this->remember($productId, 'failed', $error, $minimum, $maximum);
             return $result + ['status' => 'failed', 'error' => $error];
         }
@@ -189,13 +189,39 @@ class MercadoLivrePricingAutomationService
             $this->remember($productId, 'kept', 'item_not_automatizable', $minimum, $maximum);
             return $result + ['status' => 'kept', 'error' => 'item_not_automatizable'];
         }
-        $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => ['price' => round($minimum, 2)]], $company);
+        $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, round($minimum, 2))], $company);
         if (!is_array($response) || ($response['_request_failed'] ?? false)) {
-            $this->remember($productId, 'failed', 'price_update_failed', $minimum, $maximum);
-            return $result + ['status' => 'failed', 'error' => 'price_update_failed'];
+            $error = 'price_update_failed' . $this->lastErrorText();
+            $this->remember($productId, 'failed', $error, $minimum, $maximum);
+            return $result + ['status' => 'failed', 'error' => $error];
         }
         $this->remember($productId, 'price_raised', null, $minimum, $maximum);
         return $result + ['status' => 'price_raised', 'new_price' => round($minimum, 2)];
+    }
+
+    /** Listings with variations take the price on every variation; the rest on the item. */
+    private function pricePayload(People $company, string $itemId, float $price): array
+    {
+        $item = $this->client->requestApi('GET', '/items/' . rawurlencode($itemId), ['query' => ['attributes' => 'id,variations']], $company);
+        $variations = is_array($item) && is_array($item['variations'] ?? null) ? $item['variations'] : [];
+
+        return MercadoLivrePricingAutomation::pricePayload($variations, $price);
+    }
+
+    private function lastErrorText(): string
+    {
+        $error = method_exists($this->client, 'getLastError') ? $this->client->getLastError() : null;
+        if (!is_array($error)) {
+            return '';
+        }
+        $body = is_array($error['body'] ?? null) ? $error['body'] : [];
+        $causes = [];
+        foreach ((array) ($body['cause'] ?? []) as $cause) {
+            $causes[] = is_array($cause) ? (string) ($cause['code'] ?? $cause['message'] ?? '') : (string) $cause;
+        }
+        $text = trim(implode(' ', array_filter([(string) ($error['status'] ?? ''), (string) ($body['error'] ?? ''), (string) ($body['message'] ?? ''), implode(',', array_filter($causes))])));
+
+        return $text === '' ? '' : ':' . str_replace([';', "\n"], [',', ' '], mb_substr($text, 0, 200));
     }
 
     /** Current price of the listing on Mercado Livre, or null when it could not be read. */
