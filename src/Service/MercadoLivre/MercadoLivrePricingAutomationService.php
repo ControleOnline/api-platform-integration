@@ -122,6 +122,10 @@ class MercadoLivrePricingAutomationService
         $path = '/pricing-automation/items/' . rawurlencode($itemId) . '/automation';
         $current = $this->client->requestApi('GET', $path, [], $company);
         if ($dryRun) {
+            if (MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null) === null
+                && $this->pickItemRule($company, $itemId) === null) {
+                return $result + ['status' => $result['raises_price'] ? 'would_raise_price' : 'would_keep', 'error' => 'item_not_automatizable'];
+            }
             return $result + [
                 'status' => MercadoLivrePricingAutomation::isInSync($current, $minimum, $maximum) ? 'unchanged' : 'would_push',
                 'current_automation' => is_array($current) && MercadoLivrePricingAutomation::currentRule($current) !== null
@@ -139,9 +143,10 @@ class MercadoLivrePricingAutomationService
         if ($rule !== null) {
             $response = $this->client->requestApi('PUT', $path, ['json' => MercadoLivrePricingAutomation::payload($rule, $minimum, $maximum)], $company);
         } else {
-            $rule = MercadoLivrePricingAutomation::pickRule(
-                $this->client->requestApi('GET', '/pricing-automation/items/' . rawurlencode($itemId) . '/rules', [], $company)
-            );
+            $rule = $this->pickItemRule($company, $itemId);
+            if ($rule === null) {
+                return $this->raiseWithoutAutomation($company, $productId, $itemId, $minimum, $maximum, $livePrice, $result);
+            }
             $payload = MercadoLivrePricingAutomation::payload($rule, $minimum, $maximum);
             if ($payload !== null) {
                 $response = $this->client->requestApi('POST', $path, ['json' => $payload], $company)
@@ -158,6 +163,39 @@ class MercadoLivrePricingAutomationService
 
         $this->remember($productId, 'pushed', null, $minimum, $maximum);
         return $result + ['status' => 'pushed', 'rule_id' => $rule, 'automation_status' => $response['status'] ?? null];
+    }
+
+    private function pickItemRule(People $company, string $itemId): ?string
+    {
+        return MercadoLivrePricingAutomation::pickRule(
+            $this->client->requestApi('GET', '/pricing-automation/items/' . rawurlencode($itemId) . '/rules', [], $company)
+        );
+    }
+
+    /**
+     * Listing that Mercado Livre does not automate: the price goes up to the minimum when it is below it, and is
+     * never lowered (api-platform-integration: raise-only fallback).
+     */
+    private function raiseWithoutAutomation(People $company, int $productId, string $itemId, float $minimum, float $maximum, ?float $livePrice, array $result): array
+    {
+        $livePrice ??= $this->livePrice($company, $itemId);
+        $result['live_price'] = $livePrice;
+        $result['raises_price'] = $livePrice !== null && $minimum > $livePrice + 0.004;
+        if ($livePrice === null) {
+            $this->remember($productId, 'failed', 'live_price_unavailable', $minimum, $maximum);
+            return $result + ['status' => 'failed', 'error' => 'live_price_unavailable'];
+        }
+        if (!MercadoLivrePricingAutomation::shouldRaise($livePrice, $minimum)) {
+            $this->remember($productId, 'kept', 'item_not_automatizable', $minimum, $maximum);
+            return $result + ['status' => 'kept', 'error' => 'item_not_automatizable'];
+        }
+        $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => ['price' => round($minimum, 2)]], $company);
+        if (!is_array($response) || ($response['_request_failed'] ?? false)) {
+            $this->remember($productId, 'failed', 'price_update_failed', $minimum, $maximum);
+            return $result + ['status' => 'failed', 'error' => 'price_update_failed'];
+        }
+        $this->remember($productId, 'price_raised', null, $minimum, $maximum);
+        return $result + ['status' => 'price_raised', 'new_price' => round($minimum, 2)];
     }
 
     /** Current price of the listing on Mercado Livre, or null when it could not be read. */
