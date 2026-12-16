@@ -67,6 +67,44 @@ final class MercadoLivreFees
         ];
     }
 
+    /**
+     * Completes a listing row with what the imported sales of the product really paid (single product orders, per
+     * unit): below the free shipping threshold the official API returns no fixed fee and no seller shipping for ME2
+     * listings other than Flex, but the bills still carry them. The higher value wins, so the price never undercharges.
+     *
+     * @param array{orders?: int, units?: float, revenue?: float, fees?: float, shipping?: float}|null $observed
+     */
+    public static function applyObserved(array $row, ?array $observed): array
+    {
+        $row['fixed_fee_source'] = 'mercadolivre';
+        $row['shipping_source'] = $row['shipping_cost'] !== null ? 'mercadolivre' : null;
+        $units = (float) ($observed['units'] ?? 0);
+        if ($observed === null || $units <= 0) {
+            return $row;
+        }
+        $feesPerUnit = round((float) ($observed['fees'] ?? 0) / $units, 2);
+        $shippingPerUnit = round((float) ($observed['shipping'] ?? 0) / $units, 2);
+        $commission = (float) ($observed['revenue'] ?? 0) * (float) ($row['percentage_fee'] ?? 0) / 100 / $units;
+        $extraPerUnit = round(max(0.0, $feesPerUnit - $commission), 2);
+        $row['observed'] = [
+            'orders' => (int) ($observed['orders'] ?? 0),
+            'units' => round($units, 2),
+            'fees_per_unit' => $feesPerUnit,
+            'extra_fee_per_unit' => $extraPerUnit,
+            'shipping_per_unit' => $shippingPerUnit,
+        ];
+        if ($row['percentage_fee'] !== null && $extraPerUnit > (float) ($row['fixed_fee'] ?? 0) + 0.05) {
+            $row['fixed_fee'] = $extraPerUnit;
+            $row['fixed_fee_source'] = 'observed';
+        }
+        if (($row['logistic_type'] ?? null) !== 'self_service' && $shippingPerUnit > (float) ($row['shipping_cost'] ?? 0) + 0.05) {
+            $row['shipping_cost'] = $shippingPerUnit;
+            $row['shipping_source'] = 'observed';
+        }
+
+        return $row;
+    }
+
     /** Seller cost of a free shipping quote (/users/{id}/shipping_options/free): coverage.all_country.list_cost. */
     public static function shippingCost(mixed $response): ?float
     {
