@@ -41,4 +41,18 @@ class MercadoLivreInvoiceDataTest extends TestCase
         self::assertSame(2, $item['orig']);
         self::assertSame(21.0, $item['vProd']);
     }
+
+    public function testFiscalEntryFindsTheEntryInsideListsAndWrappers(): void
+    {
+        $entry = ['sku' => 'A', 'tax_information' => ['ncm' => '85183000']];
+        self::assertSame($entry, MercadoLivreInvoiceData::fiscalEntry($entry));
+        self::assertSame($entry, MercadoLivreInvoiceData::fiscalEntry([$entry]));
+        self::assertSame($entry, MercadoLivreInvoiceData::fiscalEntry(['fiscal_information' => $entry]));
+        $red = ['variation_id' => '11', 'tax_information' => ['ncm' => '1']];
+        $blue = ['variation_id' => '22', 'tax_information' => ['ncm' => '2']];
+        self::assertSame($blue, MercadoLivreInvoiceData::fiscalEntry(['variations' => [$red, $blue]], '22'));
+        self::assertSame($red, MercadoLivreInvoiceData::fiscalEntry([$red, $blue]));
+        self::assertNull(MercadoLivreInvoiceData::fiscalEntry(['message' => 'Item not found.']));
+        self::assertNull(MercadoLivreInvoiceData::fiscalEntry(null));
+    }
 }

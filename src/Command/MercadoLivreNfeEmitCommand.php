@@ -56,6 +56,7 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             ->addOption('force', null, InputOption::VALUE_NONE, 'Ignora a espera entre tentativas e o liga/desliga (só com --order)')
             ->addOption('sync-issuer', null, InputOption::VALUE_NONE, 'Com --faturador: completa endereço, telefone e razão social da empresa com o emitente do Faturador (só com --apply grava)')
             ->addOption('apply', null, InputOption::VALUE_NONE, 'Grava as mudanças do --sync-issuer')
+            ->addOption('fiscal', null, InputOption::VALUE_REQUIRED, 'Mostra os dados fiscais que o ML devolve para este anúncio (MLB...)')
             ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio (ou "order" com --order)');
     }
 
@@ -79,6 +80,11 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             return Command::INVALID;
         }
         $print = static fn (mixed $data) => $output->writeln((string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        if ($input->getOption('fiscal')) {
+            $print($this->invoiceService->inspectFiscal($company, (string) $input->getOption('fiscal')));
+            return Command::SUCCESS;
+        }
 
         if ($input->getOption('faturador')) {
             $shipmentId = (string) $input->getOption('faturador');
