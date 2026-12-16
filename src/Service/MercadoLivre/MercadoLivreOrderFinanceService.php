@@ -178,6 +178,8 @@ class MercadoLivreOrderFinanceService
                 'group' => 'ML', 'document_type' => 'BILL', 'offset' => $offset, 'limit' => min(self::BILLING_PERIODS_PAGE, $periods - $offset),
             ]);
             if (!is_array($page)) {
+                $this->connection()->close();
+
                 return ['success' => false, 'error' => 'billing_periods_failed'];
             }
             $results = (array) ($page['results'] ?? []);
@@ -206,9 +208,13 @@ class MercadoLivreOrderFinanceService
             $full = $this->fetchBillingDetails($provider, sprintf('/billing/integration/periods/key/%s/group/ML/full/details', $key));
             $mp = $this->fetchBillingDetails($provider, sprintf('/billing/integration/periods/key/%s/group/MP/details', $key));
             if ($ml === null || $full === null || $mp === null) {
+                $this->connection()->close();
                 $summary[$key] = ['error' => 'billing_details_failed'];
                 continue;
             }
+            // The spaced calls above leave the DB connection idle longer than the tenant wait_timeout (15 s):
+            // close it so DBAL reconnects on the next query (#192).
+            $this->connection()->close();
             $closed = strtoupper((string) ($period['period_status'] ?? '')) === 'CLOSED';
             $entries = MercadoLivreFinanceBreakdown::forBillingPeriod($key, $ml, $full, $mp, $closed);
 
@@ -235,6 +241,8 @@ class MercadoLivreOrderFinanceService
                 'entries' => $written,
             ];
         }
+
+        $this->connection()->close();
 
         return ['success' => true, 'periods' => $summary, 'pending' => $pending];
     }
