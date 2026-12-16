@@ -48,6 +48,21 @@ final class MercadoLivrePricingAutomation
         return ['rule_id' => $rule, 'min_price' => round($minimum, 2), 'max_price' => round($maximum, 2)];
     }
 
+    /**
+     * Price floor (api-platform-products#48): the minimum sent never goes below the current listing price; the
+     * maximum stays >= the minimum.
+     *
+     * @return array{0: float, 1: float}
+     */
+    public static function floorRange(float $minimum, float $maximum, ?float $currentPrice): array
+    {
+        if ($currentPrice !== null && $currentPrice > 0) {
+            $minimum = max($minimum, round($currentPrice, 2));
+        }
+
+        return [round($minimum, 2), round(max($maximum, $minimum), 2)];
+    }
+
     /** The stored range already matches the remote automation: nothing to send. */
     public static function isInSync(?array $automation, float $minimum, float $maximum): bool
     {
