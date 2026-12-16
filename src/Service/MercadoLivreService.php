@@ -177,9 +177,32 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ];
     }
 
+    /** Nickname of the connected ML account (read once from /users/me and kept in the provider state). */
+    private function withAccountNickname(People $provider, array $state): array
+    {
+        if (empty($state['connected']) || !empty($state['nickname'])) {
+            return $state;
+        }
+        try {
+            $user = $this->mercadoLivreClient->getCurrentUser($provider);
+        } catch (\Throwable) {
+            return $state;
+        }
+        $nickname = is_array($user) ? trim((string) ($user['nickname'] ?? '')) : '';
+        if ($nickname === '') {
+            return $state;
+        }
+        $this->storeProviderState($provider, ['nickname' => $nickname]);
+        $state['nickname'] = $nickname;
+
+        return $state;
+    }
+
     public function buildIntegrationDetail(People $provider, string $apiBaseUrl, string $appDomain): array
     {
-        $state = $this->getStoredIntegrationState($provider);
+        $state = $this->withAccountNickname($provider, $this->getStoredIntegrationState($provider));
+        // OAuth internals never go to the screen.
+        unset($state['oauth_pkce']);
         $shopShowcase = $this->findShopShowcase($provider);
         $oauthCallbackUrl = $this->buildOAuthCallbackUrl($apiBaseUrl, $appDomain);
         $notificationUrl = rtrim($apiBaseUrl, '/') . '/oauth/mercadolivre/notifications';
@@ -202,7 +225,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ],
             'configs' => [
                 self::CONFIG_USER_ID => $this->readConfigValue($provider, self::CONFIG_USER_ID),
-                self::CONFIG_REFRESH_TOKEN => $this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN),
+                self::CONFIG_REFRESH_TOKEN => $this->maskValue($this->readConfigValue($provider, self::CONFIG_REFRESH_TOKEN)),
                 self::CONFIG_ACCESS_TOKEN => $this->maskValue($this->readConfigValue($provider, self::CONFIG_ACCESS_TOKEN)),
                 self::CONFIG_SHOP_DOMAIN => $this->readConfigValue($provider, self::CONFIG_SHOP_DOMAIN),
             ],
