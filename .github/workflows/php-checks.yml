@@ -43,3 +43,4 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentScanRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFeesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRulesTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePurchaseMatcherTest.php

@@ -46,8 +46,8 @@ class MercadoLivrePricingAutomationTest extends TestCase
     public function testFloorRangeKeepsTheMinimumAtOrAboveTheCurrentPrice(): void
     {
         self::assertSame([100.0, 140.0], P::floorRange(85.0, 140.0, 100.0));
-        self::assertSame([120.0, 120.0], P::floorRange(120.0, 110.0, 100.0));
-        self::assertSame([100.0, 100.0], P::floorRange(80.0, 90.0, 100.0));
+        self::assertSame([120.0, 120.01], P::floorRange(120.0, 110.0, 100.0));
+        self::assertSame([100.0, 100.01], P::floorRange(80.0, 90.0, 100.0));
         self::assertSame([80.0, 90.0], P::floorRange(80.0, 90.0, null));
     }
 
@@ -64,5 +64,25 @@ class MercadoLivrePricingAutomationTest extends TestCase
     {
         self::assertSame(['price' => 13.05], P::pricePayload([], 13.051));
         self::assertSame(['variations' => [['id' => 11, 'price' => 20.0], ['id' => 12, 'price' => 20.0]]], P::pricePayload([['id' => 11], ['id' => 12]], 20));
+    }
+
+    public function testCorrectionTargetNeverBelowSnapshot(): void
+    {
+        self::assertSame(9.29, P::correctionTarget(39.90, 7.06, 9.29));
+        self::assertSame(13.05, P::correctionTarget(13.05 + 5, 13.05, 6.53));
+        self::assertNull(P::correctionTarget(13.05, 13.05, 6.53));
+        self::assertNull(P::correctionTarget(20.0, 10.0, null));
+        self::assertNull(P::correctionTarget(9.29, 7.0, 9.29));
+    }
+
+    public function testRelinkTargetNeedsOneSafeCandidate(): void
+    {
+        $closed = ['id' => 'MLB1', 'status' => 'closed', 'user_product_id' => 'UP1', 'seller_custom_field' => 'SKU1'];
+        self::assertSame('MLB2', P::relinkTarget($closed, [['id' => 'MLB2', 'status' => 'active', 'user_product_id' => 'UP1']], []));
+        self::assertSame('MLB3', P::relinkTarget($closed, [['id' => 'MLB3', 'status' => 'paused', 'attributes' => [['id' => 'SELLER_SKU', 'value_name' => 'SKU1']]]], []));
+        self::assertNull(P::relinkTarget($closed, [['id' => 'MLB2', 'status' => 'active', 'user_product_id' => 'UP1']], ['MLB2']));
+        self::assertNull(P::relinkTarget($closed, [['id' => 'MLB2', 'status' => 'active', 'user_product_id' => 'UP1'], ['id' => 'MLB4', 'status' => 'active', 'seller_custom_field' => 'SKU1']], []));
+        self::assertNull(P::relinkTarget($closed, [['id' => 'MLB5', 'status' => 'closed', 'user_product_id' => 'UP1']], []));
+        self::assertNull(P::relinkTarget($closed, [['id' => 'MLB6', 'status' => 'active', 'user_product_id' => 'UP9']], []));
     }
 }

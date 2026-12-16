@@ -36,8 +36,10 @@ class MercadoLivrePricingAutomationService
      * @param list<int>|null $productInventoryIds null = every eligible stock of the company
      * @return array{pushed: int, unchanged: int, failed: int, skipped: int, results: list<array<string, mixed>>}
      */
-    public function syncCompany(People $company, ?array $productInventoryIds = null, int $limit = 200, bool $dryRun = false): array
+    /** @param array<string, float>|null $snapshotPrices item id => price in the snapshot: lowers listings raised above max(minimum, snapshot) */
+    public function syncCompany(People $company, ?array $productInventoryIds = null, int $limit = 200, bool $dryRun = false, ?array $snapshotPrices = null): array
     {
+        $this->snapshotPrices = $snapshotPrices;
         $summary = ['pushed' => 0, 'unchanged' => 0, 'failed' => 0, 'skipped' => 0, 'dry_run' => $dryRun, 'results' => []];
         if (trim((string) ($this->configService->getConfig($company, self::ACCESS_TOKEN_CONFIG) ?? '')) === '') {
             $summary['skipped_reason'] = 'not_connected';
@@ -52,7 +54,7 @@ class MercadoLivrePricingAutomationService
             if ($limit-- <= 0) {
                 break;
             }
-            $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $range['floor'], $dryRun);
+            $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $range['floor'], $dryRun, $range['floor_price']);
             $summary[$result['status']] = ($summary[$result['status']] ?? 0) + 1;
             $summary['results'][] = $result;
         }
@@ -63,7 +65,7 @@ class MercadoLivrePricingAutomationService
     /** @return array<int, array{minimum: float, maximum: float, floor: bool}> one range per product (highest floor wins) */
     private function eligibleRanges(People $company, ?array $productInventoryIds): array
     {
-        $sql = "SELECT pi.id, pi.product_id, pi.minimum_price, pi.maximum_price,
+        $sql = "SELECT pi.id, pi.product_id, pi.minimum_price, pi.maximum_price, p.price_floor,
                        JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.price_floor_active')) AS floor_active
                 FROM product_inventory pi
                 INNER JOIN product p ON p.id = pi.product_id
@@ -87,8 +89,9 @@ class MercadoLivrePricingAutomationService
             $minimum = (float) $row['minimum_price'];
             $maximum = max($minimum, (float) $row['maximum_price']);
             $floor = in_array(strtolower((string) $row['floor_active']), ['true', '1'], true);
+            $floorPrice = is_numeric($row['price_floor'] ?? null) && (float) $row['price_floor'] > 0 ? (float) $row['price_floor'] : null;
             if (!isset($ranges[$productId]) || $minimum > $ranges[$productId]['minimum']) {
-                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($ranges[$productId]['floor'] ?? false)];
+                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($ranges[$productId]['floor'] ?? false), 'floor_price' => $floorPrice];
             } elseif ($floor) {
                 $ranges[$productId]['floor'] = true;
             }
@@ -97,7 +100,7 @@ class MercadoLivrePricingAutomationService
         return $ranges;
     }
 
-    private function pushProduct(People $company, int $productId, float $minimum, float $maximum, bool $floor = false, bool $dryRun = false): array
+    private function pushProduct(People $company, int $productId, float $minimum, float $maximum, bool $floor = false, bool $dryRun = false, ?float $floorPrice = null): array
     {
         $itemId = $this->remoteItemId($productId);
         $result = ['product_id' => $productId, 'item_id' => $itemId, 'min_price' => $minimum, 'max_price' => $maximum, 'floor' => $floor];
@@ -106,16 +109,21 @@ class MercadoLivrePricingAutomationService
         }
 
         // Price floor (api-platform-products#48): while the cost is an estimate the minimum never goes below the
-        // price the listing has right now on Mercado Livre.
-        $livePrice = $floor || $dryRun ? $this->livePrice($company, $itemId) : null;
+        // price of the listing in the snapshot taken when the automation was turned on (product.price_floor). The
+        // live price is only the fallback when no floor was stored: a price raised later never becomes the floor.
+        $livePrice = $floor || $dryRun || $this->snapshotPrices !== null ? $this->livePrice($company, $itemId) : null;
+        $result['floor_price'] = $floorPrice;
         if ($floor) {
-            if ($livePrice === null) {
+            $reference = $floorPrice ?? $livePrice;
+            if ($reference === null) {
                 return $result + ['status' => 'skipped', 'error' => 'live_price_unavailable'];
             }
-            [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, $livePrice);
-            $result['min_price'] = $minimum;
-            $result['max_price'] = $maximum;
+            [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, $reference);
+        } else {
+            [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, null);
         }
+        $result['min_price'] = $minimum;
+        $result['max_price'] = $maximum;
         $result['live_price'] = $livePrice;
         $result['raises_price'] = $livePrice !== null && $minimum > $livePrice + 0.004;
 
@@ -124,6 +132,9 @@ class MercadoLivrePricingAutomationService
         if ($dryRun) {
             if (MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null) === null
                 && $this->pickItemRule($company, $itemId) === null) {
+                if (!$result['raises_price'] && $livePrice !== null && ($target = MercadoLivrePricingAutomation::correctionTarget($livePrice, $minimum, $this->snapshotPrice($itemId))) !== null) {
+                    return $result + ['status' => 'would_correct', 'new_price' => $target, 'error' => 'item_not_automatizable'];
+                }
                 return $result + ['status' => $result['raises_price'] ? 'would_raise_price' : 'would_keep', 'error' => 'item_not_automatizable'];
             }
             return $result + [
@@ -165,6 +176,86 @@ class MercadoLivrePricingAutomationService
         return $result + ['status' => 'pushed', 'rule_id' => $rule, 'automation_status' => $response['status'] ?? null];
     }
 
+    /** @var array<string, float>|null */
+    private ?array $snapshotPrices = null;
+
+    private function snapshotPrice(string $itemId): ?float
+    {
+        return $this->snapshotPrices !== null && isset($this->snapshotPrices[$itemId]) ? (float) $this->snapshotPrices[$itemId] : null;
+    }
+
+    /**
+     * Closed listings of the products with auto price, and the safe relink to the active listing of the same
+     * product (same SELLER_SKU/seller_custom_field or user product, one candidate, not linked to another product).
+     */
+    public function relinkClosed(People $company, bool $dryRun = true): array
+    {
+        $sellerId = trim((string) ($this->configService->getConfig($company, 'mercado-livre-user-id') ?? ''), "\" \n");
+        $linked = array_map('strval', $this->entityManager->getConnection()->fetchFirstColumn(
+            "SELECT de.data_value FROM extra_data de INNER JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE ef.context = ? AND ef.field_name = 'id' AND de.entity_name = 'Product'",
+            [self::CONTEXT]
+        ));
+        $summary = ['closed' => 0, 'relinked' => 0, 'would_relink' => 0, 'not_safe' => 0, 'dry_run' => $dryRun, 'results' => []];
+        foreach (array_keys($this->eligibleRanges($company, null)) as $productId) {
+            $itemId = $this->remoteItemId($productId);
+            if ($itemId === '') {
+                continue;
+            }
+            $closed = $this->client->requestApi('GET', '/items/' . rawurlencode($itemId), ['query' => ['attributes' => 'id,status,title,user_product_id,seller_custom_field,attributes']], $company);
+            if (!is_array($closed) || ($closed['status'] ?? '') !== 'closed') {
+                continue;
+            }
+            $summary['closed']++;
+            $sku = MercadoLivrePricingAutomation::itemSku($closed);
+            $up = trim((string) ($closed['user_product_id'] ?? ''));
+            $ids = [];
+            if ($sellerId !== '') {
+                $queries = [];
+                if ($sku !== '') {
+                    $queries[] = ['seller_sku' => $sku];
+                    $queries[] = ['sku' => $sku];
+                }
+                if ($up !== '') {
+                    $queries[] = ['user_product_id' => $up];
+                }
+                foreach ($queries as $query) {
+                    $search = $this->client->requestApi('GET', '/users/' . rawurlencode($sellerId) . '/items/search', ['query' => $query], $company);
+                    foreach ((array) ($search['results'] ?? []) as $id) {
+                        $ids[(string) $id] = true;
+                    }
+                }
+            }
+            unset($ids[$itemId]);
+            $candidates = [];
+            foreach (array_keys($ids) as $id) {
+                $body = $this->client->requestApi('GET', '/items/' . rawurlencode((string) $id), ['query' => ['attributes' => 'id,status,title,user_product_id,seller_custom_field,attributes']], $company);
+                if (is_array($body) && isset($body['id'])) {
+                    $candidates[] = $body;
+                }
+            }
+            $target = MercadoLivrePricingAutomation::relinkTarget($closed, $candidates, $linked);
+            $row = [
+                'product_id' => $productId, 'closed_item' => $itemId, 'title' => (string) ($closed['title'] ?? ''), 'sku' => $sku, 'user_product' => $up,
+                'candidates' => array_map(static fn(array $c): string => $c['id'] . ':' . ($c['status'] ?? '') . (in_array((string) $c['id'], $linked, true) ? ':linked' : ''), $candidates),
+                'target' => $target,
+            ];
+            if ($target === null) {
+                $summary['not_safe']++;
+            } elseif ($dryRun) {
+                $summary['would_relink']++;
+            } else {
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'id', $target, 'text', 'mercadolivre');
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'relinked_from', $itemId . '@' . date('c'), 'text', 'mercadolivre');
+                $linked[] = $target;
+                $summary['relinked']++;
+            }
+            $summary['results'][] = $row;
+        }
+
+        return $summary;
+    }
+
     private function pickItemRule(People $company, string $itemId): ?string
     {
         return MercadoLivrePricingAutomation::pickRule(
@@ -186,8 +277,19 @@ class MercadoLivrePricingAutomationService
             return $result + ['status' => 'failed', 'error' => 'live_price_unavailable'];
         }
         if (!MercadoLivrePricingAutomation::shouldRaise($livePrice, $minimum)) {
-            $this->remember($productId, 'kept', 'item_not_automatizable', $minimum, $maximum);
-            return $result + ['status' => 'kept', 'error' => 'item_not_automatizable'];
+            $target = MercadoLivrePricingAutomation::correctionTarget($livePrice, $minimum, $this->snapshotPrice($itemId));
+            if ($target === null) {
+                $this->remember($productId, 'kept', 'item_not_automatizable', $minimum, $maximum);
+                return $result + ['status' => 'kept', 'error' => 'item_not_automatizable'];
+            }
+            $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, $target)], $company);
+            if (!is_array($response) || ($response['_request_failed'] ?? false)) {
+                $error = 'price_correction_failed' . $this->lastErrorText();
+                $this->remember($productId, 'failed', $error, $minimum, $maximum);
+                return $result + ['status' => 'failed', 'error' => $error];
+            }
+            $this->remember($productId, 'price_corrected', null, $minimum, $maximum);
+            return $result + ['status' => 'price_corrected', 'new_price' => $target];
         }
         $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, round($minimum, 2))], $company);
         if (!is_array($response) || ($response['_request_failed'] ?? false)) {

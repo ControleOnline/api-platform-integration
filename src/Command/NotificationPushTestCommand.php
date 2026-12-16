@@ -21,7 +21,8 @@ use Symfony\Component\Lock\LockFactory;
 /**
  * Checks the request pushes of a person without ad-hoc scripts (api-platform-integration#267):
  * - the push tokens stored on the devices (app, android|web, device row), shown only as a hash;
- * - per company where the person works: who is warned of a new request (responders, admins) and the last requests;
+ * - per company where the person works: who is warned of a new request (responders, admins), the company devices
+ *   with their push tokens (person next to each token) and the last requests;
  * - sends a push marked [TESTE] to every token and prints the FCM answer per token (--dry-run only lists).
  *
  *   notification:push:test --domain=api.example.com --user=luiz.kim
@@ -183,6 +184,8 @@ class NotificationPushTestCommand extends DefaultCommand
         $this->output->writeln('[notification:push:test] quem é avisado de chamado novo (ids de pessoa)');
         $this->render(['company', 'nome', 'tipo', 'atendentes', 'admins', 'usuário avisado', 'chamados 30d'], $rows);
 
+        $this->companyDevices($companies);
+
         $recent = $connection->fetchAllAssociative(
             'SELECT t.id, t.provider_id, t.task_type, t.created_at, t.registered_by_id, t.client_id, t.task_for_id, t.ai_agent, t.announce
              FROM tasks t WHERE t.provider_id IN (?) AND t.task_type IN (?) ORDER BY t.id DESC LIMIT 10',
@@ -194,6 +197,51 @@ class NotificationPushTestCommand extends DefaultCommand
             $row['id'], $row['provider_id'], $row['task_type'], $row['created_at'], $row['registered_by_id'], $row['client_id'],
             $row['task_for_id'] ?? '-', $row['ai_agent'] ?? '-', mb_substr((string) ($row['announce'] ?? ''), 0, 40),
         ], $recent));
+    }
+
+    /**
+     * Devices configured for the companies (device_configs) and the push tokens on each, with the person
+     * stored next to the token ("-" = token without person: order pushes reach it, request pushes do not).
+     */
+    private function companyDevices(array $companies): void
+    {
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT d.id, GROUP_CONCAT(DISTINCT dc.device_type) AS types, GROUP_CONCAT(DISTINCT dc.people_id) AS companies, d.metadata
+             FROM device_configs dc JOIN device d ON d.id = dc.device_id
+             WHERE dc.people_id IN (?) GROUP BY d.id, d.metadata ORDER BY d.id DESC',
+            [$companies],
+            [ArrayParameterType::INTEGER],
+        );
+        $out = [];
+        $withoutToken = 0;
+        foreach ($rows as $row) {
+            $metadata = json_decode((string) ($row['metadata'] ?? ''), true);
+            $metadata = is_array($metadata) ? $metadata : [];
+            $hint = trim(implode(' ', array_filter([
+                is_array($metadata['browser'] ?? null) ? ($metadata['browser']['name'] ?? '') : '',
+                $metadata['brand'] ?? $metadata['manufacturer'] ?? '',
+                $metadata['model'] ?? $metadata['modelName'] ?? '',
+                $metadata['appVersion'] ?? $metadata['version'] ?? '',
+            ], static fn($value) => is_scalar($value) && (string) $value !== '')));
+            $found = false;
+            foreach ((array) ($metadata['pushTokens'] ?? []) as $app => $platforms) {
+                foreach (['android', 'web'] as $platform) {
+                    $entry = is_array($platforms) ? ($platforms[$platform] ?? null) : null;
+                    $token = is_array($entry) ? trim((string) ($entry['deviceToken'] ?? '')) : '';
+                    if ($token === '') {
+                        continue;
+                    }
+                    $found = true;
+                    $out[] = [$row['id'], $row['types'], $row['companies'], mb_substr($hint, 0, 30), $app, $platform,
+                        (string) ($entry['peopleId'] ?? '') ?: '-', TicketPushService::tokenHash($token), (string) ($entry['updatedAt'] ?? '')];
+                }
+            }
+            if (!$found) {
+                $withoutToken++;
+            }
+        }
+        $this->output->writeln(sprintf('[notification:push:test] aparelhos das empresas: %d, sem token de push: %d', count($rows), $withoutToken));
+        $this->render(['device_id', 'tipo', 'empresas', 'aparelho', 'app', 'platform', 'people_id', 'token_hash', 'updated_at'], array_slice($out, 0, 40));
     }
 
     private function render(array $headers, array $rows): void
