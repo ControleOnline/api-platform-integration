@@ -26,6 +26,8 @@ class MercadoLivreClient
      */
     private $tokenRefresher = null;
 
+    private ?array $lastError = null;
+
     public function __construct(
         private readonly HttpClientInterface $httpClient,
         private readonly ConfigService $configService,
@@ -389,8 +391,15 @@ class MercadoLivreClient
         }
     }
 
+    /** Status and body of the last failed API request (null when the last request succeeded). */
+    public function getLastError(): ?array
+    {
+        return $this->lastError;
+    }
+
     public function requestApi(string $method, string $path, array $options = [], ?People $provider = null): ?array
     {
+        $this->lastError = null;
         return $this->doRequestApi($method, $path, $options, $provider, true);
     }
 
@@ -429,6 +438,7 @@ class MercadoLivreClient
             }
 
             if ($status < 200 || $status >= 300) {
+                $this->lastError = ['status' => $status, 'body' => $body];
                 $this->logger?->warning('Mercado Livre API request failed', [
                     'method' => $method,
                     'path' => $path,

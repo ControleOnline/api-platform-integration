@@ -63,6 +63,23 @@ final class MercadoLivrePricingAutomation
         return [round($minimum, 2), round(max($maximum, $minimum), 2)];
     }
 
+    /**
+     * PUT /items body for a new price: one entry per variation when the listing has variations.
+     *
+     * @param list<array<string, mixed>> $variations
+     */
+    public static function pricePayload(array $variations, float $price): array
+    {
+        $ids = [];
+        foreach ($variations as $variation) {
+            if (is_array($variation) && isset($variation['id']) && $variation['id'] !== '') {
+                $ids[] = ['id' => $variation['id'], 'price' => round($price, 2)];
+            }
+        }
+
+        return $ids === [] ? ['price' => round($price, 2)] : ['variations' => $ids];
+    }
+
     /** Raise-only rule for listings without automation: true only when the minimum is above the current price. */
     public static function shouldRaise(float $currentPrice, float $minimum): bool
     {
