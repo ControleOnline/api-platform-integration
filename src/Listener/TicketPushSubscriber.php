@@ -3,11 +3,13 @@
 namespace ControleOnline\Listener;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Entity\PeopleLink;
 use ControleOnline\Entity\Task;
 use ControleOnline\Entity\TaskInteration;
 use ControleOnline\Event\EntityChangedEvent;
 use ControleOnline\Message\SendTicketPushMessage;
 use ControleOnline\Service\TicketRulesService;
+use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -16,14 +18,27 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
  * Request pushes (app-community#1598), relationship and support:
  * - new message: the responsible person and the customer (requester), never the author;
  *   private notes only reach the responsible person;
- * - request created with a responsible person, or responsible changed: the responsible person.
+ * - responsible changed: the responsible person;
+ * - new request (created, escalated by the AI from an /ai chat, or out of the triage menu): the responsible
+ *   person, whoever answers that context and the company's owners/directors/managers/admins
+ *   (api-platform-integration#267). The first message of that request does not repeat the warning.
  */
 class TicketPushSubscriber implements EventSubscriberInterface
 {
+    /** Link types of the people who run the company: they hear of every new request. */
+    public const ADMIN_LINKS = ['owner', 'director', 'manager', 'admin'];
+
+    /** Who got "Novo chamado" is not warned again by the first message of the request within this window. */
+    private const DEDUP_SECONDS = 120;
+
+    /** @var array<int, array{at: int, ids: array<int, true>}> task id => people who just got "Novo chamado" */
+    private array $recent = [];
+
     public function __construct(
         private MessageBusInterface $bus,
         private TicketRulesService $ticketRules,
         private TokenStorageInterface $tokenStorage,
+        private ?EntityManagerInterface $manager = null,
     ) {}
 
     public static function getSubscribedEvents(): array
@@ -39,13 +54,15 @@ class TicketPushSubscriber implements EventSubscriberInterface
             if ($entity instanceof TaskInteration && in_array($phase, ['postPersist', EntityChangedEvent::POST_PERSIST], true)) {
                 $this->onMessage($entity);
             } elseif ($entity instanceof Task && in_array($phase, ['postPersist', EntityChangedEvent::POST_PERSIST], true)) {
-                $this->onResponsible($entity, $entity->getRegisteredBy(), 'Novo chamado para você');
+                $this->onNewTicket($entity, $entity->getRegisteredBy());
             } elseif ($entity instanceof Task && in_array($phase, ['postUpdate', EntityChangedEvent::POST_UPDATE], true)) {
                 $old = $event->getOldEntity();
-                if ($old instanceof Task && $old->getTaskFor()?->getId() !== $entity->getTaskFor()?->getId()) {
+                if ($old instanceof Task && !TicketRulesService::isTicket($old) && TicketRulesService::isTicket($entity)) {
+                    // An /ai chat escalated by the AI, or a customer who chose the context in the menu
+                    // (app-community#1764): for the company this is a new request.
+                    $this->onNewTicket($entity, $this->me());
+                } elseif ($old instanceof Task && $old->getTaskFor()?->getId() !== $entity->getTaskFor()?->getId()) {
                     $this->onResponsible($entity, $this->me(), 'Chamado atribuído a você');
-                } elseif ($old instanceof Task && $old->getType() === 'triage' && $entity->getType() !== 'triage') {
-                    $this->onContextChosen($entity);
                 }
             }
         } catch (\Throwable) {
@@ -74,7 +91,8 @@ class TicketPushSubscriber implements EventSubscriberInterface
         $body = trim((string) $interaction->getBody());
         $body = $body !== '' ? mb_substr($body, 0, 140) : ($interaction->getFile() ? 'Anexo' : 'Nova mensagem');
 
-        $this->dispatch($task, $recipients, $author, trim($from . ' · ' . $this->label($task), ' ·'), $body);
+        // The first message of a new request: who got "Novo chamado" a moment ago is not warned twice.
+        $this->dispatch($task, $recipients, $author, trim($from . ' · ' . $this->label($task), ' ·'), $body, true);
     }
 
     private function onResponsible(Task $task, ?People $author, string $title): void
@@ -86,15 +104,49 @@ class TicketPushSubscriber implements EventSubscriberInterface
     }
 
     /**
-     * The customer picked the context in the menu (app-community#1764) and no responsible was set:
-     * whoever answers that context is warned right away, not only on the customer's next message.
+     * New request: the responsible person (if any), whoever answers the context and the company's admins.
+     * Never the author; the requester (customer side) is not warned of its own request.
      */
-    private function onContextChosen(Task $task): void
+    private function onNewTicket(Task $task, ?People $author): void
     {
-        if (!TicketRulesService::isTicket($task) || $task->getTaskFor() || $task->getAiAgent() || !$task->getProvider()) {
+        if (!TicketRulesService::isTicket($task)) {
             return;
         }
-        $this->dispatch($task, $this->ticketRules->responders($task->getProvider(), (string) $task->getType()), null, 'Novo chamado', $this->label($task));
+        $label = $this->label($task);
+        if ($task->getTaskFor()) {
+            $this->dispatch($task, [$task->getTaskFor()], $author, 'Novo chamado para você', $label, false, true);
+        }
+        $company = $task->getProvider();
+        if (!$company instanceof People) {
+            return;
+        }
+        $requester = $this->requester($task);
+        $recipients = array_filter(
+            array_merge($this->ticketRules->responders($company, (string) $task->getType()), $this->admins($company)),
+            static fn($people) => $people instanceof People && $people->getId() !== $requester?->getId(),
+        );
+        $this->dispatch($task, $recipients, $author, 'Novo chamado', $label, true, true);
+    }
+
+    /**
+     * People linked to the company as owner, director, manager or admin (enabled links only).
+     *
+     * @return list<People>
+     */
+    public function admins(People $company): array
+    {
+        if (!$this->manager) {
+            return [];
+        }
+        $people = [];
+        foreach ($this->manager->getRepository(PeopleLink::class)->findBy(['company' => $company, 'linkType' => self::ADMIN_LINKS]) as $link) {
+            $person = $link->getPeople();
+            if ($person instanceof People && $person->getId() && (bool) $link->getEnabled()) {
+                $people[(int) $person->getId()] = $person;
+            }
+        }
+
+        return array_values($people);
     }
 
     /** The customer: whoever opened the request from the customer side, else the client itself. */
@@ -108,18 +160,39 @@ class TicketPushSubscriber implements EventSubscriberInterface
         return $task->getClient();
     }
 
-    /** @param list<People|null> $recipients */
-    private function dispatch(Task $task, array $recipients, ?People $author, string $title, string $body): void
+    /**
+     * @param array<People|null> $recipients
+     * @param bool $skipWarned leave out whoever got "Novo chamado" for this request in the last DEDUP_SECONDS
+     * @param bool $remember   this is a "Novo chamado" warning: remember who got it
+     */
+    private function dispatch(Task $task, array $recipients, ?People $author, string $title, string $body, bool $skipWarned = false, bool $remember = false): void
     {
-        $ids = [];
-        foreach ($recipients as $people) {
-            if ($people instanceof People && $people->getId() !== $author?->getId()) {
-                $ids[$people->getId()] = (int) $people->getId();
+        $taskId = (int) $task->getId();
+        if ($taskId <= 0) {
+            return;
+        }
+        $now = time();
+        foreach ($this->recent as $id => $entry) {
+            if ($now - $entry['at'] > self::DEDUP_SECONDS) {
+                unset($this->recent[$id]);
             }
         }
-        if ($ids !== [] && $task->getId()) {
-            $this->bus->dispatch(new SendTicketPushMessage(array_values($ids), $title, $body, (int) $task->getId()));
+        $warned = $this->recent[$taskId]['ids'] ?? [];
+        $skip = $skipWarned ? $warned : [];
+        $ids = [];
+        foreach ($recipients as $people) {
+            $id = $people instanceof People ? (int) $people->getId() : 0;
+            if ($id > 0 && $id !== (int) $author?->getId() && !isset($skip[$id])) {
+                $ids[$id] = $id;
+            }
         }
+        if ($ids === []) {
+            return;
+        }
+        if ($remember) {
+            $this->recent[$taskId] = ['at' => $now, 'ids' => $warned + array_fill_keys(array_keys($ids), true)];
+        }
+        $this->bus->dispatch(new SendTicketPushMessage(array_values($ids), $title, $body, $taskId));
     }
 
     private function label(Task $task): string
