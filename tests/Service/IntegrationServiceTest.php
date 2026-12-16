@@ -9,6 +9,7 @@ use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Status;
 use ControleOnline\Service\IntegrationService;
+use ControleOnline\Service\IntegrationPureHelpers;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\RealtimeBatch;
 use ControleOnline\Service\StatusService;
@@ -504,6 +505,79 @@ class IntegrationServiceTest extends TestCase
         self::assertSame($otherDevice, $persisted[2]->getDevice());
         self::assertSame('order.updated', $single[0]['event']);
         RealtimeBatch::reset();
+    }
+
+    public function testManagerPushInsideABatchIsSentOnceAsASummary(): void
+    {
+        RealtimeBatch::reset();
+        [$service, $company, $persisted] = $this->managerPushFixture();
+
+        RealtimeBatch::run(function () use ($service, $company, $persisted): void {
+            self::assertSame(0, $service->addManagerPushIntegrations('{"event":"order.created","company":"7","orderId":"1"}', $company));
+            self::assertSame(0, $service->addManagerPushIntegrations('{"event":"order.created","company":"7","orderId":"2"}', $company));
+            self::assertCount(0, $persisted);
+        });
+
+        self::assertCount(1, $persisted);
+        $payload = json_decode($persisted[0]->getBody(), true);
+        self::assertSame('PushNotification', $persisted[0]->getQueueName());
+        self::assertSame(IntegrationPureHelpers::ORDERS_BATCH_CREATED_EVENT, $payload['event']);
+        self::assertSame(2, $payload['count']);
+        self::assertSame('2 pedidos novos', $payload['notificationHeader']);
+        RealtimeBatch::reset();
+    }
+
+    public function testManagerPushOfAHistoricalBatchIsDropped(): void
+    {
+        RealtimeBatch::reset();
+        [$service, $company, $persisted] = $this->managerPushFixture();
+
+        RealtimeBatch::run(function () use ($service, $company): void {
+            RealtimeBatch::markHistorical();
+            $service->addManagerPushIntegrations('{"event":"order.created","company":"7","orderId":"1"}', $company);
+        });
+
+        self::assertCount(0, $persisted);
+        RealtimeBatch::reset();
+    }
+
+    public function testBatchedOrderCreatedPushKeepsASingleOrderUnchanged(): void
+    {
+        $single = '{"event":"order.created","orderId":"9"}';
+        self::assertSame($single, IntegrationPureHelpers::batchedOrderCreatedPush([$single, $single]));
+    }
+
+    /** @return array{0: IntegrationService, 1: People, 2: \ArrayObject} */
+    private function managerPushFixture(): array
+    {
+        $company = $this->createStub(People::class);
+        $device = new Device();
+        $device->setDevice('android-manager');
+        $device->setMetadata(['pushTokens' => ['manager' => ['android' => ['deviceToken' => 'fcm-token-1']]]]);
+        $config = (new DeviceConfig())->setPeople($company)->setDevice($device)->setType('MANAGER');
+
+        $repository = $this->getMockBuilder(EntityRepository::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['findBy'])
+            ->getMock();
+        $repository->method('findBy')->willReturn([$config]);
+
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+
+        $persisted = new \ArrayObject();
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->method('isOpen')->willReturn(true);
+        $entityManager->method('getConnection')->willReturn($this->createStub(Connection::class));
+        $entityManager->method('getRepository')->willReturn($repository);
+        $entityManager->method('persist')->willReturnCallback(function (Integration $integration) use ($persisted): void {
+            $this->setEntityId($integration, 700 + count($persisted));
+            $persisted->append($integration);
+        });
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $message, array $stamps = []): Envelope => new Envelope($message, $stamps));
+
+        return [$this->buildService($entityManager, $statusService, $bus), $company, $persisted];
     }
 
     private function buildService(
