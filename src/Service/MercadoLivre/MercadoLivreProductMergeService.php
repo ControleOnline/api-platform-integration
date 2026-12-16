@@ -29,6 +29,8 @@ class MercadoLivreProductMergeService
 {
     public const FIELD_MERGED_INTO = 'merged_into';
     public const CONFIG_MERGE = 'mercado-livre-product-merge';
+    /** Mercado Livre prevails over the ERP in a merge (main = listing with more ML sales, ML stock); default on. */
+    public const CONFIG_PREFER_ML = 'mercado-livre-product-merge-prefer-ml';
 
     private const CONTEXT = 'MercadoLivre';
     private const INVENTORY_SUMS = ['sales', 'purchases', 'transit'];
@@ -44,6 +46,26 @@ class MercadoLivreProductMergeService
         private readonly ExtraDataService $extraDataService,
         private readonly MercadoLivreClient $client,
     ) {}
+
+    public function preferMl(People $company): bool
+    {
+        $value = $this->configService->getConfig($company, self::CONFIG_PREFER_ML);
+        $value = strtolower(trim((string) ($value ?? '1'), '" '));
+
+        return !in_array($value, ['0', 'false', 'no', 'nao', 'não'], true);
+    }
+
+    /** ML sales of the listings (sold_quantity; closed listings count 0), by item id. */
+    private function listingSales(People $company, array $itemIds): array
+    {
+        $out = [];
+        foreach (array_unique($itemIds) as $itemId) {
+            $item = $this->client->requestApi('GET', '/items/' . rawurlencode((string) $itemId), ['query' => ['attributes' => 'id,status,sold_quantity']], $company);
+            $out[(string) $itemId] = is_array($item) && in_array($item['status'] ?? '', ['active', 'paused'], true) ? (int) ($item['sold_quantity'] ?? 0) : -1;
+        }
+
+        return $out;
+    }
 
     /** GTIN-like SKU of a listing (SELLER_SKU attribute or seller_custom_field, 8 to 14 digits), or ''. */
     public static function gtinSku(array $item): string
@@ -196,10 +218,29 @@ class MercadoLivreProductMergeService
             $itemsByProduct[(int) $link['product_id']][] = (string) $link['item_id'];
         }
 
+        $preferMl = $this->preferMl($company);
+        $sales = [];
+        if ($preferMl) {
+            $all = [];
+            foreach ($members as $group) {
+                foreach ($group as $id) {
+                    $all = array_merge($all, $itemsByProduct[$id] ?? []);
+                }
+            }
+            foreach ($this->listingSales($company, $all) as $item => $sold) {
+                foreach ($itemsByProduct as $pid => $list) {
+                    if (in_array($item, $list, true)) {
+                        $sales[$pid] = max($sales[$pid] ?? -1, $sold);
+                    }
+                }
+            }
+        }
         $groups = [];
         foreach ($members as $group) {
-            // Main product: more orders; on a tie, the oldest (lowest id).
-            usort($group, static fn (int $a, int $b): int => (($orders[$b] ?? 0) <=> ($orders[$a] ?? 0)) ?: ($a <=> $b));
+            // Main product: the ML prevails (listing active/paused with more ML sales), else more orders; on a tie, the
+            // oldest (lowest id).
+            usort($group, static fn (int $a, int $b): int => ($preferMl ? (($sales[$b] ?? -1) <=> ($sales[$a] ?? -1)) : 0)
+                ?: (($orders[$b] ?? 0) <=> ($orders[$a] ?? 0)) ?: ($a <=> $b));
             $main = array_shift($group);
             $ups = [];
             foreach (array_merge([$main], $group) as $id) {
@@ -224,6 +265,7 @@ class MercadoLivreProductMergeService
                     'stock_rows' => $stock[$id] ?? 0,
                     'suppliers' => $people[$id] ?? 0,
                     'open_orders' => $openOrders[$id] ?? 0,
+                    'ml_sales' => $sales[$id] ?? null,
                     // Conflict: stock with units on both products in the same warehouse, or open orders on the duplicate.
                     'conflict' => ($openOrders[$id] ?? 0) > 0 || array_intersect_key($inventories[$id] ?? [], $inventories[$main] ?? []) !== [],
                 ];
@@ -233,6 +275,7 @@ class MercadoLivreProductMergeService
             }
             $groups[] = [
                 'main' => [
+                    'ml_sales' => $sales[$main] ?? null,
                     'product_id' => $main,
                     'product' => $products[$main]['name'],
                     'items' => $itemsByProduct[$main] ?? [],
@@ -243,7 +286,15 @@ class MercadoLivreProductMergeService
             ];
         }
 
-        return ['success' => true, 'groups' => $groups, 'totals' => $this->totals($groups), 'warnings' => $warnings];
+        return ['success' => true, 'prefer_ml' => $preferMl, 'groups' => $groups, 'totals' => $this->totals($groups), 'warnings' => $warnings];
+    }
+
+    /** After a merge with the ML prevailing: the main products get the ML stock balance. */
+    public function syncMainStockFromMl(People $company, array $plan, bool $dryRun = false): array
+    {
+        $mains = array_map(static fn (array $g): int => (int) $g['main']['product_id'], $plan['groups'] ?? []);
+
+        return $mains === [] ? ['success' => true, 'rows' => []] : $this->stockService->applyForProducts($company, $mains, $dryRun);
     }
 
     /**
@@ -417,6 +468,18 @@ class MercadoLivreProductMergeService
             }
         }
 
+        // Duplicates merged before into this product now point to the new main product (no chain).
+        $record['merged_into_remapped'] = array_map('intval', $connection->fetchFirstColumn(
+            "SELECT id FROM extra_data WHERE extra_fields_id = ? AND entity_name = 'Product' AND data_value = ?",
+            [$fieldId, (string) $id]
+        ));
+        if ($record['merged_into_remapped'] !== []) {
+            $connection->executeStatement(
+                "UPDATE extra_data SET data_value = ? WHERE extra_fields_id = ? AND entity_name = 'Product' AND data_value = ?",
+                [(string) $main, $fieldId, (string) $id]
+            );
+        }
+
         $connection->executeStatement(
             "INSERT INTO extra_data (extra_fields_id, entity_id, entity_name, data_value, source) VALUES (?, ?, 'Product', ?, 'mercadolivre')",
             [$fieldId, (string) $id, (string) $main]
@@ -451,6 +514,9 @@ class MercadoLivreProductMergeService
         }
         foreach ($record['suppliers_moved'] ?? [] as $rowId) {
             $connection->executeStatement('UPDATE product_people SET product_id = ? WHERE id = ?', [$id, $rowId]);
+        }
+        foreach ($record['merged_into_remapped'] ?? [] as $rowId) {
+            $connection->executeStatement('UPDATE extra_data SET data_value = ? WHERE id = ?', [(string) $id, $rowId]);
         }
         $connection->executeStatement(
             "DELETE FROM extra_data WHERE extra_fields_id = ? AND entity_name = 'Product' AND entity_id = ?",
