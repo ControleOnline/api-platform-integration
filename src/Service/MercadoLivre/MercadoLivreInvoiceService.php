@@ -41,6 +41,8 @@ class MercadoLivreInvoiceService
     public const FINAL = ['uploaded', 'external', 'faturador', 'cancelled'];
 
     private const MAX_REJECTED_ATTEMPTS = 3;
+    /** Mercado Livre refusals that make the ERP NF-e a duplicate of the invoicer's note. */
+    private const ML_REFUSED = ['seller_not_allowed_to_import_nfe', 'nf_already_generated', 'duplicated_fiscal_key'];
     private const CANCEL_WINDOW_SECONDS = 23 * 3600;
 
     private ?LoggerInterface $logger = null;
@@ -392,19 +394,40 @@ class MercadoLivreInvoiceService
         $this->writeState($orders, $state);
         $this->logger?->warning('Mercado Livre recusou a NF-e', ['shipment' => $shipmentId, 'error' => $error, 'status' => $statusCode]);
 
+        // The sale will be invoiced by the Mercado Livre invoicer (or already was): the ERP NF-e would be a
+        // second note for the same sale, so it is cancelled while the legal window is open.
+        if (in_array($error, self::ML_REFUSED, true)) {
+            if ($error === 'seller_not_allowed_to_import_nfe') {
+                $this->disable($provider);
+                $state['message'] .= ' Emissão automática desligada: a conta usa o emissor do Mercado Livre.';
+            }
+            $state = $this->cancelInvoice($orders, $provider, $state, 'NF-e recusada pelo Mercado Livre (' . $error . '); a venda é faturada pelo emissor do Mercado Livre');
+        }
+
         return $state;
     }
 
-    private function cancelInvoice(array $orders, People $provider, array $state): array
+    private function disable(People $provider): void
+    {
+        $config = $this->entityManager->getRepository(Config::class)->findOneBy(['people' => $provider, 'configKey' => self::CONFIG_ENABLED]);
+        if ($config instanceof Config) {
+            $config->setConfigValue('0');
+            $this->entityManager->persist($config);
+            $this->entityManager->flush();
+        }
+        $this->logger?->warning('NF-e automática desligada: o Mercado Livre não aceita NF-e importada nesta conta', ['company' => $provider->getId()]);
+    }
+
+    private function cancelInvoice(array $orders, People $provider, array $state, string $justification = 'Venda cancelada pelo comprador no Mercado Livre antes do envio'): array
     {
         $authorizedAt = strtotime((string) ($state['authorized_at'] ?? '')) ?: 0;
         if (!$authorizedAt || time() - $authorizedAt > self::CANCEL_WINDOW_SECONDS || empty($state['protocol'])) {
-            $state['cancel'] = ['status' => 'manual', 'message' => 'Venda cancelada com NF-e autorizada fora do prazo de cancelamento: emitir NF-e de entrada/devolução.', 'at' => date('Y-m-d H:i:s')];
+            $state['cancel'] = ['status' => 'manual', 'message' => 'NF-e autorizada fora do prazo de cancelamento (' . $justification . '): emitir NF-e de entrada/devolução.', 'at' => date('Y-m-d H:i:s')];
             $this->writeState($orders, $state);
             return $state;
         }
 
-        $result = $this->emission->cancel($provider, (string) $state['key'], (string) $state['protocol'], 'Venda cancelada pelo comprador no Mercado Livre antes do envio', (string) ($state['environment'] ?? '1'));
+        $result = $this->emission->cancel($provider, (string) $state['key'], (string) $state['protocol'], mb_substr($justification, 0, 255), (string) ($state['environment'] ?? '1'));
         if (($result['status'] ?? '') === 'cancelled') {
             $state['status'] = 'cancelled';
             $state['cancel'] = ['status' => 'done', 'protocol' => $result['protocol'] ?? null, 'at' => date('Y-m-d H:i:s')];
