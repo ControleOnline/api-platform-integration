@@ -3,6 +3,7 @@
 namespace ControleOnline\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
+use GuzzleHttp\Exception\RequestException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -21,20 +22,50 @@ class TicketPushService
     /** @param list<int> $peopleIds */
     public function send(array $peopleIds, string $title, string $body, int $taskId): int
     {
+        $results = $this->deliver(
+            $this->tokensByPlatform($peopleIds),
+            $title,
+            $body,
+            ['route' => 'TicketConversation', 'taskId' => (string) $taskId],
+            ['link' => self::ticketUrl($taskId), 'tag' => 'conversation-' . $taskId],
+        );
         $sent = 0;
-        foreach ($this->tokensByPlatform($peopleIds) as $token => $platform) {
-            try {
-                $this->fcm->sendNotificationToToken($token, $title, $body, [
-                    'route' => 'TicketConversation',
-                    'taskId' => (string) $taskId,
-                ], [], $platform === 'web' ? ['link' => self::ticketUrl($taskId), 'tag' => 'conversation-' . $taskId] : []);
+        foreach ($results as $result) {
+            if ($result['ok']) {
                 $sent++;
-            } catch (\Throwable $e) {
-                $this->logger?->warning('Unable to send ticket push.', ['taskId' => $taskId, 'tokenHash' => hash('sha256', $token), 'error' => $e->getMessage()]);
+            } else {
+                $this->logger?->warning('Unable to send ticket push.', ['taskId' => $taskId, 'tokenHash' => $result['tokenHash'], 'error' => $result['error']]);
             }
         }
 
         return $sent;
+    }
+
+    /**
+     * One FCM call per token; never throws. The web options (link, tag) only go to browser tokens.
+     *
+     * @param array<string, string> $tokens token => platform (android|web)
+     * @param array<string, string> $data
+     * @param array{link?: ?string, tag?: ?string} $web
+     * @return list<array{tokenHash: string, platform: string, ok: bool, response: string, error: string}>
+     */
+    public function deliver(array $tokens, string $title, string $body, array $data, array $web = []): array
+    {
+        $results = [];
+        foreach ($tokens as $token => $platform) {
+            $token = (string) $token;
+            $result = ['tokenHash' => self::tokenHash($token), 'platform' => $platform, 'ok' => false, 'response' => '', 'error' => ''];
+            try {
+                $response = $this->fcm->sendNotificationToToken($token, $title, $body, $data, [], $platform === 'web' ? array_filter($web) : []);
+                $result['ok'] = true;
+                $result['response'] = (string) ($response['name'] ?? json_encode($response));
+            } catch (\Throwable $e) {
+                $result['error'] = self::fcmError($e);
+            }
+            $results[] = $result;
+        }
+
+        return $results;
     }
 
     /**
@@ -52,28 +83,59 @@ class TicketPushService
      */
     public function tokensByPlatform(array $peopleIds): array
     {
+        $tokens = [];
+        foreach ($this->tokenEntries($peopleIds) as $entry) {
+            $tokens[$entry['token']] = $entry['platform'];
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * Every push token stored for the people, with where it came from (device row, app, platform).
+     *
+     * @param list<int> $peopleIds
+     * @return list<array{deviceId: int, device: string, app: string, platform: string, token: string, peopleId: int, updatedAt: string}>
+     */
+    public function tokenEntries(array $peopleIds): array
+    {
         $peopleIds = array_values(array_unique(array_filter(array_map('intval', $peopleIds))));
         if ($peopleIds === []) {
             return [];
         }
-        $rows = $this->manager->getConnection()->fetchFirstColumn(
-            "SELECT metadata FROM device WHERE metadata IS NOT NULL AND metadata LIKE '%peopleId%'"
+        $rows = $this->manager->getConnection()->fetchAllAssociative(
+            "SELECT id, device, metadata FROM device WHERE metadata IS NOT NULL AND metadata LIKE '%peopleId%'"
         );
-        $tokens = [];
-        foreach ($rows as $raw) {
-            $metadata = json_decode((string) $raw, true);
-            foreach ((array) ($metadata['pushTokens'] ?? []) as $app) {
+        $entries = [];
+        foreach ($rows as $row) {
+            $metadata = json_decode((string) ($row['metadata'] ?? ''), true);
+            foreach ((array) ($metadata['pushTokens'] ?? []) as $appKey => $app) {
                 foreach (['android', 'web'] as $platform) {
                     $entry = is_array($app) ? ($app[$platform] ?? null) : null;
                     $token = trim((string) ($entry['deviceToken'] ?? ''));
-                    if ($token !== '' && in_array((int) ($entry['peopleId'] ?? 0), $peopleIds, true)) {
-                        $tokens[(string) $token] = $platform;
+                    $peopleId = (int) ($entry['peopleId'] ?? 0);
+                    if ($token !== '' && in_array($peopleId, $peopleIds, true)) {
+                        $entries[] = [
+                            'deviceId' => (int) ($row['id'] ?? 0),
+                            'device' => (string) ($row['device'] ?? ''),
+                            'app' => (string) $appKey,
+                            'platform' => $platform,
+                            'token' => $token,
+                            'peopleId' => $peopleId,
+                            'updatedAt' => (string) ($entry['updatedAt'] ?? ''),
+                        ];
                     }
                 }
             }
         }
 
-        return $tokens;
+        return $entries;
+    }
+
+    /** Short fingerprint to tell tokens apart in logs and console output without exposing them. */
+    public static function tokenHash(string $token): string
+    {
+        return substr(hash('sha256', $token), 0, 12);
     }
 
     public static function ticketUrl(int $taskId): ?string
@@ -85,5 +147,25 @@ class TicketPushService
         }
 
         return str_contains($base, '{id}') ? str_replace('{id}', (string) $taskId, $base) : rtrim($base, '/') . '/' . $taskId;
+    }
+
+    /** FCM answer of a failed call: HTTP status, FCM error code (UNREGISTERED, SENDER_ID_MISMATCH...) and message. */
+    private static function fcmError(\Throwable $e): string
+    {
+        if ($e instanceof RequestException && $e->getResponse()) {
+            $response = $e->getResponse();
+            $json = json_decode((string) $response->getBody(), true);
+            $error = is_array($json['error'] ?? null) ? $json['error'] : [];
+            $code = '';
+            foreach ((array) ($error['details'] ?? []) as $detail) {
+                if (is_array($detail) && !empty($detail['errorCode'])) {
+                    $code = (string) $detail['errorCode'];
+                }
+            }
+
+            return trim(sprintf('HTTP %d %s %s', $response->getStatusCode(), $code ?: (string) ($error['status'] ?? ''), (string) ($error['message'] ?? '')));
+        }
+
+        return $e::class . ': ' . mb_substr($e->getMessage(), 0, 300);
     }
 }
