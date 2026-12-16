@@ -47,4 +47,27 @@ class MercadoLivreStockServiceTest extends TestCase
             }
         }
     }
+
+    public function testLocationQuantitiesSplitFullAndOwnWarehouse(): void
+    {
+        self::assertSame(['own' => 7, 'fulfillment' => 5], S::locationQuantities(['locations' => [
+            ['type' => 'meli_facility', 'quantity' => 5],
+            ['type' => 'seller_warehouse', 'store_id' => '1', 'quantity' => 4],
+            ['type' => 'seller_warehouse', 'store_id' => '2', 'quantity' => 3],
+        ]]));
+        self::assertSame(['own' => 9, 'fulfillment' => 0], S::locationQuantities(['locations' => [['type' => 'selling_address', 'quantity' => 9]]]));
+        self::assertSame(['own' => 0, 'fulfillment' => 0], S::locationQuantities(['locations' => [['type' => 'meli_facility', 'quantity' => -2]]]));
+        self::assertNull(S::locationQuantities(['message' => 'not_found']));
+        self::assertNull(S::locationQuantities(null));
+    }
+
+    public function testUserProductIdsComeFromVariationsFirst(): void
+    {
+        self::assertSame(['MLBU1'], S::userProductIds(['user_product_id' => 'MLBU1']));
+        self::assertSame(['MLBU2', 'MLBU3'], S::userProductIds([
+            'user_product_id' => 'MLBU1',
+            'variations' => [['user_product_id' => 'MLBU2'], ['user_product_id' => 'MLBU3'], ['user_product_id' => 'MLBU2']],
+        ]));
+        self::assertSame([], S::userProductIds(['id' => 'MLB1']));
+    }
 }

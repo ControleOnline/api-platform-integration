@@ -36,6 +36,7 @@ class MercadoLivreStockService
 
     private const CONTEXT = 'MercadoLivre';
     private const MULTIGET_SIZE = 20;
+    private const USER_PRODUCT_STOCK_INTERVAL_US = 650000;
     private const OWN_INVENTORY_NAME = 'Galpão';
     private const FULL_INVENTORY_NAME = 'Full Mercado Livre';
     private const FIELD_OUT = 'stock_out_inventory';
@@ -97,7 +98,7 @@ class MercadoLivreStockService
             return ['success' => false, 'error' => $rows['error']];
         }
 
-        return ['success' => true, 'mapping' => $mapping, 'unlinked_listings' => $this->countUnlinkedListings($company, count($rows))]
+        return ['success' => true, 'mapping' => $mapping, 'unlinked_listings' => $this->countUnlinkedListings($company, count(array_unique(array_column($rows, 'product_id'))))]
             + $this->summarize($rows);
     }
 
@@ -274,7 +275,7 @@ class MercadoLivreStockService
         return is_array($value) ? $value : null;
     }
 
-    /** @return list<array{product_id:int,product:string,sku:?string,item_id:string,type:string,inventory_id:int,erp_quantity:float,ml_quantity:int,status:?string}>|array{error:string} */
+    /** @return list<array{product_id:int,product:string,sku:?string,item_id:string,type:string,inventory_id:int,erp_quantity:float,ml_quantity:int,user_products:list<string>,shared_with:list<int>,status:?string}>|array{error:string} */
     private function buildRows(People $company, array $mapping): array
     {
         $connection = $this->connection();
@@ -310,26 +311,96 @@ class MercadoLivreStockService
             $current[$row['inventory_id'] . ':' . $row['product_id']] = (float) $row['available'];
         }
 
-        $rows = [];
+        // Stock by location of each user product (read once: listings of the same UP share the stock). The same
+        // product can have units in Full and in the own warehouse at the same time.
+        $upStock = [];
+        foreach ($items as $item) {
+            foreach (self::userProductIds($item) as $upId) {
+                if (!array_key_exists($upId, $upStock)) {
+                    $upStock[$upId] = $this->userProductStock($upId, $company);
+                }
+            }
+        }
+
+        $perProduct = [];
         foreach ($linked as $link) {
             $item = $items[(string) $link['item_id']] ?? null;
             if ($item === null) {
                 continue;
             }
-            $type = self::warehouseKind($item['shipping']['logistic_type'] ?? null);
-            $inventoryId = $mapping[$type];
-            $rows[] = [
-                'product_id' => (int) $link['product_id'],
+            $productId = (int) $link['product_id'];
+            $entry = $perProduct[$productId] ?? [
+                'product_id' => $productId,
                 'product' => (string) $link['product'],
                 'sku' => $link['sku'],
-                'item_id' => (string) $link['item_id'],
-                'type' => $type,
-                'inventory_id' => $inventoryId,
-                'erp_quantity' => $current[$inventoryId . ':' . $link['product_id']] ?? 0.0,
-                'ml_quantity' => $type === 'fulfillment' ? $this->fulfillmentQuantity($item, $company) : max(0, (int) ($item['available_quantity'] ?? 0)),
-                'variations' => is_array($item['variations'] ?? null) ? count($item['variations']) : 0,
+                'items' => [],
+                'ups' => [],
+                'kinds' => [],
+                'qty' => ['own' => 0, 'fulfillment' => 0],
+                'variations' => 0,
                 'status' => $item['status'] ?? null,
             ];
+            $entry['items'][] = (string) $link['item_id'];
+            $entry['kinds'][self::warehouseKind($item['shipping']['logistic_type'] ?? null)] = true;
+            $entry['variations'] += is_array($item['variations'] ?? null) ? count($item['variations']) : 0;
+
+            $ups = self::userProductIds($item);
+            $read = $ups !== [] && !in_array(null, array_map(static fn (string $id) => $upStock[$id], $ups), true);
+            if ($read) {
+                foreach ($ups as $upId) {
+                    if (isset($entry['ups'][$upId])) {
+                        continue;
+                    }
+                    $entry['ups'][$upId] = true;
+                    $entry['qty']['own'] += $upStock[$upId]['own'];
+                    $entry['qty']['fulfillment'] += $upStock[$upId]['fulfillment'];
+                }
+            } else {
+                // No stock by location for this listing: previous reading, by the listing logistic type.
+                $kind = self::warehouseKind($item['shipping']['logistic_type'] ?? null);
+                $entry['qty'][$kind] += $kind === 'fulfillment'
+                    ? $this->fulfillmentQuantity($item, $company)
+                    : max(0, (int) ($item['available_quantity'] ?? 0));
+            }
+            $perProduct[$productId] = $entry;
+        }
+
+        // ERP products that point to the same user product (one product per listing in the ERP).
+        $productsByUp = [];
+        foreach ($perProduct as $entry) {
+            foreach (array_keys($entry['ups']) as $upId) {
+                $productsByUp[$upId][] = $entry['product_id'];
+            }
+        }
+
+        $rows = [];
+        foreach ($perProduct as $entry) {
+            $sharedWith = [];
+            foreach (array_keys($entry['ups']) as $upId) {
+                $sharedWith = array_merge($sharedWith, array_diff($productsByUp[$upId], [$entry['product_id']]));
+            }
+            foreach (['own', 'fulfillment'] as $kind) {
+                $inventoryId = $mapping[$kind];
+                $erp = $current[$inventoryId . ':' . $entry['product_id']] ?? null;
+                $ml = $entry['qty'][$kind];
+                if ($ml <= 0 && $erp === null && !isset($entry['kinds'][$kind])) {
+                    continue;
+                }
+                $rows[] = [
+                    'product_id' => $entry['product_id'],
+                    'product' => $entry['product'],
+                    'sku' => $entry['sku'],
+                    'item_id' => implode(',', $entry['items']),
+                    'user_products' => array_keys($entry['ups']),
+                    'shared_with' => array_values(array_unique($sharedWith)),
+                    'type' => $kind,
+                    'inventory_id' => $inventoryId,
+                    'erp_quantity' => $erp ?? 0.0,
+                    'ml_quantity' => $ml,
+                    'variations' => $entry['variations'],
+                    'status' => $entry['status'],
+                ];
+            }
         }
 
         return $rows;
@@ -342,7 +413,7 @@ class MercadoLivreStockService
     private function fetchItems(array $ids, People $company): ?array
     {
         $path = '/items?ids=' . implode(',', array_map('rawurlencode', $ids))
-            . '&attributes=id,status,available_quantity,inventory_id,shipping,variations';
+            . '&attributes=id,status,available_quantity,inventory_id,user_product_id,shipping,variations';
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $response = $this->client->requestApi('GET', $path, [], $company);
             if (is_array($response) && array_is_list($response)) {
@@ -361,6 +432,63 @@ class MercadoLivreStockService
         }
 
         return $entries;
+    }
+
+    /** @return list<string> user products of a listing (of each variation when it has variations). */
+    public static function userProductIds(array $item): array
+    {
+        $ids = [];
+        foreach (is_array($item['variations'] ?? null) ? $item['variations'] : [] as $variation) {
+            if (!empty($variation['user_product_id'])) {
+                $ids[] = (string) $variation['user_product_id'];
+            }
+        }
+        if ($ids === [] && !empty($item['user_product_id'])) {
+            $ids[] = (string) $item['user_product_id'];
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Units of one stock response by warehouse kind: meli_facility is Full; selling_address and seller_warehouse
+     * are the seller's own warehouse (Flex, agency, collection).
+     *
+     * @return array{own: int, fulfillment: int}|null
+     */
+    public static function locationQuantities(mixed $stock): ?array
+    {
+        if (!is_array($stock) || !is_array($stock['locations'] ?? null)) {
+            return null;
+        }
+        $quantities = ['own' => 0, 'fulfillment' => 0];
+        foreach ($stock['locations'] as $location) {
+            $type = strtolower((string) ($location['type'] ?? ''));
+            $quantity = max(0, (int) ($location['quantity'] ?? 0));
+            if ($type === 'meli_facility') {
+                $quantities['fulfillment'] += $quantity;
+            } elseif (in_array($type, ['selling_address', 'seller_warehouse'], true)) {
+                $quantities['own'] += $quantity;
+            }
+        }
+
+        return $quantities;
+    }
+
+    /** GET /user-products/{id}/stock (100 requests per minute), retried on failure; null when it can't be read. */
+    private function userProductStock(string $userProductId, People $company): ?array
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            usleep(self::USER_PRODUCT_STOCK_INTERVAL_US * ($attempt + 1));
+            $quantities = self::locationQuantities(
+                $this->client->requestApi('GET', '/user-products/' . rawurlencode($userProductId) . '/stock', [], $company)
+            );
+            if ($quantities !== null) {
+                return $quantities;
+            }
+        }
+
+        return null;
     }
 
     /** Available units in the ML warehouses: /inventories/{id}/stock/fulfillment of the listing (or of each variation). */
@@ -396,16 +524,39 @@ class MercadoLivreStockService
         $changed = array_values(array_filter($rows, static fn (array $r): bool => (float) $r['erp_quantity'] !== (float) $r['ml_quantity']));
         $units = ['own' => 0, 'fulfillment' => 0];
         $products = ['own' => 0, 'fulfillment' => 0];
+        $changedBy = ['own' => 0, 'fulfillment' => 0];
+        $withStock = [];
+        $mlUnits = ['own' => 0, 'fulfillment' => 0];
+        $seenUps = [];
         foreach ($rows as $row) {
-            $units[$row['type']] += $row['ml_quantity'];
-            $products[$row['type']]++;
+            $kind = $row['type'];
+            $units[$kind] += $row['ml_quantity'];
+            if ($row['ml_quantity'] > 0) {
+                $products[$kind]++;
+                $withStock[$row['product_id']][$kind] = true;
+            }
+            if ((float) $row['erp_quantity'] !== (float) $row['ml_quantity']) {
+                $changedBy[$kind]++;
+            }
+            // Units in ML counted once per user product (several ERP products can point to the same one).
+            $ups = $row['user_products'] ?? [];
+            $key = $ups === [] ? 'p' . $row['product_id'] : implode(',', $ups);
+            if (!isset($seenUps[$kind][$key])) {
+                $seenUps[$kind][$key] = true;
+                $mlUnits[$kind] += $row['ml_quantity'];
+            }
         }
+        $shared = array_unique(array_column(array_filter($rows, static fn (array $r): bool => ($r['shared_with'] ?? []) !== []), 'product_id'));
 
         return [
             'products' => $products,
             'units' => $units,
             'changed' => count($changed),
-            'with_variations' => count(array_filter($rows, static fn (array $r): bool => $r['variations'] > 0)),
+            'changed_by_type' => $changedBy,
+            'both_locations' => count(array_filter($withStock, static fn (array $kinds): bool => count($kinds) === 2)),
+            'ml_units' => $mlUnits,
+            'shared_user_product_products' => count($shared),
+            'with_variations' => count(array_unique(array_column(array_filter($rows, static fn (array $r): bool => $r['variations'] > 0), 'product_id'))),
             'changes' => array_map(static fn (array $r): array => [
                 'product_id' => $r['product_id'],
                 'product' => $r['product'],
