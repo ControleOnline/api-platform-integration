@@ -56,6 +56,47 @@ final class MercadoLivreShipmentSummary
             && in_array((string) ($summary['substatus'] ?? ''), ['ready_to_print', 'printed'], true);
     }
 
+    /**
+     * Why a scanned label must not be packed: the sale was cancelled, or the parcel already left
+     * (shipped, delivered or returned). Null when it can be packed.
+     */
+    public static function scanBlockReason(array $summary, bool $orderCancelled = false): ?string
+    {
+        $status = (string) ($summary['status'] ?? '');
+        if ($orderCancelled || $status === 'cancelled') {
+            return 'cancelled';
+        }
+
+        return in_array($status, ['shipped', 'delivered', 'not_delivered'], true) ? 'already_shipped' : null;
+    }
+
+    /**
+     * Label shipments that are paid but whose label Mercado Livre does not release yet: the sale
+     * invoice (NF-e) is missing, or Mercado Livre holds the shipment (buffered) until its date.
+     */
+    public static function waitingReason(array $summary): ?string
+    {
+        if (!self::usesLabel($summary)) {
+            return null;
+        }
+
+        $status = (string) ($summary['status'] ?? '');
+        $substatus = (string) ($summary['substatus'] ?? '');
+        if ($status === 'ready_to_ship' && $substatus === 'invoice_pending') {
+            return 'invoice_pending';
+        }
+
+        return $status === 'pending' ? 'buffered' : null;
+    }
+
+    /** True when the stored summary is older than $maxAgeSeconds (or was never synced). */
+    public static function isStale(array $summary, int $maxAgeSeconds, ?int $now = null): bool
+    {
+        $syncedAt = strtotime((string) ($summary['synced_at'] ?? ''));
+
+        return $syncedAt === false || (($now ?? time()) - $syncedAt) > $maxAgeSeconds;
+    }
+
     public static function modeLabel(array $summary): string
     {
         return self::MODE_LABELS[(string) ($summary['logistic_type'] ?? '')] ?? '';
