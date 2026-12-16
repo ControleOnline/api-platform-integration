@@ -16,6 +16,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface as Security;
 use ControleOnline\Service\StatusService;
+use ControleOnline\Service\RealtimeBatch;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -414,6 +415,11 @@ class IntegrationService
         $integration->setUser($user);
         $integration->setPeople($people);
 
+        if ($device instanceof Device && $this->deferRealtime($message, $queueNane, $device)) {
+            // Kept by the batch scope: sent grouped when the job ends (not persisted here).
+            return $integration;
+        }
+
         $this->persistAndDispatch($integration);
 
         return $integration;
@@ -421,7 +427,49 @@ class IntegrationService
 
     public function addDeviceIntegrations(string $message, string $queueName, array $devices): array
     {
+        $devices = array_values(array_filter(
+            $devices,
+            fn (mixed $device): bool => !($device instanceof Device && $this->deferRealtime($message, $queueName, $device))
+        ));
+
         return (new IntegrationBatchDispatcher($this->getManager(), $this->bus))->queueDevices($message, $queueName, $devices, $this->statusService);
+    }
+
+    /**
+     * Inside a worker job or maintenance routine (RealtimeBatch, api-platform-common#135) the order refresh events
+     * of the Websocket queue are kept per device and queued once, grouped, at the end of the batch.
+     */
+    private function deferRealtime(string $message, string $queueName, Device $device): bool
+    {
+        if (strcasecmp($queueName, 'Websocket') !== 0 || !class_exists(RealtimeBatch::class) || !RealtimeBatch::isActive()) {
+            return false;
+        }
+
+        $key = (string) ($device->getId() ?: 'obj' . spl_object_id($device));
+
+        return RealtimeBatch::defer($key, $device, $message, function (mixed $device, string $message): void {
+            $this->queueGroupedRealtime($device, $message);
+        });
+    }
+
+    private function queueGroupedRealtime(Device $device, string $message): void
+    {
+        try {
+            $id = $device->getId();
+            // The job may have cleared the entity manager: queue against a managed device.
+            $managed = $id ? $this->getManager()->find(Device::class, $id) : null;
+            $this->addIntegration($message, 'Websocket', $managed instanceof Device ? $managed : $device);
+        } catch (Throwable $exception) {
+            if ($this->loggerService instanceof LoggerService) {
+                $this->loggerService
+                    ->getLogger('integration')
+                    ->warning('Grouped websocket event not queued', [
+                        'deviceId' => $device->getId(),
+                        'class' => $exception::class,
+                        'message' => $exception->getMessage(),
+                    ]);
+            }
+        }
     }
     public function addManagerPushIntegrations(string $message, People $people, ?User $user = null): int
     {
