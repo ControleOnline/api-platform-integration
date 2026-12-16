@@ -112,6 +112,44 @@ final class MercadoLivreInvoiceData
     }
 
     /**
+     * The fiscal entry (sku, type, tax_information...) inside what /items/{id}/fiscal_information/detail
+     * or /items/fiscal_information/{sku} return: the object itself, a list of entries (one per variation),
+     * or the entry wrapped in another key. Prefers the entry of the variation when there is one.
+     */
+    public static function fiscalEntry(mixed $data, string $variationId = '', int $depth = 0): ?array
+    {
+        if (!is_array($data) || $depth > 3) {
+            return null;
+        }
+        if (is_array($data['tax_information'] ?? null)) {
+            return $data;
+        }
+        $candidates = [];
+        if (array_is_list($data)) {
+            $candidates = $data;
+        } else {
+            foreach (['fiscal_information', 'detail', 'sku', 'data', 'results', 'variations', 'items', 'skus'] as $key) {
+                if (is_array($data[$key] ?? null)) {
+                    $candidates[] = $data[$key];
+                }
+            }
+        }
+        $first = null;
+        foreach ($candidates as $candidate) {
+            $entry = self::fiscalEntry($candidate, $variationId, $depth + 1);
+            if ($entry === null) {
+                continue;
+            }
+            if ($variationId !== '' && (string) ($entry['variation_id'] ?? $candidate['variation_id'] ?? '') === $variationId) {
+                return $entry;
+            }
+            $first ??= $entry;
+        }
+
+        return $first;
+    }
+
+    /**
      * CFOP of a sale: 5102/5101 inside the state; interstate 6102/6101 to an ICMS contributor and
      * 6108/6107 to a non-contributor (final consumer), as the Mercado Livre Faturador does. The company
      * configs override the internal or the interstate CFOP.
