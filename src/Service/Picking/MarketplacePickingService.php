@@ -1,0 +1,381 @@
+<?php
+
+namespace ControleOnline\Service\Picking;
+
+use ControleOnline\Entity\Order;
+use ControleOnline\Entity\OrderProduct;
+use ControleOnline\Entity\People;
+use ControleOnline\Entity\Product;
+use ControleOnline\Entity\ProductBarcode;
+use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
+use ControleOnline\Service\MercadoLivreService;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\EntityManagerInterface;
+
+/**
+ * Picking (separação) display, api-platform-integration#274: every product of the shipments still to send,
+ * grouped by product + variation with the total to pick; a scanned code opens its group; the operator
+ * types how many were picked. Optional step: the packing conference works the same without it.
+ *
+ * Source today: Mercado Livre label shipments (Flex, agency, collection; never Full) that are ready to
+ * ship, printable or waiting for the invoice, and not packed yet. Amazon/Shopee plug in as more lines.
+ */
+class MarketplacePickingService
+{
+    private const MAX_QUANTITY = 100000;
+
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly MercadoLivreShippingService $shippingService,
+        private readonly MercadoLivreService $mercadoLivreService,
+        private readonly MercadoLivreProductMergeService $productMerge,
+        private readonly ProductBarcodeService $barcodes,
+        private readonly PickingLedger $ledger,
+    ) {}
+
+    /**
+     * The picking list: groups (pending first), totals and the coverage of barcodes.
+     */
+    public function board(People $provider): array
+    {
+        $lines = $this->lines($provider);
+        $groups = $this->present(PickingRules::group($lines));
+        $pending = array_values(array_filter($groups, static fn (array $g): bool => !$g['complete']));
+
+        return [
+            'groups' => $groups,
+            'totals' => [
+                'groups' => count($groups),
+                'pending_groups' => count($pending),
+                'pending_units' => array_sum(array_column($pending, 'remaining')),
+                'picked_groups' => count($groups) - count($pending),
+                'shipments' => count(array_unique(array_column($lines, 'shipment_id'))),
+                'without_barcode' => count(array_filter($groups, static fn (array $g): bool => $g['barcodes'] === [])),
+            ],
+            'generated_at' => date('c'),
+        ];
+    }
+
+    /**
+     * Resolves a scanned code: EAN/GTIN, the internal label P<id>, the SKU or a Mercado Livre label.
+     *
+     * @return array{found: bool, reason?: string, group?: array, choices?: list<array>, product?: array, code: string}
+     */
+    public function scan(People $provider, string $code): array
+    {
+        $code = trim($code);
+        if ($code === '') {
+            return ['found' => false, 'reason' => 'unknown_code', 'code' => $code];
+        }
+
+        $groups = $this->present(PickingRules::group($this->lines($provider)));
+        [$candidates, $source] = $this->candidates($provider, $code);
+        if ($candidates === []) {
+            return ['found' => false, 'reason' => 'unknown_code', 'code' => $code];
+        }
+
+        $matches = [];
+        foreach ($groups as $group) {
+            foreach ($candidates as $candidate) {
+                $sameProduct = $group['product_id'] === $candidate['product_id'];
+                $sameVariation = $candidate['variation_id'] === '' || $candidate['variation_id'] === $group['variation_id'];
+                if ($sameProduct && $sameVariation) {
+                    $matches[$group['key']] = $group;
+                }
+            }
+        }
+        $matches = array_values($matches);
+
+        if ($matches === []) {
+            $product = $this->entityManager->getRepository(Product::class)->find($candidates[0]['product_id']);
+
+            return [
+                'found' => false,
+                'reason' => 'not_in_list',
+                'code' => $code,
+                'source' => $source,
+                'product' => $product instanceof Product
+                    ? ['product_id' => (int) $product->getId(), 'name' => (string) $product->getProduct(), 'sku' => (string) $product->getSku()]
+                    : null,
+            ];
+        }
+
+        if (count($matches) === 1) {
+            return ['found' => true, 'code' => $code, 'source' => $source, 'group' => $matches[0]];
+        }
+
+        // One EAN for several variations (or a label with several products): the operator picks one.
+        // Unfinished groups first, so the likely answer is on the left.
+        usort($matches, static fn (array $a, array $b): int => [$a['complete'], $a['variation']] <=> [$b['complete'], $b['variation']]);
+
+        return ['found' => true, 'code' => $code, 'source' => $source, 'choices' => $matches];
+    }
+
+    /**
+     * Adds (or, negative, takes back) a picked quantity of one group. Safe with several operators: the
+     * group's order items are locked, the picked sums read again and the quantity spread in that
+     * transaction, so nobody goes past the total. Sending the same idempotency key again changes nothing.
+     *
+     * @return array{applied: float, requested: float, replay: bool, group: ?array}
+     */
+    public function pick(People $provider, string $key, float $quantity, string $idempotencyKey, ?People $actor, ?string $device): array
+    {
+        $idempotencyKey = trim($idempotencyKey);
+        if ($idempotencyKey === '' || strlen($idempotencyKey) > 60 || !preg_match('/^[\w.-]+$/', $idempotencyKey)) {
+            throw new \InvalidArgumentException('invalid_idempotency_key');
+        }
+        if (!is_finite($quantity) || abs($quantity) > self::MAX_QUANTITY || $quantity == 0.0) {
+            throw new \InvalidArgumentException('invalid_quantity');
+        }
+
+        $lines = $this->groupLines($provider, $key);
+        if ($lines === []) {
+            return ['applied' => 0.0, 'requested' => $quantity, 'replay' => false, 'group' => null];
+        }
+
+        $connection = $this->ledger->connection();
+        $applied = 0.0;
+        $replay = false;
+        try {
+            $connection->transactional(function () use ($lines, $quantity, $idempotencyKey, $actor, $device, &$applied, &$replay): void {
+                if ($this->ledger->hasRequest($idempotencyKey)) {
+                    $replay = true;
+                    return;
+                }
+                $ids = array_column($lines, 'order_product_id');
+                $this->ledger->lockOrderProducts($ids);
+                $picked = $this->ledger->pickedByOrderProduct($ids);
+                foreach ($lines as &$line) {
+                    $line['picked'] = $picked[$line['order_product_id']] ?? 0.0;
+                }
+                unset($line);
+
+                $orderOf = array_column($lines, 'order_id', 'order_product_id');
+                foreach (PickingRules::allocate($lines, $quantity) as $orderProductId => $share) {
+                    $this->ledger->record((int) $orderOf[$orderProductId], $orderProductId, $share, $idempotencyKey, $actor?->getId() ? (int) $actor->getId() : null, $device);
+                    $applied += $share;
+                }
+            });
+        } catch (UniqueConstraintViolationException) {
+            // The same request arrived twice at once: the other one wrote it.
+            $replay = true;
+            $applied = 0.0;
+        }
+
+        return [
+            'applied' => $applied,
+            'requested' => $quantity,
+            'replay' => $replay,
+            'group' => $this->findGroup($provider, $key),
+        ];
+    }
+
+    /**
+     * Teaches a code to a group of the list (e.g. an EAN shared by several colours, or a product whose
+     * listing has no GTIN): the next scan opens it directly.
+     */
+    public function learnBarcode(People $provider, string $key, string $code): ?array
+    {
+        $group = $this->findGroup($provider, $key);
+        $normalized = PickingRules::normalizeBarcode($code);
+        if ($group === null || $normalized === '' || strlen($normalized) > 64) {
+            return null;
+        }
+
+        $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
+
+        return $this->findGroup($provider, $key);
+    }
+
+    public function findGroup(People $provider, string $key): ?array
+    {
+        foreach ($this->present(PickingRules::group($this->groupLines($provider, $key))) as $group) {
+            if ($group['key'] === $key) {
+                return $group;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Order items still to pick, with what each already has.
+     *
+     * @return list<array>
+     */
+    public function lines(People $provider): array
+    {
+        $collected = $this->shippingService->collectShipments($provider, false);
+        $entries = $collected['printable'];
+        foreach ($collected['waiting_entries'] ?? [] as $entry) {
+            // Ready to ship but waiting for the invoice: it goes out today too. Shipments Mercado Livre
+            // holds for a later date (buffered) are left for their day.
+            if (($entry['reason'] ?? '') === 'invoice_pending') {
+                $entries[] = $entry;
+            }
+        }
+
+        $lines = [];
+        foreach ($entries as $entry) {
+            $shipment = $entry['shipment'];
+            $orders = $entry['orders'] ?? [$entry['order']];
+            if (!empty($shipment['packed_at']) || $this->allPacked($orders)) {
+                continue;
+            }
+            foreach ($orders as $order) {
+                if (!$order instanceof Order || $order->getStatus()?->getRealStatus() === 'canceled') {
+                    continue;
+                }
+                foreach ($order->getOrderProducts() as $orderProduct) {
+                    if (!$orderProduct instanceof OrderProduct || $orderProduct->getOrderProduct() !== null) {
+                        continue;
+                    }
+                    $product = $orderProduct->getProduct();
+                    if (!$product instanceof Product || (float) $orderProduct->getQuantity() <= 0) {
+                        continue;
+                    }
+                    $lines[] = [
+                        'order_id' => (int) $order->getId(),
+                        'order_product_id' => (int) $orderProduct->getId(),
+                        'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
+                        'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
+                        'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                        'name' => (string) $product->getProduct(),
+                        'sku' => (string) $product->getSku(),
+                        'quantity' => (float) $orderProduct->getQuantity(),
+                        'picked' => 0.0,
+                        'handling_limit' => $shipment['handling_limit'] ?? null,
+                        'mode' => MercadoLivreShipmentSummary::modeLabel($shipment),
+                        'shipment_id' => (string) ($shipment['id'] ?? ''),
+                        'channel' => 'mercadolivre',
+                    ];
+                }
+            }
+        }
+
+        $picked = $this->ledger->pickedByOrderProduct(array_column($lines, 'order_product_id'));
+        foreach ($lines as &$line) {
+            $line['picked'] = $picked[$line['order_product_id']] ?? 0.0;
+        }
+        unset($line);
+
+        return $lines;
+    }
+
+    /** @return list<array> lines of one group */
+    private function groupLines(People $provider, string $key): array
+    {
+        return array_values(array_filter(
+            $this->lines($provider),
+            static fn (array $line): bool => PickingRules::groupKey((int) $line['product_id'], (string) $line['variation_id'], (string) $line['variation']) === $key
+        ));
+    }
+
+    /**
+     * What a code points at: (product, variation) candidates and where the match came from.
+     *
+     * @return array{0: list<array{product_id: int, variation_id: string}>, 1: string}
+     */
+    private function candidates(People $provider, string $code): array
+    {
+        $internal = PickingRules::parseInternalCode($code);
+        if ($internal !== null && $this->ownsProduct($provider, $internal['product_id'])) {
+            return [[['product_id' => $this->productMerge->canonicalProductId($internal['product_id']), 'variation_id' => $internal['variation_id']]], 'internal'];
+        }
+
+        $byBarcode = array_map(fn (array $row): array => [
+            'product_id' => $this->productMerge->canonicalProductId($row['product_id']),
+            'variation_id' => $row['variation_id'],
+        ], $this->barcodes->find($provider, $code));
+        if ($byBarcode !== []) {
+            return [$byBarcode, 'barcode'];
+        }
+
+        $bySku = $this->entityManager->getConnection()->fetchFirstColumn(
+            "SELECT id FROM product WHERE company_id = :company AND sku = :sku AND type = 'product'",
+            ['company' => (int) $provider->getId(), 'sku' => mb_substr($code, 0, 32)]
+        );
+        if ($bySku !== []) {
+            return [array_map(fn ($id): array => ['product_id' => $this->productMerge->canonicalProductId((int) $id), 'variation_id' => ''], $bySku), 'sku'];
+        }
+
+        if (MercadoLivreShipmentSummary::parseScanCode($code) !== null) {
+            $label = $this->shippingService->resolveScan($provider, $code);
+            if (!empty($label['found'])) {
+                $candidates = [];
+                foreach ($label['products'] ?? [] as $row) {
+                    if (empty($row['product_id'])) {
+                        continue;
+                    }
+                    $orderProduct = $this->entityManager->getRepository(OrderProduct::class)->find((int) $row['order_product_id']);
+                    $candidates[] = [
+                        'product_id' => $this->productMerge->canonicalProductId((int) $row['product_id']),
+                        'variation_id' => $orderProduct instanceof OrderProduct ? $this->mercadoLivreService->getOrderProductVariationId($orderProduct) : '',
+                    ];
+                }
+                if ($candidates !== []) {
+                    return [$candidates, 'label'];
+                }
+            }
+        }
+
+        return [[], ''];
+    }
+
+    private function ownsProduct(People $provider, int $productId): bool
+    {
+        $product = $this->entityManager->getRepository(Product::class)->find($productId);
+
+        return $product instanceof Product && $product->getCompany()?->getId() === $provider->getId();
+    }
+
+    /** @param list<Order> $orders */
+    private function allPacked(array $orders): bool
+    {
+        foreach ($orders as $order) {
+            if (empty(MercadoLivreService::readOrderShipment($order)['packed_at'])) {
+                return false;
+            }
+        }
+
+        return $orders !== [];
+    }
+
+    /**
+     * Adds what the display shows to each group: the barcodes, the variation as label/value pairs.
+     *
+     * @param list<array> $groups
+     * @return list<array>
+     */
+    private function present(array $groups): array
+    {
+        $codes = $this->barcodes->codesOf(array_column($groups, 'product_id'));
+        foreach ($groups as &$group) {
+            $group['barcodes'] = array_values(array_unique(array_map(
+                static fn (array $row): string => $row['code'],
+                array_filter($codes[$group['product_id']] ?? [], static fn (array $row): bool => $row['variation_id'] === '' || $row['variation_id'] === $group['variation_id'])
+            )));
+            $group['variations'] = self::splitVariation($group['variation']);
+            $group['total'] = round($group['total'], 3);
+            $group['picked'] = round($group['picked'], 3);
+            $group['remaining'] = round($group['remaining'], 3);
+        }
+        unset($group);
+
+        return $groups;
+    }
+
+    /** "Cor: Preto · Voltagem: 220 V" → [{label: Cor, value: Preto}, …]. */
+    public static function splitVariation(string $variation): array
+    {
+        $out = [];
+        foreach (array_filter(array_map('trim', explode('·', $variation))) as $part) {
+            $pieces = array_map('trim', explode(':', $part, 2));
+            $out[] = count($pieces) === 2 ? ['label' => $pieces[0], 'value' => $pieces[1]] : ['label' => '', 'value' => $pieces[0]];
+        }
+
+        return $out;
+    }
+}

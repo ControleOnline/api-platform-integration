@@ -7,6 +7,7 @@ use ControleOnline\Entity\OrderProduct;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\MercadoLivreClient;
 use ControleOnline\Service\MercadoLivreService;
+use ControleOnline\Service\Picking\PickingLedger;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
@@ -26,6 +27,7 @@ class MercadoLivreShippingService
         private readonly EntityManagerInterface $entityManager,
         private readonly MercadoLivreClient $mercadoLivreClient,
         private readonly MercadoLivreService $mercadoLivreService,
+        private readonly PickingLedger $pickingLedger,
     ) {}
 
     /**
@@ -75,6 +77,7 @@ class MercadoLivreShippingService
 
         $printable = [];
         $waiting = [];
+        $waitingEntries = [];
         foreach ($groups as $group) {
             if ($refresh) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
@@ -90,6 +93,7 @@ class MercadoLivreShippingService
             $reason = MercadoLivreShipmentSummary::waitingReason($group['shipment']);
             if ($reason !== null) {
                 $waiting[$reason] = ($waiting[$reason] ?? 0) + 1;
+                $waitingEntries[] = $group + ['reason' => $reason];
             }
         }
 
@@ -97,7 +101,12 @@ class MercadoLivreShippingService
             $this->entityManager->flush();
         }
 
-        return ['printable' => $printable, 'waiting' => $waiting, 'print_danfe' => $this->mercadoLivreService->isLabelDanfeEnabled($provider)];
+        return [
+            'printable' => $printable,
+            'waiting' => $waiting,
+            'waiting_entries' => $waitingEntries,
+            'print_danfe' => $this->mercadoLivreService->isLabelDanfeEnabled($provider),
+        ];
     }
 
     /**
@@ -311,6 +320,16 @@ class MercadoLivreShippingService
     {
         $products = [];
         $packed = true;
+        $orderProductIds = [];
+        foreach ($orders as $order) {
+            foreach ($order->getOrderProducts() as $orderProduct) {
+                if ($orderProduct instanceof OrderProduct) {
+                    $orderProductIds[] = (int) $orderProduct->getId();
+                }
+            }
+        }
+        // Picking (separação) done before packing, api-platform-integration#274: the packing display shows "separado".
+        $picked = $this->pickingLedger->pickedByOrderProduct($orderProductIds);
         foreach ($orders as $order) {
             $packed = $packed && !empty(MercadoLivreService::readOrderShipment($order)['packed_at']);
             foreach ($order->getOrderProducts() as $orderProduct) {
@@ -326,6 +345,7 @@ class MercadoLivreShippingService
                     'sku' => $product ? (string) $product->getSku() : '',
                     'quantity' => (float) $orderProduct->getQuantity(),
                     'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                    'picked_quantity' => min((float) $orderProduct->getQuantity(), $picked[(int) $orderProduct->getId()] ?? 0.0),
                 ];
             }
         }
