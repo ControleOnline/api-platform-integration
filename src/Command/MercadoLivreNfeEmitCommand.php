@@ -23,6 +23,8 @@ use Symfony\Component\Lock\LockFactory;
  *   mercadolivre:nfe:emit --company=1 --order=72765 --homologation   emite em homologação (não envia ao ML)
  *   mercadolivre:nfe:emit --company=1 --order=72765 [--force]        processa o envio agora (produção, com a emissão ligada)
  *   mercadolivre:nfe:emit --company=1 --pending                      todos os envios aguardando NF-e
+ *   mercadolivre:nfe:emit --company=1 --list                          vendas aguardando NF-e (sem dados do comprador)
+ *   mercadolivre:nfe:emit --company=1 --auto=on|off                   liga/desliga a emissão automática
  *   mercadolivre:nfe:emit --company=1 --faturador=<shipment id>      resumo da nota do Faturador do ML para esse envio
  *   mercadolivre:nfe:emit --company=1 --order=72765 --faturador=order  idem, pelo envio do pedido
  *   ... --faturador=order --sync-issuer [--apply]                     completa endereço/telefone/razão social pelo emitente do Faturador
@@ -56,6 +58,8 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             ->addOption('force', null, InputOption::VALUE_NONE, 'Ignora a espera entre tentativas e o liga/desliga (só com --order)')
             ->addOption('sync-issuer', null, InputOption::VALUE_NONE, 'Com --faturador: completa endereço, telefone e razão social da empresa com o emitente do Faturador (só com --apply grava)')
             ->addOption('apply', null, InputOption::VALUE_NONE, 'Grava as mudanças do --sync-issuer')
+            ->addOption('list', null, InputOption::VALUE_NONE, 'Lista as vendas que aguardam NF-e (sem dados do comprador)')
+            ->addOption('auto', null, InputOption::VALUE_REQUIRED, 'Liga (on) ou desliga (off) a emissão automática da empresa')
             ->addOption('fiscal', null, InputOption::VALUE_REQUIRED, 'Mostra os dados fiscais que o ML devolve para este anúncio (MLB...)')
             ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio (ou "order" com --order)');
     }
@@ -80,6 +84,21 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             return Command::INVALID;
         }
         $print = static fn (mixed $data) => $output->writeln((string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        if ($input->getOption('auto') !== null) {
+            $value = strtolower((string) $input->getOption('auto'));
+            if (!in_array($value, ['on', 'off'], true)) {
+                $output->writeln('<error>Use --auto=on ou --auto=off.</error>');
+                return Command::INVALID;
+            }
+            $print(['enabled' => $this->invoiceService->setEnabled($company, $value === 'on')]);
+            return Command::SUCCESS;
+        }
+
+        if ($input->getOption('list')) {
+            $print(['enabled' => $this->invoiceService->isEnabled($company), 'pending' => $this->invoiceService->listPending($company)]);
+            return Command::SUCCESS;
+        }
 
         if ($input->getOption('fiscal')) {
             $print($this->invoiceService->inspectFiscal($company, (string) $input->getOption('fiscal')));
