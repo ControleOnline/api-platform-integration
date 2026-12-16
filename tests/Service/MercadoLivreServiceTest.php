@@ -143,4 +143,85 @@ final class MercadoLivreServiceTest extends TestCase
         self::assertSame('missing_user_id', $result['error']);
     }
 
+
+    private function connectedConfig(): ConfigService
+    {
+        $config = $this->createStub(ConfigService::class);
+        $config->method('getConfig')->willReturnCallback(
+            static fn ($provider, $key) => $key === 'mercado-livre-access-token' ? 'tok' : null
+        );
+
+        return $config;
+    }
+
+    /** #143: same quantity in ML already, nothing is sent. */
+    public function testPushItemStockSkipsWhenQuantityIsAlreadyTheSame(): void
+    {
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->method('getItem')->willReturn(['id' => 'MLB9', 'available_quantity' => 4, 'status' => 'active']);
+        $client->expects(self::never())->method('updateItemAvailableQuantity');
+        $client->expects(self::never())->method('updateItemStatus');
+
+        $result = $this->createService($client, $this->connectedConfig())->pushItemStock(new class extends People {}, 'MLB9', 4);
+
+        self::assertTrue($result['success']);
+        self::assertTrue($result['unchanged']);
+        self::assertNull($result['status_change']);
+    }
+
+    /** #143: stock 0 pauses an active listing. */
+    public function testPushItemStockZeroPausesActiveListing(): void
+    {
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->method('getItem')->willReturn(['id' => 'MLB9', 'available_quantity' => 3, 'status' => 'active']);
+        $client->expects(self::once())->method('updateItemAvailableQuantity')->with('MLB9', 0)
+            ->willReturn(['id' => 'MLB9', 'available_quantity' => 0, 'status' => 'active']);
+        $client->expects(self::once())->method('updateItemStatus')->with('MLB9', 'paused')->willReturn(['id' => 'MLB9', 'status' => 'paused']);
+
+        $result = $this->createService($client, $this->connectedConfig())->pushItemStock(new class extends People {}, 'MLB9', 0);
+
+        self::assertTrue($result['success']);
+        self::assertSame('paused', $result['status_change']);
+    }
+
+    /** #143: stock back reactivates a listing paused for lack of stock. */
+    public function testPushItemStockBackReactivatesOutOfStockListing(): void
+    {
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->method('getItem')->willReturn(['id' => 'MLB9', 'available_quantity' => 0, 'status' => 'paused', 'sub_status' => ['out_of_stock']]);
+        $client->expects(self::once())->method('updateItemAvailableQuantity')->with('MLB9', 5)
+            ->willReturn(['id' => 'MLB9', 'available_quantity' => 5, 'status' => 'paused', 'sub_status' => ['out_of_stock']]);
+        $client->expects(self::once())->method('updateItemStatus')->with('MLB9', 'active')->willReturn(['id' => 'MLB9', 'status' => 'active']);
+
+        $result = $this->createService($client, $this->connectedConfig())->pushItemStock(new class extends People {}, 'MLB9', 5);
+
+        self::assertSame('activated', $result['status_change']);
+    }
+
+    /** #143: a listing paused by the seller is never reactivated by the stock. */
+    public function testPushItemStockDoesNotReactivateListingPausedBySeller(): void
+    {
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->method('getItem')->willReturn(['id' => 'MLB9', 'available_quantity' => 0, 'status' => 'paused', 'sub_status' => []]);
+        $client->expects(self::once())->method('updateItemAvailableQuantity')
+            ->willReturn(['id' => 'MLB9', 'available_quantity' => 5, 'status' => 'paused']);
+        $client->expects(self::never())->method('updateItemStatus');
+
+        $result = $this->createService($client, $this->connectedConfig())->pushItemStock(new class extends People {}, 'MLB9', 5);
+
+        self::assertTrue($result['success']);
+        self::assertNull($result['status_change']);
+    }
+
+    /** #143: without the ERP as stock master nothing is sent to Mercado Livre. */
+    public function testSyncStockToMarketplaceRespectsStockMaster(): void
+    {
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->expects(self::never())->method('updateItemAvailableQuantity');
+        $client->expects(self::never())->method('getItem');
+
+        $result = $this->createService($client, $this->connectedConfig())->syncStockToMarketplace(new class extends People {});
+
+        self::assertSame('stock_master_is_marketplace', $result['skipped']);
+    }
 }
