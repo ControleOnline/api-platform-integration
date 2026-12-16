@@ -423,6 +423,21 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ];
     }
 
+    /** Removes the ML authorization of the company; imported orders, products and stock stay. */
+    public function disconnect(People $provider): array
+    {
+        $this->persistProviderConfig($provider, self::CONFIG_ACCESS_TOKEN, '');
+        $this->persistProviderConfig($provider, self::CONFIG_REFRESH_TOKEN, '');
+        $this->storeProviderState($provider, [
+            'connected_at' => null,
+            'disconnected_at' => date('Y-m-d H:i:s'),
+            'nickname' => null,
+            'oauth_pkce' => null,
+        ]);
+
+        return ['success' => true];
+    }
+
     /** MCP wrappers reuse the existing seller configuration and API client. */
     public function mcpGetCurrentUser(People $provider): array
     {
