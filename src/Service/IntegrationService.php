@@ -473,6 +473,59 @@ class IntegrationService
     }
     public function addManagerPushIntegrations(string $message, People $people, ?User $user = null): int
     {
+        if ($this->deferManagerPush($message, $people, $user)) {
+            return 0;
+        }
+
+        return $this->queueManagerPush($message, $people, $user);
+    }
+
+    /**
+     * Inside a worker batch (RealtimeBatch, api-platform-common#139) the order.created pushes of a company are kept
+     * and sent once when the batch ends; a historical batch (backfill) sends none. Webhooks and screens are not in a
+     * batch and push at once.
+     */
+    private function deferManagerPush(string $message, People $people, ?User $user): bool
+    {
+        if (!class_exists(RealtimeBatch::class) || !method_exists(RealtimeBatch::class, 'deferPush') || !RealtimeBatch::isActive()) {
+            return false;
+        }
+        $payload = json_decode($message, true);
+        if (!is_array($payload) || ($payload['event'] ?? null) !== 'order.created') {
+            return false;
+        }
+
+        $key = (string) ($people->getId() ?: 'obj' . spl_object_id($people));
+
+        return RealtimeBatch::deferPush($key, [$people, $user], $message, function (mixed $target, array $messages): void {
+            [$people, $user] = $target;
+            $this->queueBatchedManagerPush($people, $user, $messages);
+        });
+    }
+
+    /** One push for the orders created in a batch: the order itself when there is one, a summary otherwise. */
+    private function queueBatchedManagerPush(People $people, ?User $user, array $messages): void
+    {
+        try {
+            $id = $people->getId();
+            $managed = $id ? $this->getManager()->find(People::class, $id) : null;
+            $people = $managed instanceof People ? $managed : $people;
+            $this->queueManagerPush(IntegrationPureHelpers::batchedOrderCreatedPush($messages), $people, $user);
+        } catch (Throwable $exception) {
+            if ($this->loggerService instanceof LoggerService) {
+                $this->loggerService
+                    ->getLogger('integration')
+                    ->warning('Batched manager push not queued', [
+                        'peopleId' => $people->getId(),
+                        'class' => $exception::class,
+                        'message' => $exception->getMessage(),
+                    ]);
+            }
+        }
+    }
+
+    private function queueManagerPush(string $message, People $people, ?User $user = null): int
+    {
         $count = 0;
         foreach ($this->resolveManagerPushTargetDevices($people) as $device) {
             $this->addIntegration($message, 'PushNotification', $device, $user, $people);
