@@ -64,6 +64,7 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             ->addOption('snapshot', null, InputOption::VALUE_NONE, 'Grava o preço atual (ML) de cada anúncio com preço automático')
             ->addOption('restore', null, InputOption::VALUE_REQUIRED, 'Reverte a partir de um snapshot deste comando')
             ->addOption('correct-from', null, InputOption::VALUE_REQUIRED, 'Snapshot deste comando: anúncio sem automação acima de max(mínimo, preço do snapshot) volta para esse valor')
+            ->addOption('refloor-relinked', null, InputOption::VALUE_NONE, 'Piso dos produtos já revinculados = preço de hoje do anúncio ativo (com --dry-run só lista)')
             ->addOption('relink-closed', null, InputOption::VALUE_NONE, 'Revincula anúncio encerrado ao anúncio ativo do mesmo produto (com --dry-run só lista)')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Máximo de produtos', '200')
             ->addOption('backup-dir', null, InputOption::VALUE_REQUIRED, 'Pasta do snapshot (padrão: var/backups)');
@@ -106,6 +107,10 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             return Command::SUCCESS;
         }
 
+        if ($input->getOption('refloor-relinked')) {
+            $output->writeln(json_encode($this->pricing->refloorRelinked($company, $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            return Command::SUCCESS;
+        }
         if ($input->getOption('relink-closed')) {
             $output->writeln(json_encode($this->pricing->relinkClosed($company, $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return Command::SUCCESS;
