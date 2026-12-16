@@ -129,6 +129,28 @@ class MercadoLivrePricingAutomationService
 
         $path = '/pricing-automation/items/' . rawurlencode($itemId) . '/automation';
         $current = $this->client->requestApi('GET', $path, [], $company);
+        // Listing with automation still above the minimum for longer than the configured hours while the floor is
+        // active (auto-manage-price-fix-after-hours, default 24, 0 = off): the automation is removed and the price is
+        // fixed at the minimum (which is never below the floor).
+        $activeRule = MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null);
+        if ($floor && $activeRule !== null && $livePrice !== null) {
+            $fix = $this->stuckAboveMinimum($company, $productId, $livePrice, $minimum, $dryRun);
+            if ($fix === 'due') {
+                if ($dryRun) {
+                    return $result + ['status' => 'would_fix_price', 'new_price' => round($minimum, 2)];
+                }
+                $this->client->requestApi('DELETE', $path, [], $company);
+                $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, round($minimum, 2))], $company);
+                if (!is_array($response) || ($response['_request_failed'] ?? false)) {
+                    $error = 'price_fix_failed' . $this->lastErrorText();
+                    $this->remember($productId, 'failed', $error, $minimum, $maximum);
+                    return $result + ['status' => 'failed', 'error' => $error];
+                }
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', '', 'text', 'mercadolivre');
+                $this->remember($productId, 'price_fixed', 'automation_removed_after_hours', $minimum, $maximum);
+                return $result + ['status' => 'price_fixed', 'new_price' => round($minimum, 2)];
+            }
+        }
         if ($dryRun) {
             if (MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null) === null
                 && $this->pickItemRule($company, $itemId) === null) {
@@ -254,6 +276,28 @@ class MercadoLivrePricingAutomationService
         }
 
         return $summary;
+    }
+
+    /** Tracks since when an automated listing is above its minimum: 'due' when longer than the configured hours. */
+    private function stuckAboveMinimum(People $company, int $productId, float $livePrice, float $minimum, bool $dryRun): string
+    {
+        $hours = $this->configService->getConfig($company, 'auto-manage-price-fix-after-hours');
+        $hours = is_numeric(trim((string) $hours, '" ')) ? (float) trim((string) $hours, '" ') : 24.0;
+        $since = trim((string) ($this->extraDataService->getExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since') ?? ''));
+        if ($hours <= 0 || round($livePrice, 2) <= round($minimum, 2)) {
+            if ($since !== '' && !$dryRun) {
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', '', 'text', 'mercadolivre');
+            }
+            return 'ok';
+        }
+        if ($since === '') {
+            if (!$dryRun) {
+                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', date('c'), 'text', 'mercadolivre');
+            }
+            return 'waiting';
+        }
+
+        return MercadoLivrePricingAutomation::fixDue(strtotime($since) ?: time(), time(), $hours) ? 'due' : 'waiting';
     }
 
     private function pickItemRule(People $company, string $itemId): ?string

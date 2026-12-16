@@ -85,4 +85,11 @@ class MercadoLivrePricingAutomationTest extends TestCase
         self::assertNull(P::relinkTarget($closed, [['id' => 'MLB5', 'status' => 'closed', 'user_product_id' => 'UP1']], []));
         self::assertNull(P::relinkTarget($closed, [['id' => 'MLB6', 'status' => 'active', 'user_product_id' => 'UP9']], []));
     }
+
+    public function testFixDueAfterHours(): void
+    {
+        self::assertTrue(P::fixDue(1000, 1000 + 24 * 3600, 24));
+        self::assertFalse(P::fixDue(1000, 1000 + 23 * 3600, 24));
+        self::assertFalse(P::fixDue(1000, 1000 + 99 * 3600, 0));
+    }
 }

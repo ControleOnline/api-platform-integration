@@ -137,6 +137,12 @@ final class MercadoLivrePricingAutomation
         return $ids === [] ? ['price' => round($price, 2)] : ['variations' => $ids];
     }
 
+    /** True when the listing has been above its minimum for longer than $hours. */
+    public static function fixDue(int $since, int $now, float $hours): bool
+    {
+        return $hours > 0 && ($now - $since) >= $hours * 3600;
+    }
+
     /** Raise-only rule for listings without automation: true only when the minimum is above the current price. */
     public static function shouldRaise(float $currentPrice, float $minimum): bool
     {
