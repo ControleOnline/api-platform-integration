@@ -41,4 +41,13 @@ class MercadoLivrePricingAutomationTest extends TestCase
         self::assertNull(P::suggestedQuantity(['recommendation' => null]));
         self::assertNull(P::suggestedQuantity(['recommendation' => ['recommendation_type' => 'REPLENISH', 'suggested_quantity' => null]]));
     }
+
+    /** api-platform-products#48: the minimum never goes below the current listing price. */
+    public function testFloorRangeKeepsTheMinimumAtOrAboveTheCurrentPrice(): void
+    {
+        self::assertSame([100.0, 140.0], P::floorRange(85.0, 140.0, 100.0));
+        self::assertSame([120.0, 120.0], P::floorRange(120.0, 110.0, 100.0));
+        self::assertSame([100.0, 100.0], P::floorRange(80.0, 90.0, 100.0));
+        self::assertSame([80.0, 90.0], P::floorRange(80.0, 90.0, null));
+    }
 }
