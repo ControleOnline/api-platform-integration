@@ -25,6 +25,7 @@ use Symfony\Component\Lock\LockFactory;
  *   mercadolivre:nfe:emit --company=1 --pending                      todos os envios aguardando NF-e
  *   mercadolivre:nfe:emit --company=1 --faturador=<shipment id>      resumo da nota do Faturador do ML para esse envio
  *   mercadolivre:nfe:emit --company=1 --order=72765 --faturador=order  idem, pelo envio do pedido
+ *   ... --faturador=order --sync-issuer [--apply]                     completa endereço/telefone/razão social pelo emitente do Faturador
  */
 #[AsCommand(name: 'mercadolivre:nfe:emit', description: 'Emite a NF-e das vendas do Mercado Livre que aguardam nota e envia o XML ao envio (com --dry-run e --homologation).')]
 class MercadoLivreNfeEmitCommand extends DefaultCommand
@@ -53,6 +54,8 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Monta os dados da nota sem emitir')
             ->addOption('homologation', null, InputOption::VALUE_NONE, 'Emite no ambiente de homologação da SEFAZ (não envia ao ML)')
             ->addOption('force', null, InputOption::VALUE_NONE, 'Ignora a espera entre tentativas e o liga/desliga (só com --order)')
+            ->addOption('sync-issuer', null, InputOption::VALUE_NONE, 'Com --faturador: completa endereço, telefone e razão social da empresa com o emitente do Faturador (só com --apply grava)')
+            ->addOption('apply', null, InputOption::VALUE_NONE, 'Grava as mudanças do --sync-issuer')
             ->addOption('faturador', null, InputOption::VALUE_REQUIRED, 'Resumo da nota emitida pelo Faturador do ML para este envio (ou "order" com --order)');
     }
 
@@ -86,6 +89,10 @@ class MercadoLivreNfeEmitCommand extends DefaultCommand
                     $output->writeln('<error>Pedido sem envio do Mercado Livre.</error>');
                     return Command::FAILURE;
                 }
+            }
+            if ($input->getOption('sync-issuer')) {
+                $print($this->invoiceService->syncIssuer($company, $shipmentId, (bool) $input->getOption('apply')));
+                return Command::SUCCESS;
             }
             $print($this->invoiceService->inspectFaturador($company, $shipmentId));
             return Command::SUCCESS;
