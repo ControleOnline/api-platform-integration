@@ -63,6 +63,12 @@ final class MercadoLivrePricingAutomation
         return [round($minimum, 2), round(max($maximum, $minimum), 2)];
     }
 
+    /** Raise-only rule for listings without automation: true only when the minimum is above the current price. */
+    public static function shouldRaise(float $currentPrice, float $minimum): bool
+    {
+        return $currentPrice > 0 && round($minimum, 2) > round($currentPrice, 2);
+    }
+
     /** The stored range already matches the remote automation: nothing to send. */
     public static function isInSync(?array $automation, float $minimum, float $maximum): bool
     {
