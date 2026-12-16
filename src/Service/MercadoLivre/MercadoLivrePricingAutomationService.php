@@ -281,6 +281,7 @@ class MercadoLivrePricingAutomationService
             } else {
                 $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'id', $target, 'text', 'mercadolivre');
                 $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'relinked_from', $itemId . '@' . date('c'), 'text', 'mercadolivre');
+                $row['floor'] = $this->refloor($company, $productId, $target);
                 $linked[] = $target;
                 $summary['relinked']++;
             }
@@ -310,6 +311,57 @@ class MercadoLivrePricingAutomationService
         }
 
         return MercadoLivrePricingAutomation::fixDue(strtotime($since) ?: time(), time(), $hours) ? 'due' : 'waiting';
+    }
+
+    /**
+     * Floor of a relinked product = price of the active listing today (the closed listing price is not the price of
+     * the product today). Only products that have a floor.
+     */
+    private function refloor(People $company, int $productId, string $itemId): ?float
+    {
+        $price = $this->livePrice($company, $itemId);
+        if ($price === null || $price <= 0) {
+            return null;
+        }
+        $this->entityManager->getConnection()->executeStatement(
+            'UPDATE product SET price_floor = ?, price_floor_at = ? WHERE id = ? AND price_floor IS NOT NULL',
+            [number_format($price, 2, '.', ''), date('Y-m-d H:i:s'), $productId]
+        );
+
+        return $price;
+    }
+
+    /** Re-floors the products relinked before (extra data relinked_from) with the price of their listing today. */
+    /** @param array<int, float> $prices explicit floor per product (e.g. the listing price before the first push) */
+    public function refloorRelinked(People $company, bool $dryRun = true, array $prices = []): array
+    {
+        $out = ['products' => 0, 'dry_run' => $dryRun, 'results' => []];
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            "SELECT de.entity_id, p.price_floor FROM extra_data de INNER JOIN extra_fields ef ON ef.id = de.extra_fields_id
+               INNER JOIN product p ON p.id = de.entity_id
+              WHERE ef.context = ? AND ef.field_name = 'relinked_from' AND de.entity_name = 'Product' AND de.data_value <> '' AND p.company_id = ?",
+            [self::CONTEXT, (int) $company->getId()]
+        );
+        foreach ($rows as $row) {
+            $productId = (int) $row['entity_id'];
+            $itemId = $this->remoteItemId($productId);
+            $price = $itemId !== '' ? $this->livePrice($company, $itemId) : null;
+            if (isset($prices[$productId]) && $prices[$productId] > 0) {
+                $price = round((float) $prices[$productId], 2);
+                if (!$dryRun) {
+                    $this->entityManager->getConnection()->executeStatement(
+                        'UPDATE product SET price_floor = ?, price_floor_at = ? WHERE id = ? AND price_floor IS NOT NULL',
+                        [number_format($price, 2, '.', ''), date('Y-m-d H:i:s'), $productId]
+                    );
+                }
+            } elseif (!$dryRun && $itemId !== '') {
+                $price = $this->refloor($company, $productId, $itemId);
+            }
+            $out['products']++;
+            $out['results'][] = ['product_id' => $productId, 'item_id' => $itemId, 'previous_floor' => $row['price_floor'] !== null ? (float) $row['price_floor'] : null, 'floor' => $price];
+        }
+
+        return $out;
     }
 
     private function pickItemRule(People $company, string $itemId): ?string
