@@ -64,6 +64,7 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             ->addOption('snapshot', null, InputOption::VALUE_NONE, 'Grava o preço atual (ML) de cada anúncio com preço automático')
             ->addOption('restore', null, InputOption::VALUE_REQUIRED, 'Reverte a partir de um snapshot deste comando')
             ->addOption('correct-from', null, InputOption::VALUE_REQUIRED, 'Snapshot deste comando: anúncio sem automação acima de max(mínimo, preço do snapshot) volta para esse valor')
+            ->addOption('correct-to-floor', null, InputOption::VALUE_REQUIRED, 'Só estes produtos (ids por vírgula): anúncio sem automação acima de max(mínimo, piso gravado) volta para esse valor')
             ->addOption('refloor-relinked', null, InputOption::VALUE_NONE, 'Piso dos produtos já revinculados = preço de hoje do anúncio ativo (com --dry-run só lista)')
             ->addOption('floor-prices', null, InputOption::VALUE_REQUIRED, 'Com --refloor-relinked: piso explícito por produto (produto:preço,produto:preço)')
             ->addOption('relink-closed', null, InputOption::VALUE_NONE, 'Revincula anúncio encerrado ao anúncio ativo do mesmo produto (com --dry-run só lista)')
@@ -139,7 +140,11 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
             }
         }
 
-        $result = $this->pricing->syncCompany($company, null, max(1, (int) $input->getOption('limit')), $dryRun, $snapshotPrices);
+        $correctToFloor = null;
+        if (($ids = trim((string) $input->getOption('correct-to-floor'))) !== '') {
+            $correctToFloor = array_values(array_filter(array_map('intval', explode(',', $ids))));
+        }
+        $result = $this->pricing->syncCompany($company, null, max(1, (int) $input->getOption('limit')), $dryRun, $snapshotPrices, $correctToFloor);
         $rows = $result['results'];
         $raises = array_values(array_filter($rows, static fn(array $r): bool => (bool) ($r['raises_price'] ?? false)));
         // Floor violation: a minimum (or a corrected price) below the floor of the listing (snapshot price).
