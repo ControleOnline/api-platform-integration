@@ -17,10 +17,10 @@ final class TicketPushServiceTest extends TestCase
     {
         $_SERVER['TICKET_URL'] = 'https://manager.example.test/ticket/{id}';
         $connection = $this->createStub(Connection::class);
-        $connection->method('fetchFirstColumn')->willReturn([
-            json_encode(['pushTokens' => ['manager' => ['android' => ['deviceToken' => 'phone-1', 'peopleId' => '7']]]]),
-            json_encode(['pushTokens' => ['crm' => ['web' => ['deviceToken' => 'browser-1', 'peopleId' => '7']]]]),
-            json_encode(['pushTokens' => ['crm' => ['web' => ['deviceToken' => 'other', 'peopleId' => '8']]]]),
+        $connection->method('fetchAllAssociative')->willReturn([
+            ['id' => 1, 'device' => 'a', 'metadata' => json_encode(['pushTokens' => ['manager' => ['android' => ['deviceToken' => 'phone-1', 'peopleId' => '7']]]])],
+            ['id' => 2, 'device' => 'b', 'metadata' => json_encode(['pushTokens' => ['crm' => ['web' => ['deviceToken' => 'browser-1', 'peopleId' => '7']]]])],
+            ['id' => 3, 'device' => 'c', 'metadata' => json_encode(['pushTokens' => ['crm' => ['web' => ['deviceToken' => 'other', 'peopleId' => '8']]]])],
         ]);
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getConnection')->willReturn($connection);
@@ -41,5 +41,25 @@ final class TicketPushServiceTest extends TestCase
 
         self::assertSame(2, $sent);
         self::assertSame(['phone-1' => [], 'browser-1' => ['link' => 'https://manager.example.test/ticket/64', 'tag' => 'conversation-64']], $calls);
+    }
+
+    public function testDeliverReportsTheFcmAnswerPerTokenWithoutThrowing(): void
+    {
+        $em = $this->createStub(EntityManagerInterface::class);
+        $fcm = $this->createStub(FirebaseCloudMessagingService::class);
+        $fcm->method('sendNotificationToToken')->willReturnCallback(static function (string $token) {
+            if ($token === 'dead') {
+                throw new \RuntimeException('Requested entity was not found.');
+            }
+
+            return ['name' => 'projects/p/messages/1'];
+        });
+
+        $results = (new TicketPushService($em, $fcm))->deliver(['ok-token' => 'android', 'dead' => 'web'], 'T', 'B', ['event' => 'push.test']);
+
+        self::assertSame([true, false], array_column($results, 'ok'));
+        self::assertSame('projects/p/messages/1', $results[0]['response']);
+        self::assertStringContainsString('not found', $results[1]['error']);
+        self::assertSame(TicketPushService::tokenHash('dead'), $results[1]['tokenHash']);
     }
 }
