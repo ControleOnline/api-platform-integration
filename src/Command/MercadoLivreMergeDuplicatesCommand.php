@@ -91,7 +91,9 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
 
         $only = trim((string) $input->getOption('products'));
         $plan = $this->mergeService->plan($company, $only !== '' ? array_map('intval', explode(',', $only)) : null, (bool) $input->getOption('by-sku'));
-        if (!empty($plan['success']) && $input->getOption('skip-conflicts')) {
+        // With the ML prevailing (config mercado-livre-product-merge-prefer-ml, default on) conflicts do not block:
+        // open order items go to the main product and its stock is set to the ML balance after the merge.
+        if (!empty($plan['success']) && $input->getOption('skip-conflicts') && empty($plan['prefer_ml'])) {
             $plan['skipped_conflicts'] = [];
             $plan['groups'] = array_values(array_filter($plan['groups'], static function (array $group) use (&$plan): bool {
                 foreach ($group['duplicates'] as $duplicate) {
@@ -114,10 +116,11 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             }
             foreach ($plan['groups'] as $group) {
                 $output->writeln(sprintf(
-                    'Principal %d %s (%d pedidos) [%s] <- %s',
+                    'Principal %d %s (%d pedidos, %s vendas ML) [%s] <- %s',
                     $group['main']['product_id'],
                     $group['main']['product'],
                     $group['main']['orders'],
+                    $group['main']['ml_sales'] ?? '-',
                     implode(',', $group['main']['items']),
                     implode(', ', array_map(
                         static fn (array $d): string => sprintf('%d (%d pedidos, %d itens, %d estoques, %d em aberto%s) [%s]', $d['product_id'], $d['orders'], $d['order_items'], $d['stock_rows'], $d['open_orders'] ?? 0, !empty($d['conflict']) ? ', CONFLITO' : '', implode(',', $d['items'])),
@@ -131,7 +134,10 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             if (!empty($plan['skipped_conflicts'])) {
                 $output->writeln('Com conflito (fora): ' . implode(',', array_unique($plan['skipped_conflicts'])));
             }
-            $output->writeln('Totais: ' . json_encode($plan['totals']));
+            $output->writeln('Totais: ' . json_encode($plan['totals']) . ' ML prevalece: ' . (!empty($plan['prefer_ml']) ? 'sim' : 'não'));
+            if (!empty($plan['prefer_ml'])) {
+                $output->writeln('Estoque do ML nos principais (prévia): ' . json_encode($this->mergeService->syncMainStockFromMl($company, $plan, true)['rows'] ?? [], JSON_UNESCAPED_UNICODE));
+            }
             return Command::SUCCESS;
         }
 
@@ -141,6 +147,9 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             }
         }
         $result = $this->mergeService->merge($company, $plan);
+        if (!empty($result['success']) && !empty($plan['prefer_ml'])) {
+            $result['ml_stock'] = $this->mergeService->syncMainStockFromMl($company, $plan);
+        }
 
         return $this->print($output, $result, $json) ?: ($result['success'] ? Command::SUCCESS : Command::FAILURE);
     }

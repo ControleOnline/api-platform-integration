@@ -172,6 +172,51 @@ class MercadoLivreStockService
     }
 
     /**
+     * Writes the ML quantities only for the given products (e.g. the main products of a merge: the ML balance is the
+     * truth). Snapshot of the ERP quantities before, as a company file. Does not touch the last-load mark.
+     *
+     * @param list<int> $productIds
+     */
+    public function applyForProducts(People $company, array $productIds, bool $dryRun = false): array
+    {
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return ['success' => false, 'error' => 'missing_mapping'];
+        }
+        $rows = $this->buildRows($company, $mapping);
+        if (isset($rows['error'])) {
+            return ['success' => false, 'error' => $rows['error']];
+        }
+        $ids = array_map('intval', $productIds);
+        $rows = array_values(array_filter($rows, static fn (array $r): bool => in_array((int) $r['product_id'], $ids, true)));
+        $changes = array_map(static fn (array $r): array => [
+            'product_id' => $r['product_id'], 'item_id' => $r['item_id'], 'type' => $r['type'], 'erp_before' => $r['erp_quantity'], 'ml' => $r['ml_quantity'],
+        ], $rows);
+        if ($dryRun || $rows === []) {
+            return ['success' => true, 'dry_run' => $dryRun, 'rows' => $changes];
+        }
+        $snapshot = $this->fileService->addFile($company, (string) json_encode(['taken_at' => date('Y-m-d H:i:s'), 'rows' => $changes], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'import', 'ml-stock-merge-snapshot-' . date('YmdHis') . '.json', 'text', 'json');
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            foreach ($rows as $row) {
+                $connection->executeStatement(
+                    'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum, external_stock)
+                     VALUES (:inventory, :product, :quantity, 0, 0, 0, 0, 0, :external)
+                     ON DUPLICATE KEY UPDATE available = VALUES(available), external_stock = COALESCE(VALUES(external_stock), external_stock)',
+                    ['inventory' => $row['inventory_id'], 'product' => $row['product_id'], 'quantity' => $row['ml_quantity'], 'external' => $row['type'] === 'fulfillment' ? $row['ml_quantity'] : null]
+                );
+            }
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+
+        return ['success' => true, 'dry_run' => false, 'snapshot_file_id' => $snapshot->getId(), 'rows' => $changes];
+    }
+
+    /**
      * Stock move of one ML order (called on every import, webhook and reconciliation; idempotent): sets the
      * warehouse of each item by logistic type, takes the stock out once when the order is sold after the last
      * load, and puts it back in the same warehouse once when the order is cancelled or returned.
