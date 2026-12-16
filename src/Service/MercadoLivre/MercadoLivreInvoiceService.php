@@ -66,6 +66,67 @@ class MercadoLivreInvoiceService
         return $this->config($provider, self::CONFIG_ENABLED) === '1';
     }
 
+    /** @return list<int> Orders of the company waiting for the NF-e (or with an attempt in progress), last 20 days. */
+    private function pendingIds(People $provider, int $limit): array
+    {
+        return array_map('intval', $this->entityManager->getConnection()->fetchFirstColumn(
+            "SELECT o.id FROM orders o
+              WHERE o.provider_id = :provider AND o.app = :app AND o.order_date >= :since
+                AND other_informations IS NOT NULL AND JSON_VALID(other_informations)
+                AND (
+                  (JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreShipment.status')) = 'ready_to_ship'
+                   AND JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreShipment.substatus')) = 'invoice_pending'
+                   AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreInvoice.status')), '') NOT IN ('uploaded', 'external', 'faturador', 'cancelled'))
+                  OR JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreInvoice.status')) IN ('pending', 'authorized')
+                )
+              ORDER BY o.id ASC LIMIT " . max(1, $limit),
+            [
+                'provider' => $provider->getId(),
+                'app' => Order::APP_MERCADO_LIVRE,
+                'since' => (new \DateTimeImmutable('-20 days'))->format('Y-m-d H:i:s'),
+            ]
+        ));
+    }
+
+    /** Sales waiting for the NF-e, without buyer data (for the command). */
+    public function listPending(People $provider, int $limit = 30): array
+    {
+        $list = [];
+        foreach ($this->pendingIds($provider, $limit) as $id) {
+            $order = $this->entityManager->getRepository(Order::class)->find($id);
+            if (!$order instanceof Order) {
+                continue;
+            }
+            $shipment = self::orderJson($order, MercadoLivreShipmentSummary::ORDER_KEY);
+            $state = self::orderJson($order, self::STATE_KEY);
+            $list[] = ['order' => $id, 'shipment' => $shipment['id'] ?? null, 'logistic' => $shipment['logistic_type'] ?? null,
+                'substatus' => $shipment['substatus'] ?? null, 'nfe' => $state['status'] ?? null, 'message' => $state['message'] ?? null];
+        }
+
+        return $list;
+    }
+
+    /** Turns the automatic emission of the company on or off (config mercadolivre-nfe-auto-emit). */
+    public function setEnabled(People $provider, bool $enabled): bool
+    {
+        $config = $this->entityManager->getRepository(Config::class)->findOneBy(['people' => $provider, 'configKey' => self::CONFIG_ENABLED]);
+        if (!$config instanceof Config) {
+            $config = new Config();
+            $config->setConfigKey(self::CONFIG_ENABLED);
+            $config->setPeople($provider);
+            $config->setVisibility('private');
+            if ($this->configService) {
+                $config->setModule($this->configService->discoveryModule('integration', '$primary', 'link', 'Integracoes'));
+            }
+        }
+        $config->setConfigValue($enabled ? '1' : '0');
+        $this->entityManager->persist($config);
+        $this->entityManager->flush();
+        $this->logger?->info('NF-e automática ' . ($enabled ? 'ligada' : 'desligada') . ' pelo comando', ['company' => $provider->getId()]);
+
+        return $this->isEnabled($provider);
+    }
+
     /** Called after an order (webhook or reconciliation) is synced. Never throws. */
     public function onOrderSynced(Order $order, People $provider): void
     {
@@ -98,24 +159,7 @@ class MercadoLivreInvoiceService
             return ['processed' => 0, 'results' => [], 'skipped' => $this->emission ? 'disabled' : 'accounting_unavailable'];
         }
 
-        $ids = $this->entityManager->getConnection()->fetchFirstColumn(
-            "SELECT o.id FROM orders o
-              WHERE o.provider_id = :provider AND o.app = :app AND o.order_date >= :since
-                AND other_informations IS NOT NULL AND JSON_VALID(other_informations)
-                AND (
-                  (JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreShipment.status')) = 'ready_to_ship'
-                   AND JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreShipment.substatus')) = 'invoice_pending'
-                   AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreInvoice.status')), '') NOT IN ('uploaded', 'external', 'faturador', 'cancelled'))
-                  OR JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreInvoice.status')) IN ('pending', 'authorized')
-                )
-              ORDER BY o.id ASC LIMIT " . max(1, $limit),
-            [
-                'provider' => $provider->getId(),
-                'app' => Order::APP_MERCADO_LIVRE,
-                'since' => (new \DateTimeImmutable('-20 days'))->format('Y-m-d H:i:s'),
-            ]
-        );
-
+        $ids = $this->pendingIds($provider, $limit);
         $results = [];
         $seenShipments = [];
         foreach ($ids as $id) {
