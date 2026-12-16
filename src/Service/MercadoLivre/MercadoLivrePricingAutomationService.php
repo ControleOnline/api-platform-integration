@@ -20,6 +20,8 @@ class MercadoLivrePricingAutomationService
 {
     private const CONTEXT = 'MercadoLivre';
     private const ACCESS_TOKEN_CONFIG = 'mercado-livre-access-token';
+    /** Company switch of the price part of the auto management (api-platform-products#41); default on. */
+    public const PRICE_ENABLED_CONFIG = 'auto-manage-price-enabled';
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -39,6 +41,10 @@ class MercadoLivrePricingAutomationService
         $summary = ['pushed' => 0, 'unchanged' => 0, 'failed' => 0, 'skipped' => 0, 'results' => []];
         if (trim((string) ($this->configService->getConfig($company, self::ACCESS_TOKEN_CONFIG) ?? '')) === '') {
             $summary['skipped_reason'] = 'not_connected';
+            return $summary;
+        }
+        if (!self::priceEnabled($this->configService->getConfig($company, self::PRICE_ENABLED_CONFIG))) {
+            $summary['skipped_reason'] = 'price_disabled';
             return $summary;
         }
 
@@ -152,5 +158,16 @@ class MercadoLivrePricingAutomationService
         foreach ($values as $field => $value) {
             $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, $field, $value, 'text', 'mercadolivre');
         }
+    }
+
+    /** Missing or empty = on; 0, false, off or no = off. */
+    public static function priceEnabled(mixed $value): bool
+    {
+        if ($value === null) {
+            return true;
+        }
+        $value = strtolower(trim((string) (is_bool($value) ? ($value ? '1' : '0') : $value), "\" \t\n"));
+
+        return $value === '' || !in_array($value, ['0', 'false', 'off', 'no'], true);
     }
 }
