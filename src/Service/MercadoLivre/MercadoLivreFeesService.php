@@ -237,10 +237,11 @@ class MercadoLivreFeesService
         ];
         $this->writeConfig($company, MercadoLivreFees::CONFIG_FEES, $this->fitConfig($snapshot, ['category_names']));
 
+        $observedByProduct = $this->observedByProduct($company);
         $byProduct = [];
         foreach ($links as $link) {
             if (isset($itemRows[$link['item_id']])) {
-                $row = $itemRows[$link['item_id']];
+                $row = MercadoLivreFees::applyObserved($itemRows[$link['item_id']], $observedByProduct[(int) $link['product_id']] ?? null);
                 unset($row['status']);
                 $byProduct[(string) $link['product_id']][$link['item_id']] = $row;
             }
@@ -355,8 +356,10 @@ class MercadoLivreFeesService
             $isFlexOnly = ($item['logistic_type'] ?? null) === 'self_service';
             if ($isFlexOnly) {
                 [$shipping, $shippingSource] = [MercadoLivreFees::flexCostFor($flex), 'flex_own'];
+            } elseif (isset($item['shipping_cost'])) {
+                [$shipping, $shippingSource] = [(float) $item['shipping_cost'], (string) ($item['shipping_source'] ?? 'mercadolivre')];
             } elseif (!empty($item['free_shipping'])) {
-                [$shipping, $shippingSource] = [isset($item['shipping_cost']) ? (float) $item['shipping_cost'] : null, 'mercadolivre'];
+                [$shipping, $shippingSource] = [null, 'mercadolivre'];
             } else {
                 [$shipping, $shippingSource] = [0.0, 'buyer'];
             }
@@ -476,6 +479,75 @@ class MercadoLivreFeesService
      * Effective rate of the imported sales (last 90 days, canceled excluded), by logistic type: ML/MP fees,
      * seller paid shipping and retained taxes as a share of the sales value, plus the own Flex delivery cost.
      */
+    /**
+     * Fees and seller shipping booked on the sales of each product in the last days, only orders with a single
+     * product (the bill of a mixed order cannot be split by product). Merged duplicates count for the main product.
+     *
+     * @return array<int, array{orders: int, units: float, revenue: float, fees: float, shipping: float}>
+     */
+    private function observedByProduct(People $company): array
+    {
+        $since = date('Y-m-d', strtotime('-' . self::OBSERVED_DAYS . ' days'));
+        try {
+            $rows = $this->connection()->fetchAllAssociative(
+                "SELECT single.product_id, single.order_id, single.units, single.revenue, c.name AS category, SUM(i.price) AS amount
+                   FROM (
+                        SELECT o.id AS order_id, MIN(COALESCE(mp.id, op.product_id)) AS product_id, SUM(op.quantity) AS units, o.price AS revenue
+                          FROM orders o
+                          JOIN status s ON s.id = o.status_id
+                          JOIN order_product op ON op.order_id = o.id AND op.order_product_id IS NULL
+                          LEFT JOIN extra_data mi ON mi.entity_name = 'Product' AND mi.entity_id = op.product_id
+                               AND mi.extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :merged)
+                          LEFT JOIN product mp ON mp.id = mi.data_value
+                         WHERE o.provider_id = :company AND o.app = 'MercadoLivre' AND o.order_type = 'sale'
+                           AND s.real_status <> 'canceled' AND o.order_date >= :since
+                         GROUP BY o.id, o.price
+                        HAVING COUNT(DISTINCT COALESCE(mp.id, op.product_id)) = 1
+                   ) single
+                   JOIN order_invoice oi ON oi.order_id = single.order_id
+                   JOIN invoice i ON i.id = oi.invoice_id
+                   JOIN category c ON c.id = i.category_id AND c.name IN (:categories)
+                  GROUP BY single.product_id, single.order_id, single.units, single.revenue, c.name",
+                [
+                    'company' => (int) $company->getId(),
+                    'since' => $since,
+                    'context' => self::CONTEXT,
+                    'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO,
+                    'categories' => array_merge(self::FEE_CATEGORIES, self::SHIPPING_CATEGORIES),
+                ],
+                ['categories' => ArrayParameterType::STRING]
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $orders = [];
+        foreach ($rows as $row) {
+            $orderId = (int) $row['order_id'];
+            $orders[$orderId] ??= ['product_id' => (int) $row['product_id'], 'units' => (float) $row['units'], 'revenue' => (float) $row['revenue'], 'fees' => 0.0, 'shipping' => 0.0];
+            if (in_array((string) $row['category'], self::SHIPPING_CATEGORIES, true)) {
+                $orders[$orderId]['shipping'] += abs((float) $row['amount']);
+            } else {
+                $orders[$orderId]['fees'] += abs((float) $row['amount']);
+            }
+        }
+        $products = [];
+        foreach ($orders as $order) {
+            if ($order['units'] <= 0 || $order['revenue'] <= 0) {
+                continue;
+            }
+            $id = $order['product_id'];
+            $products[$id] ??= ['orders' => 0, 'units' => 0.0, 'revenue' => 0.0, 'fees' => 0.0, 'shipping' => 0.0];
+            $products[$id]['orders']++;
+            $products[$id]['units'] += $order['units'];
+            $products[$id]['revenue'] += $order['revenue'];
+            $products[$id]['fees'] += $order['fees'];
+            $products[$id]['shipping'] += $order['shipping'];
+        }
+
+        return $products;
+    }
+
     private function observed(People $company, array $flex): array
     {
         $since = date('Y-m-d', strtotime('-' . self::OBSERVED_DAYS . ' days'));
