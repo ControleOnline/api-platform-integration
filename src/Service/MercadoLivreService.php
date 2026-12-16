@@ -67,6 +67,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?TokenStorageInterface $tokenStorage = null,
         private readonly ?MercadoLivre\MercadoLivreStockService $stockService = null,
         private readonly ?MercadoLivre\MercadoLivreProductMergeService $productMerge = null,
+        private readonly ?MercadoLivre\MercadoLivreInvoiceService $invoiceService = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -1725,6 +1726,9 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         // Sale takes the stock out of the warehouse of its logistic type (Full or own), once (#175).
         $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
 
+        // Automatic sale NF-e when the shipment waits for it (#148). Off unless enabled for the company; never throws.
+        $this->invoiceService?->onOrderSynced($order, $provider);
+
         return $order;
     }
 
@@ -1771,6 +1775,9 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
         // Sale takes the stock out of the warehouse of its logistic type (Full or own), once (#175).
         $this->stockService?->applyOrderStock($order, self::readOrderShipment($order));
+
+        // Automatic sale NF-e when the shipment waits for it (#148). Off unless enabled for the company; never throws.
+        $this->invoiceService?->onOrderSynced($order, $provider);
 
         return $order;
     }
