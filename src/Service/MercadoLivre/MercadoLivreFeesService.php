@@ -72,11 +72,19 @@ class MercadoLivreFeesService
 
         $links = $this->linkedListings($company);
         $items = [];
-        foreach (array_chunk(array_values(array_unique(array_column($links, 'item_id'))), self::MULTIGET_SIZE) as $chunk) {
+        $pending = array_chunk(array_values(array_unique(array_column($links, 'item_id'))), self::MULTIGET_SIZE);
+        while ($pending !== [] && time() < $deadline) {
+            $chunk = array_shift($pending);
             $response = $this->client->requestApi('GET', '/items?ids=' . implode(',', array_map('rawurlencode', $chunk))
                 . '&attributes=id,site_id,status,price,category_id,listing_type_id,shipping,currency_id', [], $company);
             if (!is_array($response)) {
-                $errors[] = 'items_request_failed';
+                // One bad id (deleted or from another account) fails the whole multiget: split until it is isolated.
+                if (count($chunk) > 1) {
+                    $half = (int) ceil(count($chunk) / 2);
+                    array_unshift($pending, array_slice($chunk, 0, $half), array_slice($chunk, $half));
+                } else {
+                    $errors[] = 'item_request_failed:' . $chunk[0];
+                }
                 continue;
             }
             foreach ($response as $entry) {
