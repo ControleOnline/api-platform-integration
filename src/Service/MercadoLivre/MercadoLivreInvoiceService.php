@@ -8,6 +8,8 @@ use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderInvoiceTax;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Phone;
+use ControleOnline\Entity\Country;
+use ControleOnline\Entity\State;
 use ControleOnline\Service\AddressService;
 use ControleOnline\Service\ConfigService;
 use ControleOnline\Service\Client\MercadoLivreClient;
@@ -600,7 +602,9 @@ class MercadoLivreInvoiceService
                 return ['status' => 'error', 'message' => 'Serviço de endereços indisponível.', 'plan' => $plan];
             }
             $a = $plan['address'];
-            $created = $this->addressService->discoveryAddress($a['zip_code'], $a['number'], $a['street'], $a['district'], $a['city'], $a['state'], 'BR', $provider, $a['complement'], null, null, 'Fiscal');
+            $country = $this->brazil($plan);
+            $this->ensureState($country, (string) $a['state'], $plan);
+            $created = $this->addressService->discoveryAddress($a['zip_code'], $a['number'], $a['street'], $a['district'], $a['city'], $a['state'], $country->getCountrycode(), $provider, $a['complement'], null, null, 'Fiscal');
             $plan['address']['id'] = $created->getId();
         }
         if (isset($plan['phone']['phone'])) {
@@ -629,6 +633,54 @@ class MercadoLivreInvoiceService
         $this->logger?->info('NF-e ML: dados do emitente completados pelo Faturador', ['company' => $provider->getId(), 'fields' => array_keys($plan)]);
 
         return ['status' => 'applied', 'plan' => $plan];
+    }
+
+    /** Brazil in the country table of the tenant (by code BR/BRA or name); created when the table lacks it. */
+    private function brazil(array &$plan): Country
+    {
+        $repository = $this->entityManager->getRepository(Country::class);
+        foreach ([['countrycode' => 'BR'], ['countrycode' => 'BRA'], ['countryname' => 'Brasil'], ['countryname' => 'Brazil']] as $criteria) {
+            $country = $repository->findOneBy($criteria);
+            if ($country instanceof Country) {
+                return $country;
+            }
+        }
+        $country = new Country();
+        $country->setCountrycode('BR');
+        $country->setCountryname('Brasil');
+        $country->setCurrencycode('BRL');
+        $country->setIsonumeric('076');
+        $this->entityManager->persist($country);
+        $this->entityManager->flush();
+        $plan['created'][] = 'country BR';
+
+        return $country;
+    }
+
+    private const UF = [
+        'AC' => [12, 'Acre'], 'AL' => [27, 'Alagoas'], 'AP' => [16, 'Amapá'], 'AM' => [13, 'Amazonas'], 'BA' => [29, 'Bahia'],
+        'CE' => [23, 'Ceará'], 'DF' => [53, 'Distrito Federal'], 'ES' => [32, 'Espírito Santo'], 'GO' => [52, 'Goiás'],
+        'MA' => [21, 'Maranhão'], 'MT' => [51, 'Mato Grosso'], 'MS' => [50, 'Mato Grosso do Sul'], 'MG' => [31, 'Minas Gerais'],
+        'PA' => [15, 'Pará'], 'PB' => [25, 'Paraíba'], 'PR' => [41, 'Paraná'], 'PE' => [26, 'Pernambuco'], 'PI' => [22, 'Piauí'],
+        'RJ' => [33, 'Rio de Janeiro'], 'RN' => [24, 'Rio Grande do Norte'], 'RS' => [43, 'Rio Grande do Sul'], 'RO' => [11, 'Rondônia'],
+        'RR' => [14, 'Roraima'], 'SC' => [42, 'Santa Catarina'], 'SP' => [35, 'São Paulo'], 'SE' => [28, 'Sergipe'], 'TO' => [17, 'Tocantins'],
+    ];
+
+    /** The state of the issuer, created with its name and IBGE code when missing (discoveryState needs the name to create). */
+    private function ensureState(Country $country, string $uf, array &$plan): void
+    {
+        $uf = strtoupper(trim($uf));
+        if (!isset(self::UF[$uf]) || $this->entityManager->getRepository(State::class)->findOneBy(['country' => $country, 'uf' => $uf]) instanceof State) {
+            return;
+        }
+        $state = new State();
+        $state->setState(self::UF[$uf][1]);
+        $state->setIbge(self::UF[$uf][0]);
+        $state->setUf($uf);
+        $state->setCountry($country);
+        $this->entityManager->persist($state);
+        $this->entityManager->flush();
+        $plan['created'][] = 'state ' . $uf;
     }
 
     public function shipmentId(Order $order): string
