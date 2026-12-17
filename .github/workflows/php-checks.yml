@@ -45,3 +45,8 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePurchaseMatcherTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreInvoiceDataTest.php
+      - name: Marketplace client links (SQLite)
+        run: |
+          set -e
+          composer require --dev --no-interaction --no-progress doctrine/orm:^3.2 >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MarketplaceClientLinkServiceTest.php

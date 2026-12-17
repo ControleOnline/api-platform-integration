@@ -1706,6 +1706,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $order->setProvider($provider);
         $order->setClient($this->resolveBuyer($payload));
         $order->setPayer($order->getClient());
+        $this->linkBuyer($provider, $order->getClient());
         $order->setApp(Order::APP_MERCADO_LIVRE);
         $order->setOrderType(Order::ORDER_TYPE_SALE);
         $order->setExternalCode($remoteId);
@@ -2281,6 +2282,26 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $name,
             'F',
         );
+    }
+
+    /**
+     * The Clientes screen lists the people linked to the company as "client" (#357). Never blocks the order:
+     * marketplace:clients:link creates a link that is missing.
+     */
+    private function linkBuyer(People $provider, People $client): void
+    {
+        if ($client === $provider) {
+            return;
+        }
+        try {
+            $this->peopleService->discoveryLink($provider, $client, 'client');
+        } catch (\Throwable $exception) {
+            self::$logger?->warning('Mercado Livre buyer was not linked as a client', [
+                'provider_id' => $provider->getId(),
+                'client_id' => $client->getId(),
+                'error' => $exception->getMessage(),
+            ]);
+        }
     }
 
     private function resolveOrderStatus(string $remoteStatus, array $shipment = [], array $tags = []): \ControleOnline\Entity\Status
