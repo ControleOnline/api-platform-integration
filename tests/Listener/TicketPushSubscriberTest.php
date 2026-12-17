@@ -73,7 +73,7 @@ final class TicketPushSubscriberTest extends TestCase
         $company = $this->people(1);
         $author = $this->people(50);
         $responder = $this->people(20);
-        $subscriber = $this->subscriber(responders: [$responder], admins: [], customerSide: true);
+        $subscriber = $this->subscriber(responders: [$responder], admins: [$this->people(7)], customerSide: true);
         $task = $this->task(903, 'support', $company, $author, $author);
         $subscriber->onEntityChanged(new EntityChangedEvent($task, EntityChangedEvent::POST_PERSIST));
 
@@ -97,7 +97,7 @@ final class TicketPushSubscriberTest extends TestCase
         $subscriber->onEntityChanged(new EntityChangedEvent($otherMessage, EntityChangedEvent::POST_PERSIST));
 
         self::assertCount(2, $this->sent);
-        self::assertSame([20], $this->sent[1]->peopleIds);
+        self::assertSame([20, 7], $this->sent[1]->peopleIds, 'no responsible: the company admins hear of the reply too');
     }
 
     public function testNewContactAndItsCustomerMessagesReachSupportAndAdmins(): void
