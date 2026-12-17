@@ -10,6 +10,15 @@ permissions:
 jobs:
   lint-and-unit:
     runs-on: ubuntu-latest
+    services:
+      database:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: merge_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest" --health-interval=5s --health-timeout=5s --health-retries=30
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -50,3 +59,12 @@ jobs:
           set -e
           composer require --dev --no-interaction --no-progress doctrine/orm:^3.2 >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MarketplaceClientLinkServiceTest.php
+      - name: Mercado Livre client merge (MySQL)
+        env:
+          CLIENT_MERGE_TEST_HOST: 127.0.0.1
+          CLIENT_MERGE_TEST_USER: root
+          CLIENT_MERGE_TEST_PASSWORD: test
+          CLIENT_MERGE_TEST_DATABASE: merge_test
+        run: |
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MercadoLivreOrderBuyerReaderTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MercadoLivreClientMergeServiceTest.php
