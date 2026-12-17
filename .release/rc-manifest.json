@@ -1,15 +1,18 @@
 {
-  "version": "1.0.85",
+  "version": "1.0.86",
   "rc": 1,
-  "branch": "rc/1.0.85-rc.1",
-  "baseMaster": "136e16d841a7f4231023912de673e9beb3b504bf",
-  "baseTag": "v1.0.84",
+  "branch": "rc/1.0.86-rc.1",
+  "baseMaster": "564ad56e3d49dd58a2df3a3aa77e0d3870ba563d",
+  "baseTag": "v1.0.85",
   "tasks": [
-    350
+    357
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "36c4b0a790a82961806218c6bf3ecb2c9135bbb3"
+    "ControleOnline/api-platform-integration": "1f73e4a63123973712d7212bd73f902dac7a77af"
+  },
+  "validation": {
+    "rc1": "Vínculo de cliente para os compradores do marketplace e comando marketplace:clients:link."
   }
 }
