@@ -71,13 +71,13 @@ final class MercadoLivreServiceTest extends TestCase
         );
     }
 
-    private function createService(?MercadoLivreClient $client = null, ?ConfigService $configService = null): MercadoLivreService
+    private function createService(?MercadoLivreClient $client = null, ?ConfigService $configService = null, ?PeopleService $peopleService = null): MercadoLivreService
     {
         $entityManager = $this->createStub(EntityManagerInterface::class);
         $configService = $configService ?? $this->createStub(ConfigService::class);
         $extraDataService = $this->createStub(ExtraDataService::class);
         $fileService = $this->createStub(FileService::class);
-        $peopleService = $this->createStub(PeopleService::class);
+        $peopleService ??= $this->createStub(PeopleService::class);
         $peopleRoleService = $this->createStub(PeopleRoleService::class);
         $statusService = $this->createStub(StatusService::class);
 
@@ -94,6 +94,36 @@ final class MercadoLivreServiceTest extends TestCase
             $peopleRoleService,
             $statusService,
             $loggerService,
+        );
+    }
+
+    /** #357: the buyer of an imported order shows up in Clientes. */
+    public function testBuyerIsLinkedToTheSellerAsClient(): void
+    {
+        $provider = new class extends People {
+        };
+        $buyer = new class extends People {
+        };
+        $people = $this->createMock(PeopleService::class);
+        $people->expects(self::once())->method('discoveryLink')->with($provider, $buyer, 'client');
+
+        $link = new ReflectionMethod(MercadoLivreService::class, 'linkBuyer');
+        $service = $this->createService(null, null, $people);
+        $link->invoke($service, $provider, $buyer);
+        $link->invoke($service, $provider, $provider);
+    }
+
+    public function testBuyerLinkFailureDoesNotBlockTheOrder(): void
+    {
+        $people = $this->createMock(PeopleService::class);
+        $people->expects(self::once())->method('discoveryLink')->willThrowException(new \RuntimeException('denied'));
+
+        (new ReflectionMethod(MercadoLivreService::class, 'linkBuyer'))->invoke(
+            $this->createService(null, null, $people),
+            new class extends People {
+            },
+            new class extends People {
+            }
         );
     }
 
