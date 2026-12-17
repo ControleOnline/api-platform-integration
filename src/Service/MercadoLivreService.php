@@ -70,6 +70,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?Picking\ProductBarcodeService $productBarcodes = null,
         private readonly ?MercadoLivre\MercadoLivreInvoiceService $invoiceService = null,
         private readonly ?MercadoLivre\MercadoLivreLabelCacheService $labelCache = null,
+        private readonly ?MercadoLivre\MercadoLivreBuyerRegistry $buyerRegistry = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -2266,7 +2267,26 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return $variations;
     }
 
+    /**
+     * One person per buyer (#361): by document or e-mail, then by the buyer id of Mercado Livre, which the person
+     * keeps from then on. Orders usually come without document and e-mail.
+     */
     private function resolveBuyer(array $payload): People
+    {
+        $buyerId = trim((string) (is_array($payload['buyer'] ?? null) ? ($payload['buyer']['id'] ?? '') : ''));
+        if ($buyerId === '' || $buyerId === '0' || $this->buyerRegistry === null) {
+            return $this->discoverBuyer($payload, '');
+        }
+
+        return $this->buyerRegistry->exclusively($buyerId, function () use ($payload, $buyerId): People {
+            $person = $this->discoverBuyer($payload, $buyerId);
+            $this->buyerRegistry->remember((int) $person->getId(), $buyerId);
+
+            return $person;
+        });
+    }
+
+    private function discoverBuyer(array $payload, string $buyerId): People
     {
         $buyer = is_array($payload['buyer'] ?? null) ? $payload['buyer'] : [];
         $document = preg_replace('/\D+/', '', (string) ($buyer['billing_info']['doc_number'] ?? ''));
@@ -2274,6 +2294,23 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $nickname = trim((string) ($buyer['nickname'] ?? ''));
         $name = trim((string) (($buyer['first_name'] ?? '') . ' ' . ($buyer['last_name'] ?? '')));
         $name = $name !== '' ? $name : ($nickname !== '' ? $nickname : 'Cliente Mercado Livre');
+
+        $known = $buyerId !== ''
+            && !($document !== '' && $this->peopleService->getDocument($document)?->getPeople())
+            && !($email !== '' && $this->peopleService->getEmail($email)?->getPeople())
+            ? $this->buyerRegistry?->find($buyerId) : null;
+        $person = $known !== null ? $this->entityManager->find(People::class, $known) : null;
+        if ($person instanceof People) {
+            // Another document of the same person stays as it is: only an empty registration is completed.
+            if ($document !== '' && count($person->getDocument()) === 0) {
+                $this->peopleService->addDocument($person, $document);
+            }
+            if ($email !== '') {
+                $this->peopleService->addEmail($person, $email);
+            }
+
+            return $person;
+        }
 
         return $this->peopleService->discoveryPeople(
             $document !== '' ? $document : null,
