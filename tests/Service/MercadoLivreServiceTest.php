@@ -97,6 +97,85 @@ final class MercadoLivreServiceTest extends TestCase
         );
     }
 
+    /** #361: orders without document and e-mail reuse the person that holds the buyer id. */
+    public function testBuyerWithoutDocumentIsReusedByTheBuyerId(): void
+    {
+        $person = new People();
+        $people = $this->createMock(PeopleService::class);
+        $people->expects(self::never())->method('discoveryPeople');
+        $registry = $this->buyerRegistry();
+        $registry->expects(self::once())->method('find')->with('987')->willReturn(10);
+
+        self::assertSame($person, $this->resolveBuyer($people, $registry, ['id' => 987, 'nickname' => 'TEST'], $person));
+    }
+
+    public function testNewBuyerIsCreatedAndKeepsTheBuyerId(): void
+    {
+        $person = new class extends People {
+            public function getId()
+            {
+                return 11;
+            }
+        };
+        $people = $this->createMock(PeopleService::class);
+        $people->expects(self::once())->method('discoveryPeople')->with(null, null, [], 'TEST', 'F')->willReturn($person);
+        $registry = $this->buyerRegistry();
+        $registry->method('find')->willReturn(null);
+        $registry->expects(self::once())->method('remember')->with(11, '987');
+
+        self::assertSame($person, $this->resolveBuyer($people, $registry, ['id' => 987, 'nickname' => 'TEST'], null));
+    }
+
+    public function testBuyerFoundByDocumentWinsAndReceivesTheBuyerId(): void
+    {
+        $person = new class extends People {
+            public function getId()
+            {
+                return 12;
+            }
+        };
+        $document = $this->createStub(\ControleOnline\Entity\Document::class);
+        $document->method('getPeople')->willReturn($person);
+        $people = $this->createMock(PeopleService::class);
+        $people->method('getDocument')->willReturn($document);
+        $people->expects(self::once())->method('discoveryPeople')->willReturn($person);
+        $registry = $this->buyerRegistry();
+        $registry->expects(self::never())->method('find');
+        $registry->expects(self::once())->method('remember')->with(12, '987');
+
+        self::assertSame($person, $this->resolveBuyer($people, $registry, ['id' => 987, 'billing_info' => ['doc_number' => '123.456.789-09']], null));
+    }
+
+    private function buyerRegistry(): \PHPUnit\Framework\MockObject\MockObject&\ControleOnline\Service\MercadoLivre\MercadoLivreBuyerRegistry
+    {
+        $registry = $this->createMock(\ControleOnline\Service\MercadoLivre\MercadoLivreBuyerRegistry::class);
+        $registry->expects(self::once())->method('exclusively')->willReturnCallback(static fn (string $buyerId, callable $fn): mixed => $fn());
+
+        return $registry;
+    }
+
+    private function resolveBuyer(PeopleService $people, object $registry, array $buyer, ?People $stored): People
+    {
+        $manager = $this->createStub(EntityManagerInterface::class);
+        $manager->method('find')->willReturn($stored);
+        $logger = $this->createStub(LoggerService::class);
+        $logger->method('getLogger')->willReturn(new NullLogger());
+        $service = new MercadoLivreService(
+            $manager,
+            $this->createStub(MercadoLivreClient::class),
+            $this->createStub(ConfigService::class),
+            $this->createStub(ExtraDataService::class),
+            $this->createStub(FileService::class),
+            $people,
+            $this->createStub(PeopleRoleService::class),
+            $this->createStub(StatusService::class),
+            $logger,
+            buyerRegistry: $registry,
+        );
+
+        return (new ReflectionMethod(MercadoLivreService::class, 'resolveBuyer'))->invoke($service, ['buyer' => $buyer]);
+    }
+
     /** #357: the buyer of an imported order shows up in Clientes. */
     public function testBuyerIsLinkedToTheSellerAsClient(): void
     {
