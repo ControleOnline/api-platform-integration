@@ -100,6 +100,66 @@ final class TicketPushSubscriberTest extends TestCase
         self::assertSame([20], $this->sent[1]->peopleIds);
     }
 
+    public function testNewContactAndItsCustomerMessagesReachSupportAndAdmins(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(905, 'ia', $company, $client, $client);
+
+        $subscriber->onEntityChanged(new EntityChangedEvent($task, EntityChangedEvent::POST_PERSIST));
+        self::assertSame('Novo contato', $this->sent[0]->title);
+        self::assertSame([20, 7], $this->sent[0]->peopleIds);
+
+        // The first message does not repeat the warning; a later one (after the window) or another contact does.
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+        self::assertCount(1, $this->sent);
+
+        $other = $this->task(906, 'triage', $company, $client, $client);
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($other, $client, 'Quero um orçamento'), EntityChangedEvent::POST_PERSIST));
+        self::assertCount(2, $this->sent);
+        self::assertSame([20, 7], $this->sent[1]->peopleIds);
+        self::assertSame('Quero um orçamento', $this->sent[1]->body);
+    }
+
+    public function testContactRepliesFromTheCompanyAndTheInternalAiChatDoNotPush(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(907, 'ia', $company, $client, $client);
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $this->people(7), 'Resposta'), EntityChangedEvent::POST_PERSIST));
+
+        $internal = $this->task(908, 'ia', $company, $this->people(7), $this->people(7), null, ['channel' => 'mcp']);
+        $subscriber->onEntityChanged(new EntityChangedEvent($internal, EntityChangedEvent::POST_PERSIST));
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($internal, $this->people(7), 'Oi IA'), EntityChangedEvent::POST_PERSIST));
+
+        self::assertSame([], $this->sent);
+    }
+
+    public function testContactWithAResponsibleWarnsOnlyThem(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(909, 'ia', $company, $client, $client, $this->people(26));
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+
+        self::assertSame([[26]], array_map(static fn($m) => $m->peopleIds, $this->sent));
+    }
+
+    private function message(Task $task, People $author, string $body): TaskInteration
+    {
+        $message = $this->createStub(TaskInteration::class);
+        $message->method('getTask')->willReturn($task);
+        $message->method('getType')->willReturn('comment');
+        $message->method('getRegisteredBy')->willReturn($author);
+        $message->method('getVisibility')->willReturn('public');
+        $message->method('getBody')->willReturn($body);
+
+        return $message;
+    }
+
     private function subscriber(array $responders, array $admins, bool $customerSide = false): TicketPushSubscriber
     {
         $this->sent = [];
@@ -136,7 +196,7 @@ final class TicketPushSubscriberTest extends TestCase
         return $people;
     }
 
-    private function task(int $id, string $type, People $provider, People $registeredBy, ?People $client, ?People $taskFor = null): Task
+    private function task(int $id, string $type, People $provider, People $registeredBy, ?People $client, ?People $taskFor = null, array $announce = []): Task
     {
         $task = $this->createStub(Task::class);
         $task->method('getId')->willReturn($id);
@@ -146,6 +206,7 @@ final class TicketPushSubscriberTest extends TestCase
         $task->method('getClient')->willReturn($client);
         $task->method('getTaskFor')->willReturn($taskFor);
         $task->method('getName')->willReturn('Empresa: ajuda');
+        $task->method('getAnnounce')->willReturnCallback(static fn(bool $decode = false) => $decode ? $announce : (string) json_encode($announce));
 
         return $task;
     }
