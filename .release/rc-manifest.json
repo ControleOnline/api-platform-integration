@@ -1,18 +1,18 @@
 {
-  "version": "1.0.87",
+  "version": "1.0.88",
   "rc": 1,
-  "branch": "rc/1.0.87-rc.1",
-  "baseMaster": "1cae0a2b1d0c0de554bfc7c0cbd62de334014592",
-  "baseTag": "v1.0.86",
+  "branch": "rc/1.0.88-rc.1",
+  "baseMaster": "58c21f5a524d6bbaf1a22c6c2bc2965eba6397d0",
+  "baseTag": "v1.0.87",
   "tasks": [
-    361
+    365
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "e9b2a585fa37d85072e64469fddf2b4f9a969d3c"
+    "ControleOnline/api-platform-integration": "0db44479c5cd5f5c96c34ad199bc91fc50418d11"
   },
   "validation": {
-    "rc1": "Uma pessoa por comprador do Mercado Livre e comando mercadolivre:clients:merge (prévia, backup e volta testados em MySQL 5.7)."
+    "rc1": "Preferências e teste de notificações da pessoa (ui-common#243): GET/PUT /notifications/preferences, POST /notifications/test."
   }
 }
