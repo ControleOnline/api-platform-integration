@@ -1,15 +1,18 @@
 {
-  "version": "1.0.28",
+  "version": "1.0.87",
   "rc": 1,
-  "branch": "rc/1.0.28-rc.1",
-  "baseMaster": "b0f097ef32c787225d192f55eb919851414ba132",
-  "baseTag": "v1.0.27",
+  "branch": "rc/1.0.87-rc.1",
+  "baseMaster": "1cae0a2b1d0c0de554bfc7c0cbd62de334014592",
+  "baseTag": "v1.0.86",
   "tasks": [
-    136
+    361
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "fc1ac6a2fe904774a8c94d1aaa11595b0be2d603"
+    "ControleOnline/api-platform-integration": "e9b2a585fa37d85072e64469fddf2b4f9a969d3c"
+  },
+  "validation": {
+    "rc1": "Uma pessoa por comprador do Mercado Livre e comando mercadolivre:clients:merge (prévia, backup e volta testados em MySQL 5.7)."
   }
 }

@@ -51,8 +51,9 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentScanRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFeesTest.php
-          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRulesTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/NotificationPreferencesServiceTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePurchaseMatcherTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreInvoiceDataTest.php
       - name: Marketplace client links (SQLite)
         run: |
