@@ -1,18 +1,18 @@
 {
-  "version": "1.0.88",
+  "version": "1.0.89",
   "rc": 1,
-  "branch": "rc/1.0.88-rc.1",
-  "baseMaster": "58c21f5a524d6bbaf1a22c6c2bc2965eba6397d0",
-  "baseTag": "v1.0.87",
+  "branch": "rc/1.0.89-rc.1",
+  "baseMaster": "d6df9150aeadd30b8d953ab5fc090a94147ad393",
+  "baseTag": "v1.0.88",
   "tasks": [
-    365
+    214
   ],
-  "taskRepository": "ControleOnline/api-platform-integration",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "0db44479c5cd5f5c96c34ad199bc91fc50418d11"
+    "ControleOnline/api-platform-integration": "a5c8a99c570576d8115e609b06e9d390c534a549"
   },
   "validation": {
-    "rc1": "Preferências e teste de notificações da pessoa (ui-common#243): GET/PUT /notifications/preferences, POST /notifications/test."
+    "rc1": "IA #214: encerra na confirmacao do cliente, mesmo assunto reabre/continua e assunto novo cria; IA reassume chamado pendente com humano (tempo/mensagens configuraveis) e push de escalonamento com link. Delta unico task-214 sobre master."
   }
 }
