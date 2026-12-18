@@ -30,6 +30,7 @@ class CustomerConversationRouter
         private ConversationRealtimeNotifier $realtime,
         private ?AutomationMessagesService $automationMessages = null,
         private ?WhatsAppTypingService $typing = null,
+        private ?TicketAiResumeService $aiResume = null,
     ) {
     }
 
@@ -71,6 +72,9 @@ class CustomerConversationRouter
         }
 
         if (!$deferAi) {
+            // Human-pending request: N unanswered messages (or the waiting time) give it
+            // back to the AI before queueing the answer (api-platform-mcp#214).
+            $this->aiResume?->onCustomerMessage($interaction, $company);
             $this->askAi($interaction, $company);
         }
 
@@ -114,6 +118,7 @@ class CustomerConversationRouter
         $client = $task->getClient();
         if ($interaction->getVisibility() === 'public' && $client instanceof People
             && (int) $interaction->getRegisteredBy()?->getId() === (int) $client->getId()) {
+            $this->aiResume?->onCustomerMessage($interaction, $company);
             $this->askAi($interaction, $company);
         }
     }
