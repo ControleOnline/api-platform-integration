@@ -30,6 +30,10 @@ class AmazonSpService
 
     public function buildAuthorizationPage(People $provider, string $apiBaseUrl, ?string $returnUrl = null, ?string $appDomain = null): array
     {
+        // Fail early: never sign a return_url the callback would refuse (open redirect).
+        if ($returnUrl !== null && $returnUrl !== '' && !OAuthReturnUrlGuard::isAllowed($returnUrl, $appDomain)) {
+            return ['success' => false, 'error' => 'invalid_return_url'];
+        }
         $appId = $this->store->appCredential($provider, AmazonSpConnectionStore::APPLICATION_ID);
         if ($appId === '') {
             return ['success' => false, 'error' => 'missing_application_id', 'message' => 'Configure OAUTH_AMAZON_APPLICATION_ID.'];
