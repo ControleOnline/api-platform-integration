@@ -72,6 +72,56 @@ class MercadoLivreClientTest extends TestCase
         self::assertSame(1, $refreshes);
         self::assertSame(['Bearer expired-token', 'Bearer fresh-token'], $authorizations);
     }
+
+    public function testListingWriteEndpoints(): void
+    {
+        $calls = [];
+        $httpClient = new MercadoLivreRecordingHttpClient(function (string $method, string $url, array $options) use (&$calls) {
+            $calls[] = [$method, $url, $options['json'] ?? null, $options['query'] ?? null];
+
+            return match (true) {
+                str_ends_with($url, '/items/validate') => new MercadoLivreRecordedResponse('', 204),
+                $method === 'POST' && str_ends_with($url, '/items') => MercadoLivreRecordedResponse::json(['id' => 'MLB1', 'status' => 'active'], 201),
+                str_contains($url, '/description?api_version=2') => MercadoLivreRecordedResponse::json(['message' => 'not found'], 404),
+                str_ends_with($url, '/description') => MercadoLivreRecordedResponse::json(['plain_text' => 'x'], 201),
+                str_ends_with($url, '/attributes') => MercadoLivreRecordedResponse::json([['id' => 'BRAND']]),
+                str_contains($url, '/items/search') => MercadoLivreRecordedResponse::json(['results' => ($options['query']['sku'] ?? null) === 'S1' ? ['MLB9'] : []]),
+                default => MercadoLivreRecordedResponse::json(['id' => 'MLB1', 'price' => 10]),
+            };
+        });
+        $client = new MercadoLivreClient($httpClient, $this->createStub(\ControleOnline\Service\ConfigService::class));
+
+        self::assertSame(204, $client->validateItem(['title' => 't'])['status']);
+        self::assertSame(['status' => 201, 'body' => ['id' => 'MLB1', 'status' => 'active']], $client->createItem(['title' => 't']));
+        self::assertSame(200, $client->updateItem('MLB1', ['price' => 10])['status']);
+        self::assertSame(201, $client->updateItemDescription('MLB1', 'x')['status']);
+        self::assertSame([['id' => 'BRAND']], $client->getCategoryAttributes('MLB1234'));
+        self::assertSame(['MLB9'], $client->findSellerItemIdsBySku('123', 'S1'));
+
+        self::assertSame(['POST', 'https://api.mercadolibre.com/items/validate', ['title' => 't'], null], $calls[0]);
+        self::assertSame(['POST', 'https://api.mercadolibre.com/items', ['title' => 't'], null], $calls[1]);
+        self::assertSame(['PUT', 'https://api.mercadolibre.com/items/MLB1', ['price' => 10], null], $calls[2]);
+        self::assertSame(['PUT', 'https://api.mercadolibre.com/items/MLB1/description?api_version=2', ['plain_text' => 'x'], null], $calls[3]);
+        self::assertSame(['POST', 'https://api.mercadolibre.com/items/MLB1/description', ['plain_text' => 'x'], null], $calls[4]);
+        self::assertSame(['GET', 'https://api.mercadolibre.com/categories/MLB1234/attributes', null, null], $calls[5]);
+        self::assertSame(['seller_sku' => 'S1'], $calls[6][3]);
+        self::assertSame(['sku' => 'S1'], $calls[7][3]);
+    }
+
+    public function testUpdateItemStatusAcceptsClosed(): void
+    {
+        $bodies = [];
+        $httpClient = new MercadoLivreRecordingHttpClient(function (string $method, string $url, array $options) use (&$bodies) {
+            $bodies[] = $options['json'];
+
+            return MercadoLivreRecordedResponse::json(['id' => 'MLB1', 'status' => $options['json']['status']]);
+        });
+        $client = new MercadoLivreClient($httpClient, $this->createStub(\ControleOnline\Service\ConfigService::class));
+
+        self::assertSame('closed', $client->updateItemStatus('MLB1', 'closed')['status']);
+        self::assertNull($client->updateItemStatus('MLB1', 'deleted'));
+        self::assertSame([['status' => 'closed']], $bodies);
+    }
 }
 
 final class MercadoLivreRecordingHttpClient implements HttpClientInterface

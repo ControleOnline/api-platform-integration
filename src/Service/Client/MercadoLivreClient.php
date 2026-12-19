@@ -257,11 +257,11 @@ class MercadoLivreClient
         ], $provider);
     }
 
-    /** Pauses or reactivates a listing ("paused" or "active"). */
+    /** Pauses, reactivates or closes a listing ("paused", "active" or "closed"; closed is permanent). */
     public function updateItemStatus(string $itemId, string $status, ?People $provider = null): ?array
     {
         $itemId = trim($itemId);
-        if ($itemId === '' || !in_array($status, ['paused', 'active'], true)) {
+        if ($itemId === '' || !in_array($status, ['paused', 'active', 'closed'], true)) {
             return null;
         }
 
@@ -270,6 +270,90 @@ class MercadoLivreClient
                 'status' => $status,
             ],
         ], $provider);
+    }
+
+    /** GET /categories/{id}/attributes (required/optional attributes, allowed values). */
+    public function getCategoryAttributes(string $categoryId, ?People $provider = null): ?array
+    {
+        return $this->requestApi('GET', '/categories/' . rawurlencode($categoryId) . '/attributes', [], $provider);
+    }
+
+    /**
+     * POST /items. Returns status + body so callers can report Mercado Livre
+     * validation causes (201 + item on success).
+     *
+     * @param array<string, mixed> $item
+     * @return array{status: int, body: array}
+     */
+    public function createItem(array $item, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh('POST', '/items', ['json' => $item], $provider);
+    }
+
+    /**
+     * POST /items/validate: validates a payload without publishing
+     * (204 when valid, 400 with cause list otherwise).
+     *
+     * @param array<string, mixed> $item
+     * @return array{status: int, body: array}
+     */
+    public function validateItem(array $item, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh('POST', '/items/validate', ['json' => $item], $provider);
+    }
+
+    /**
+     * PUT /items/{id} with only the given fields.
+     *
+     * @param array<string, mixed> $fields
+     * @return array{status: int, body: array}
+     */
+    public function updateItem(string $itemId, array $fields, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh('PUT', '/items/' . rawurlencode(trim($itemId)), ['json' => $fields], $provider);
+    }
+
+    /**
+     * Replaces the plain-text description: PUT /items/{id}/description?api_version=2,
+     * falling back to POST /items/{id}/description when the item has none yet.
+     *
+     * @return array{status: int, body: array}
+     */
+    public function updateItemDescription(string $itemId, string $plainText, ?People $provider = null): array
+    {
+        $path = '/items/' . rawurlencode(trim($itemId)) . '/description';
+        $result = $this->sendWithRefresh('PUT', $path . '?api_version=2', ['json' => ['plain_text' => $plainText]], $provider);
+        if ($result['status'] === 404) {
+            $result = $this->sendWithRefresh('POST', $path, ['json' => ['plain_text' => $plainText]], $provider);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Seller items carrying this SKU, either in the SELLER_SKU attribute
+     * (seller_sku) or in seller_custom_field (sku). Null when the search failed.
+     *
+     * @return list<string>|null
+     */
+    public function findSellerItemIdsBySku(string $userId, string $sku, ?People $provider = null): ?array
+    {
+        $ids = [];
+        foreach (['seller_sku', 'sku'] as $param) {
+            $result = $this->requestApi('GET', '/users/' . rawurlencode($userId) . '/items/search', [
+                'query' => [$param => $sku],
+            ], $provider);
+            if (!is_array($result)) {
+                return null;
+            }
+            foreach ((array) ($result['results'] ?? []) as $id) {
+                if (is_string($id) && $id !== '') {
+                    $ids[$id] = true;
+                }
+            }
+        }
+
+        return array_keys($ids);
     }
 
     public function buildAuthorizationUrl(string $clientId, string $redirectUri, string $state, array $extraParams = []): array
