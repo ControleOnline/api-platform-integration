@@ -7,6 +7,7 @@ use ControleOnline\Entity\DeviceConfig;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\FirebaseCloudMessagingService;
 use ControleOnline\Service\ManagerOrderPushService;
+use ControleOnline\Service\NotificationRecipientPreferencesService;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\TestCase;
@@ -80,5 +81,44 @@ class ManagerOrderPushServiceTest extends TestCase
             'event' => 'order.canceled',
             'orderId' => '71722',
         ]));
+    }
+
+    /** api-platform-integration#375: a phone whose person turned order push off is skipped. */
+    public function testOrderEventsSkipPhonesOfPeopleWithOrderPushOff(): void
+    {
+        $company = $this->createStub(People::class);
+        $company->method('getId')->willReturn(88);
+        $configs = [];
+        foreach (['token-of-7' => '7', 'token-of-8' => '8', 'token-without-person' => null] as $token => $peopleId) {
+            $device = new Device();
+            $device->setDevice('android-' . $token);
+            $device->setMetadata(['pushTokens' => ['manager' => ['android' => array_filter(['deviceToken' => $token, 'peopleId' => $peopleId])]]]);
+            $configs[] = (new DeviceConfig())->setPeople($company)->setDevice($device)->setType('MANAGER');
+        }
+        $repository = $this->getMockBuilder(EntityRepository::class)->disableOriginalConstructor()->onlyMethods(['findBy'])->getMock();
+        $repository->method('findBy')->willReturn($configs);
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('getRepository')->willReturn($repository);
+
+        $preferences = $this->createStub(NotificationRecipientPreferencesService::class);
+        $preferences->method('isEnabled')->willReturnCallback(
+            static fn (int $peopleId, string $type, string $channel): bool => !($peopleId === 7 && $type === 'order' && $channel === 'push')
+        );
+        $sent = [];
+        $fcm = $this->createStub(FirebaseCloudMessagingService::class);
+        $fcm->method('sendNotificationToToken')->willReturnCallback(function (string $token) use (&$sent) {
+            $sent[] = $token;
+
+            return [];
+        });
+        $service = new ManagerOrderPushService($entityManager, $fcm, $this->createStub(LoggerInterface::class), $preferences);
+
+        self::assertSame(2, $service->sendCompanyEventNotification($company, ['event' => 'order.canceled', 'orderId' => '1']));
+        self::assertSame(['token-of-8', 'token-without-person'], $sent);
+
+        // Store/cash events have no preference type: every phone still gets them.
+        $sent = [];
+        self::assertSame(3, $service->sendCompanyEventNotification($company, ['event' => 'store.opened']));
+        self::assertSame(['token-of-7', 'token-of-8', 'token-without-person'], $sent);
     }
 }
