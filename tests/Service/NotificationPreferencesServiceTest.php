@@ -96,4 +96,77 @@ final class NotificationPreferencesServiceTest extends TestCase
         self::assertSame('5511999999999', NotificationPreferencesService::whatsappDestination('11 99999-9999'));
         self::assertSame('5511999999999', NotificationPreferencesService::whatsappDestination('5511999999999'));
     }
+
+    /**
+     * #365: the full three-type JSON overflowed extra_data.data_value
+     * varchar(255) in production (SQLSTATE 1406 on PUT). Every stored
+     * value must fit, including with everything turned off, and the
+     * chosen non-default destination must survive the round-trip.
+     */
+    public function testStorageValuesFitDataValueAndPreserveChosenContacts(): void
+    {
+        $emails = ['primeiro@example.com', 'escolhido@example.com'];
+        $phones = ['5511999999999', '5511988888888'];
+        $preferences = NotificationPreferencesService::normalize([
+            'order' => ['enabled' => false, 'channels' => ['push' => false, 'email' => false, 'whatsapp' => false], 'email' => 'escolhido@example.com', 'whatsapp' => '5511988888888'],
+            'ticket' => ['enabled' => false, 'channels' => ['push' => false, 'email' => false, 'whatsapp' => false], 'email' => 'escolhido@example.com', 'whatsapp' => '5511988888888'],
+            'ticketEscalation' => ['enabled' => false, 'channels' => ['push' => false, 'email' => false, 'whatsapp' => false], 'email' => 'escolhido@example.com', 'whatsapp' => '5511988888888'],
+        ], $emails, $phones);
+
+        $values = NotificationPreferencesService::storageValues($preferences);
+        self::assertSame('', NotificationPreferencesService::oversizedStorageField($values));
+        foreach ($values as $field => $value) {
+            self::assertLessThanOrEqual(255, mb_strlen($value), $field);
+        }
+        self::assertArrayHasKey('notificationPreferences.order', $values);
+        self::assertArrayHasKey('notificationPreferences.ticket', $values);
+        self::assertArrayHasKey('notificationPreferences.ticketEscalation', $values);
+        self::assertArrayHasKey('notificationPreferences', $values);
+
+        $storedByType = [];
+        foreach (NotificationPreferencesService::TYPES as $type) {
+            $storedByType[$type] = $values[NotificationPreferencesService::storageFieldForType($type)];
+        }
+        $decoded = NotificationPreferencesService::decodeStoredPreferences(
+            $storedByType,
+            $values[NotificationPreferencesService::STORAGE_FIELD]
+        );
+        $roundTrip = NotificationPreferencesService::normalize($decoded, $emails, $phones);
+        self::assertSame($preferences, $roundTrip);
+
+        // Legacy flags-only field still drives the existing sender reader.
+        $legacyOnly = NotificationPreferencesService::decodeStoredPreferences(
+            [],
+            $values[NotificationPreferencesService::STORAGE_FIELD]
+        );
+        self::assertFalse(NotificationPreferencesService::isChannelEnabled($legacyOnly, 'order', 'push'));
+        self::assertFalse(NotificationPreferencesService::isChannelEnabled($legacyOnly, 'ticketEscalation', 'whatsapp'));
+    }
+
+    public function testDecodeStoredPreferencesFallsBackToLegacyAndDefaults(): void
+    {
+        $legacy = json_encode(['ticket' => ['enabled' => false, 'channels' => ['push' => false]]]);
+        $decoded = NotificationPreferencesService::decodeStoredPreferences(
+            ['order' => null, 'ticket' => 'not-json', 'ticketEscalation' => null],
+            $legacy
+        );
+        self::assertFalse(NotificationPreferencesService::isChannelEnabled($decoded, 'ticket', 'push'));
+        self::assertTrue(NotificationPreferencesService::isChannelEnabled($decoded, 'order', 'push'));
+
+        self::assertNull(NotificationPreferencesService::decodeStoredPreferences([], null));
+        self::assertNull(NotificationPreferencesService::decodeStoredPreferences([], 'not-json'));
+    }
+
+    public function testOversizedStorageFieldDetectsOverflow(): void
+    {
+        self::assertSame(
+            'notificationPreferences.order',
+            NotificationPreferencesService::oversizedStorageField([
+                'notificationPreferences.order' => str_repeat('a', 256),
+            ])
+        );
+        self::assertSame('', NotificationPreferencesService::oversizedStorageField([
+            'notificationPreferences' => str_repeat('a', 255),
+        ]));
+    }
 }
