@@ -1,18 +1,18 @@
 {
-  "version": "1.0.91",
+  "version": "1.0.92",
   "rc": 1,
-  "branch": "rc/1.0.91-rc.1",
-  "baseMaster": "c4489a1a291b98fb8183a50b5095ad9f66915775",
-  "baseTag": "v1.0.89",
+  "branch": "rc/1.0.92-rc.1",
+  "baseMaster": "df28a5e71edd1dd7b372613d02cc7d91293a1125",
+  "baseTag": "v1.0.91",
   "tasks": [
-    230
+    381
   ],
-  "taskRepository": "ControleOnline/api-platform-mcp",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "6c484c4ae98298a3cf8d2479efe14f91f4ec8eb3"
+    "ControleOnline/api-platform-integration": "9e6f549f31b3fbf0a0e076fe0aa7c3fc415990e7"
   },
   "validation": {
-    "rc1": "api-platform-mcp#230: MercadoLivreListingService (create com SKU obrigatório/anti-duplicado, validate_only, pause_after_create, erros sanitizados), client createItem/validateItem/updateItem/updateItemDescription/getCategoryAttributes/findSellerItemIdsBySku, provider implementa interface do mcp 1.0.80. Delta d933464 cherry-picked sobre master. CI PR #379 verde."
+    "rc1": "api-platform-integration#381 (hotfix): Separação ML exclui produtos Full — PickingRules::isFullProduct(logistic_type fulfillment / inventory_id), MarketplacePickingService::lines() exclui linha se produto original ou canônico for Full e pula entry com envio fulfillment; MercadoLivreService::importItemPayload grava logistic_type/inventory_id (limpa valor velho quando vazio). Commit e10bf27 cherry-picked sobre master (9e6f549). CI PR #382 verde (lint-and-unit + source-policy)."
   }
 }
