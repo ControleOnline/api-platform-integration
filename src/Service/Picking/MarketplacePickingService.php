@@ -11,6 +11,7 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\MercadoLivreService;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -19,8 +20,13 @@ use Doctrine\ORM\EntityManagerInterface;
  * grouped by product + variation with the total to pick; a scanned code opens its group; the operator
  * types how many were picked. Optional step: the packing conference works the same without it.
  *
- * Source today: Mercado Livre label shipments (Flex, agency, collection; never Full) that are ready to
- * ship, printable or waiting for the invoice, and not packed yet. Amazon/Shopee plug in as more lines.
+ * Source today: Mercado Livre label shipments (Flex, agency, collection) that are ready to ship, printable
+ * or waiting for the invoice, and not packed yet. Amazon/Shopee plug in as more lines.
+ *
+ * Never Full, api-platform-integration#381: neither a Full (fulfillment) shipment nor an item whose
+ * product/listing is Full (listing logistic_type "fulfillment" or a Full inventory_id stored in the
+ * product's extra_data). A Full listing can still produce an agency/Flex shipment, and Full stock is not
+ * picked by the store.
  */
 class MarketplacePickingService
 {
@@ -224,6 +230,10 @@ class MarketplacePickingService
             if (!empty($shipment['packed_at']) || $this->allPacked($orders)) {
                 continue;
             }
+            // Full shipment: already left out upstream (label logistic types only); kept as a guard (#381).
+            if (mb_strtolower(trim((string) ($shipment['logistic_type'] ?? ''))) === 'fulfillment') {
+                continue;
+            }
             foreach ($orders as $order) {
                 if (!$order instanceof Order || $order->getStatus()?->getRealStatus() === 'canceled') {
                     continue;
@@ -239,6 +249,7 @@ class MarketplacePickingService
                     $lines[] = [
                         'order_id' => (int) $order->getId(),
                         'order_product_id' => (int) $orderProduct->getId(),
+                        'original_product_id' => (int) $product->getId(),
                         'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
                         'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
                         'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
@@ -255,6 +266,19 @@ class MarketplacePickingService
             }
         }
 
+        // Full products are not picked by the store, whatever the shipment type (#381).
+        $full = $this->fullProductIds(array_merge(array_column($lines, 'original_product_id'), array_column($lines, 'product_id')));
+        $kept = [];
+        foreach ($lines as $line) {
+            $original = (int) $line['original_product_id'];
+            unset($line['original_product_id']);
+            if (isset($full[$original]) || isset($full[(int) $line['product_id']])) {
+                continue;
+            }
+            $kept[] = $line;
+        }
+        $lines = $kept;
+
         $picked = $this->ledger->pickedByOrderProduct(array_column($lines, 'order_product_id'));
         foreach ($lines as &$line) {
             $line['picked'] = $picked[$line['order_product_id']] ?? 0.0;
@@ -262,6 +286,49 @@ class MarketplacePickingService
         unset($line);
 
         return $lines;
+    }
+
+    /**
+     * Products whose Mercado Livre listing is Full (#381), read in one query from extra_data (context
+     * MercadoLivre, fields logistic_type and inventory_id; the latest row of each field wins).
+     *
+     * @param list<int> $productIds
+     * @return array<int, true> product id => true
+     */
+    private function fullProductIds(array $productIds): array
+    {
+        $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds), static fn (int $id): bool => $id > 0)));
+        if ($productIds === []) {
+            return [];
+        }
+
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            "SELECT de.entity_id, ef.field_name, de.data_value
+               FROM extra_data de
+               JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE de.entity_name = 'Product'
+                AND ef.context = :context
+                AND ef.field_name IN ('logistic_type', 'inventory_id')
+                AND de.entity_id IN (:ids)
+              ORDER BY de.id ASC",
+            ['context' => 'MercadoLivre', 'ids' => array_map('strval', $productIds)],
+            ['ids' => ArrayParameterType::STRING]
+        );
+
+        $marks = [];
+        foreach ($rows as $row) {
+            // Ascending ids: a later row of the same field overrides an older one.
+            $marks[(int) $row['entity_id']][(string) $row['field_name']] = (string) $row['data_value'];
+        }
+
+        $full = [];
+        foreach ($marks as $productId => $fields) {
+            if (PickingRules::isFullProduct($fields['logistic_type'] ?? null, $fields['inventory_id'] ?? null)) {
+                $full[$productId] = true;
+            }
+        }
+
+        return $full;
     }
 
     /** @return list<array> lines of one group */
