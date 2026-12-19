@@ -109,6 +109,65 @@ final class iFoodControllerTest extends TestCase
         self::assertSame(['accepted' => true, 'queued' => 0], json_decode((string) $response->getContent(), true));
     }
 
+    public function testKeepaliveWithEnvironmentSecretSkipsDatabase(): void
+    {
+        $secret = 'env-secret';
+        $rawInput = json_encode(['fullCode' => 'KEEPALIVE'], JSON_THROW_ON_ERROR);
+
+        $_ENV['IFOOD_WEBHOOK_SECRET'] = $secret;
+        try {
+            $entityManager = $this->createMock(EntityManagerInterface::class);
+            $entityManager->expects(self::never())->method('getRepository');
+
+            $extraDataService = $this->createMock(ExtraDataService::class);
+            $extraDataService->expects(self::never())->method('getEntityByExtraData');
+
+            $controller = $this->createController(
+                $this->createMock(ConfigService::class),
+                $extraDataService,
+                $entityManager,
+            );
+
+            $response = $controller->handleIFoodWebhook(
+                $this->createSignedRequest($rawInput, $secret),
+                $this->createMock(IntegrationService::class),
+            );
+        } finally {
+            unset($_ENV['IFOOD_WEBHOOK_SECRET']);
+        }
+
+        self::assertSame(202, $response->getStatusCode());
+        self::assertSame(['accepted' => true, 'queued' => 0], json_decode((string) $response->getContent(), true));
+    }
+
+    public function testKeepaliveWithWrongSignatureIsRejected(): void
+    {
+        $rawInput = json_encode(['fullCode' => 'KEEPALIVE'], JSON_THROW_ON_ERROR);
+
+        $_ENV['IFOOD_WEBHOOK_SECRET'] = 'env-secret';
+        try {
+            $repository = $this->createMock(EntityRepository::class);
+            $repository->method('findBy')->willReturn([]);
+            $entityManager = $this->createMock(EntityManagerInterface::class);
+            $entityManager->method('getRepository')->willReturn($repository);
+
+            $controller = $this->createController(
+                $this->createMock(ConfigService::class),
+                $this->createMock(ExtraDataService::class),
+                $entityManager,
+            );
+
+            $response = $controller->handleIFoodWebhook(
+                $this->createSignedRequest($rawInput, 'wrong-secret'),
+                $this->createMock(IntegrationService::class),
+            );
+        } finally {
+            unset($_ENV['IFOOD_WEBHOOK_SECRET']);
+        }
+
+        self::assertSame(401, $response->getStatusCode());
+    }
+
     public function testConstructorSignatureMatchesContainerWiringContract(): void
     {
         $constructor = new \ReflectionMethod(iFoodController::class, '__construct');
