@@ -12,7 +12,7 @@ use Doctrine\Migrations\AbstractMigration;
  * declared in Version20260714190000 / Entity\Integration (retry etc.).
  * Idempotent ALTER so already-aligned tenants are unaffected.
  *
- * Related: ControleOnline/agents-mcp#110
+ * Related: ControleOnline/agents-brain-community#110
  */
 final class Version20260816153000 extends AbstractMigration
 {
