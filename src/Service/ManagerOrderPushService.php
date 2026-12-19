@@ -29,11 +29,22 @@ class ManagerOrderPushService
         // Summary of the orders created in one worker batch (api-platform-integration#221).
         IntegrationPureHelpers::ORDERS_BATCH_CREATED_EVENT => true,
     ];
+    /**
+     * Events that are "Pedidos" in the person's notification preferences
+     * (api-platform-integration#375); store/cash events have no preference type.
+     */
+    private const ORDER_PREFERENCE_EVENTS = [
+        'order.created' => true,
+        'order.canceled' => true,
+        'order.cancelled' => true,
+        IntegrationPureHelpers::ORDERS_BATCH_CREATED_EVENT => true,
+    ];
 
     public function __construct(
         private EntityManagerInterface $manager,
         private FirebaseCloudMessagingService $firebaseCloudMessagingService,
-        private LoggerInterface $logger
+        private LoggerInterface $logger,
+        private ?NotificationRecipientPreferencesService $preferences = null,
     ) {}
 
     public function sendOrderCreatedNotification(Order $order, ?Device $targetDevice = null): int
@@ -44,7 +55,7 @@ class ManagerOrderPushService
             return 0;
         }
 
-        $tokens = $this->resolveManagerDeviceTokens($order, $targetDevice);
+        $tokens = $this->resolveManagerDeviceTokens($order, $targetDevice, 'order.created');
         if (empty($tokens)) {
             return 0;
         }
@@ -118,7 +129,7 @@ class ManagerOrderPushService
             return 0;
         }
 
-        $tokens = $this->resolveManagerDeviceTokens($company, $targetDevice);
+        $tokens = $this->resolveManagerDeviceTokens($company, $targetDevice, $eventName);
         if (empty($tokens)) {
             return 0;
         }
@@ -166,34 +177,42 @@ class ManagerOrderPushService
         return $sentCount;
     }
 
-    private function resolveManagerDeviceTokens(Order|People $target, ?Device $targetDevice = null): array
+    private function resolveManagerDeviceTokens(Order|People $target, ?Device $targetDevice = null, string $eventName = ''): array
     {
         if ($targetDevice instanceof Device) {
-            $token = $this->extractManagerAndroidToken($targetDevice->getMetadata());
-
-            return $token !== '' ? [$token] : [];
-        }
-
-        $company = $target instanceof Order ? $target->getProvider() : $target;
-        if (!$company) {
-            return [];
-        }
-
-        $deviceConfigs = $this->manager->getRepository(DeviceConfig::class)->findBy([
-            'people' => $company,
-            'type' => self::MANAGER_DEVICE_TYPE,
-        ]);
-
-        $tokens = [];
-        foreach ($deviceConfigs as $deviceConfig) {
-            if (!$deviceConfig instanceof DeviceConfig) {
-                continue;
+            $metadataList = [$targetDevice->getMetadata()];
+        } else {
+            $company = $target instanceof Order ? $target->getProvider() : $target;
+            if (!$company) {
+                return [];
             }
 
-            $token = $this->extractManagerAndroidToken(
-                $deviceConfig->getDevice()?->getMetadata()
-            );
+            $deviceConfigs = $this->manager->getRepository(DeviceConfig::class)->findBy([
+                'people' => $company,
+                'type' => self::MANAGER_DEVICE_TYPE,
+            ]);
+            $metadataList = [];
+            foreach ($deviceConfigs as $deviceConfig) {
+                if ($deviceConfig instanceof DeviceConfig) {
+                    $metadataList[] = $deviceConfig->getDevice()?->getMetadata();
+                }
+            }
+        }
+
+        $checkPreferences = $this->preferences !== null && isset(self::ORDER_PREFERENCE_EVENTS[$eventName]);
+        $tokens = [];
+        foreach ($metadataList as $metadata) {
+            [$token, $peopleId] = $this->extractManagerAndroidEntry($metadata);
             if ($token === '') {
+                continue;
+            }
+            // The person signed in on that phone turned order pushes off: skip only that phone.
+            if ($checkPreferences && $peopleId > 0 && !$this->preferences->isEnabled($peopleId, 'order', 'push')) {
+                $this->logger->info('Manager order push skipped: recipient turned order push off.', [
+                    'event' => $eventName,
+                    'peopleId' => $peopleId,
+                    'tokenHash' => TicketPushService::tokenHash($token),
+                ]);
                 continue;
             }
 
@@ -279,15 +298,18 @@ class ManagerOrderPushService
         return $data;
     }
 
-    private function extractManagerAndroidToken(mixed $metadata): string
+    /** @return array{0: string, 1: int} token and the person signed in when it was stored */
+    private function extractManagerAndroidEntry(mixed $metadata): array
     {
         if (!is_array($metadata)) {
-            return '';
+            return ['', 0];
+        }
+        $entry = $metadata['pushTokens']['manager']['android'] ?? null;
+        if (!is_array($entry)) {
+            return ['', 0];
         }
 
-        return trim((string) (
-            $metadata['pushTokens']['manager']['android']['deviceToken'] ?? ''
-        ));
+        return [trim((string) ($entry['deviceToken'] ?? '')), (int) ($entry['peopleId'] ?? 0)];
     }
 
     private function formatCurrency(mixed $value): string
