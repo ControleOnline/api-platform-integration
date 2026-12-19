@@ -98,6 +98,46 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         );
     }
 
+    public function getCategoryAttributes(int $companyId, string $categoryId): array
+    {
+        return $this->mercadoLivreService->mcpGetCategoryAttributes($this->resolveConnectedCompany($companyId), $categoryId);
+    }
+
+    public function createItem(int $companyId, array $item, bool $validateOnly = false, bool $pauseAfterCreate = true): array
+    {
+        return $this->mercadoLivreService->mcpCreateItem($this->resolveConnectedCompany($companyId), $item, $validateOnly, $pauseAfterCreate);
+    }
+
+    public function updateItem(int $companyId, string $itemId, array $fields): array
+    {
+        return $this->mercadoLivreService->mcpUpdateItem($this->resolveConnectedCompany($companyId), $itemId, $fields);
+    }
+
+    public function updateItemDescription(int $companyId, string $itemId, string $plainText): array
+    {
+        return $this->mercadoLivreService->mcpUpdateItemDescription($this->resolveConnectedCompany($companyId), $itemId, $plainText);
+    }
+
+    public function updateItemStatus(int $companyId, string $itemId, string $status): array
+    {
+        return $this->mercadoLivreService->mcpUpdateItemStatus($this->resolveConnectedCompany($companyId), $itemId, $status);
+    }
+
+    public function syncItem(int $companyId, string $itemId): array
+    {
+        return $this->mercadoLivreService->mcpSyncItem($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function getItemClips(int $companyId, string $itemId): array
+    {
+        return $this->mercadoLivreService->mcpGetItemClips($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function uploadItemClip(int $companyId, string $itemId, string $filename, string $content, ?string $siteId = null): array
+    {
+        return $this->mercadoLivreService->mcpUploadItemClip($this->resolveConnectedCompany($companyId), $itemId, $filename, $content, $siteId);
+    }
+
     private function resolveConnectedCompany(int $companyId): People
     {
         $company = $this->resolveAccessibleCompany($companyId);

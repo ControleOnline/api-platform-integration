@@ -26,14 +26,16 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
  *
  * Always about the signed-in person (users.people_id); a peopleId in the body
  * is never accepted. Preferences persist as JSON in extra_data
- * (context "notifications", field "notificationPreferences") on the People.
+ * (context "notifications") on the People, one field per type plus the
+ * legacy flags-only field: the full three-type JSON overflowed
+ * extra_data.data_value varchar(255) in production (#365).
  * A test only succeeds after the provider accepts it: push goes to this very
  * device, e-mail/WhatsApp only to a contact registered for the person.
  */
 class NotificationController extends AbstractController
 {
     private const EXTRA_DATA_CONTEXT = 'notifications';
-    private const EXTRA_DATA_FIELD = 'notificationPreferences';
+    private const EXTRA_DATA_FIELD = NotificationPreferencesService::STORAGE_FIELD;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -78,15 +80,25 @@ class NotificationController extends AbstractController
         }
 
         $preferences = NotificationPreferencesService::normalize($input, $emails, $phones);
-        $this->extraDataService->upsertExtraDataValue(
-            self::EXTRA_DATA_CONTEXT,
-            'People',
-            (int) $people->getId(),
-            self::EXTRA_DATA_FIELD,
-            json_encode($preferences, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'text',
-            'notification-preferences'
-        );
+        $storageValues = NotificationPreferencesService::storageValues($preferences);
+        if (NotificationPreferencesService::oversizedStorageField($storageValues) !== '') {
+            return $this->error(
+                'invalid_preferences',
+                'As preferências escolhidas são longas demais para salvar. Confira os contatos cadastrados.',
+                Response::HTTP_UNPROCESSABLE_ENTITY
+            );
+        }
+        foreach ($storageValues as $field => $value) {
+            $this->extraDataService->upsertExtraDataValue(
+                self::EXTRA_DATA_CONTEXT,
+                'People',
+                (int) $people->getId(),
+                $field,
+                $value,
+                'text',
+                'notification-preferences'
+            );
+        }
 
         return new JsonResponse([
             'preferences' => $preferences,
@@ -300,15 +312,24 @@ class NotificationController extends AbstractController
 
     private function loadPreferences(People $people, array $emails, array $phones): array
     {
-        $stored = $this->extraDataService->getExtraDataValue(
+        $storedByType = [];
+        foreach (NotificationPreferencesService::TYPES as $type) {
+            $storedByType[$type] = $this->extraDataService->getExtraDataValue(
+                self::EXTRA_DATA_CONTEXT,
+                'People',
+                (int) $people->getId(),
+                NotificationPreferencesService::storageFieldForType($type)
+            );
+        }
+        $legacy = $this->extraDataService->getExtraDataValue(
             self::EXTRA_DATA_CONTEXT,
             'People',
             (int) $people->getId(),
             self::EXTRA_DATA_FIELD
         );
-        $decoded = $stored !== null ? json_decode($stored, true) : null;
+        $decoded = NotificationPreferencesService::decodeStoredPreferences($storedByType, $legacy);
 
-        return NotificationPreferencesService::normalize(is_array($decoded) ? $decoded : null, $emails, $phones);
+        return NotificationPreferencesService::normalize($decoded, $emails, $phones);
     }
 
     /**

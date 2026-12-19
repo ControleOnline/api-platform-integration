@@ -1,18 +1,18 @@
 {
-  "version": "1.0.89",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.89-rc.1",
-  "baseMaster": "d6df9150aeadd30b8d953ab5fc090a94147ad393",
-  "baseTag": "v1.0.88",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    214
+    399
   ],
-  "taskRepository": "ControleOnline/api-platform-mcp",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "a5c8a99c570576d8115e609b06e9d390c534a549"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
   "validation": {
-    "rc1": "IA #214: encerra na confirmacao do cliente, mesmo assunto reabre/continua e assunto novo cria; IA reassume chamado pendente com humano (tempo/mensagens configuraveis) e push de escalonamento com link. Delta unico task-214 sobre master."
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
   }
 }

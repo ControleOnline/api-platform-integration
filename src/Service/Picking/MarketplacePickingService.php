@@ -10,7 +10,10 @@ use ControleOnline\Entity\ProductBarcode;
 use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
+use ControleOnline\Service\DisplayRoutingRules;
+use ControleOnline\Service\DisplayRoutingService;
 use ControleOnline\Service\MercadoLivreService;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -19,8 +22,21 @@ use Doctrine\ORM\EntityManagerInterface;
  * grouped by product + variation with the total to pick; a scanned code opens its group; the operator
  * types how many were picked. Optional step: the packing conference works the same without it.
  *
- * Source today: Mercado Livre label shipments (Flex, agency, collection; never Full) that are ready to
- * ship, printable or waiting for the invoice, and not packed yet. Amazon/Shopee plug in as more lines.
+ * Source today: Mercado Livre label shipments (Flex, agency, collection) that are ready to ship, printable
+ * or waiting for the invoice, and not packed yet. Amazon/Shopee plug in as more lines.
+ *
+ * Warehouse x display x integration matrix, api-platform-queue#24 /
+ * api-platform-integration#386 (Luiz 19/12/2026 11:55/11:56): an item only
+ * appears when the matrix allows its warehouse and channel on this display.
+ * The warehouse of a line is the order item's out inventory; an item whose
+ * product/listing is Full (api-platform-integration#381: listing
+ * logistic_type "fulfillment" or a Full inventory_id in extra_data) belongs
+ * to the company's fulfillment warehouse, whatever the shipment type (a Full
+ * listing can still produce an agency/Flex shipment). With no configuration
+ * the matrix default keeps Full out and everything else in, exactly as #381;
+ * enabling the Full warehouse (or disabling another) is now a setting, not
+ * code. A pure fulfillment shipment stays out upstream: Mercado Livre picks
+ * it in its own warehouse, there is nothing to separate in the store.
  */
 class MarketplacePickingService
 {
@@ -33,14 +49,15 @@ class MarketplacePickingService
         private readonly MercadoLivreProductMergeService $productMerge,
         private readonly ProductBarcodeService $barcodes,
         private readonly PickingLedger $ledger,
+        private readonly DisplayRoutingService $routing,
     ) {}
 
     /**
      * The picking list: groups (pending first), totals and the coverage of barcodes.
      */
-    public function board(People $provider): array
+    public function board(People $provider, ?int $displayId = null): array
     {
-        $lines = $this->lines($provider);
+        $lines = $this->lines($provider, $displayId);
         $groups = $this->present(PickingRules::group($lines));
         $pending = array_values(array_filter($groups, static fn (array $g): bool => !$g['complete']));
 
@@ -63,14 +80,14 @@ class MarketplacePickingService
      *
      * @return array{found: bool, reason?: string, group?: array, choices?: list<array>, product?: array, code: string}
      */
-    public function scan(People $provider, string $code): array
+    public function scan(People $provider, string $code, ?int $displayId = null): array
     {
         $code = trim($code);
         if ($code === '') {
             return ['found' => false, 'reason' => 'unknown_code', 'code' => $code];
         }
 
-        $groups = $this->present(PickingRules::group($this->lines($provider)));
+        $groups = $this->present(PickingRules::group($this->lines($provider, $displayId)));
         [$candidates, $source] = $this->candidates($provider, $code);
         if ($candidates === []) {
             return ['found' => false, 'reason' => 'unknown_code', 'code' => $code];
@@ -120,7 +137,7 @@ class MarketplacePickingService
      *
      * @return array{applied: float, requested: float, replay: bool, group: ?array}
      */
-    public function pick(People $provider, string $key, float $quantity, string $idempotencyKey, ?People $actor, ?string $device): array
+    public function pick(People $provider, string $key, float $quantity, string $idempotencyKey, ?People $actor, ?string $device, ?int $displayId = null): array
     {
         $idempotencyKey = trim($idempotencyKey);
         if ($idempotencyKey === '' || strlen($idempotencyKey) > 60 || !preg_match('/^[\w.-]+$/', $idempotencyKey)) {
@@ -130,7 +147,7 @@ class MarketplacePickingService
             throw new \InvalidArgumentException('invalid_quantity');
         }
 
-        $lines = $this->groupLines($provider, $key);
+        $lines = $this->groupLines($provider, $key, $displayId);
         if ($lines === []) {
             return ['applied' => 0.0, 'requested' => $quantity, 'replay' => false, 'group' => null];
         }
@@ -168,7 +185,7 @@ class MarketplacePickingService
             'applied' => $applied,
             'requested' => $quantity,
             'replay' => $replay,
-            'group' => $this->findGroup($provider, $key),
+            'group' => $this->findGroup($provider, $key, $displayId),
         ];
     }
 
@@ -176,9 +193,9 @@ class MarketplacePickingService
      * Teaches a code to a group of the list (e.g. an EAN shared by several colours, or a product whose
      * listing has no GTIN): the next scan opens it directly.
      */
-    public function learnBarcode(People $provider, string $key, string $code): ?array
+    public function learnBarcode(People $provider, string $key, string $code, ?int $displayId = null): ?array
     {
-        $group = $this->findGroup($provider, $key);
+        $group = $this->findGroup($provider, $key, $displayId);
         $normalized = PickingRules::normalizeBarcode($code);
         if ($group === null || $normalized === '' || strlen($normalized) > 64) {
             return null;
@@ -186,12 +203,12 @@ class MarketplacePickingService
 
         $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
 
-        return $this->findGroup($provider, $key);
+        return $this->findGroup($provider, $key, $displayId);
     }
 
-    public function findGroup(People $provider, string $key): ?array
+    public function findGroup(People $provider, string $key, ?int $displayId = null): ?array
     {
-        foreach ($this->present(PickingRules::group($this->groupLines($provider, $key))) as $group) {
+        foreach ($this->present(PickingRules::group($this->groupLines($provider, $key, $displayId))) as $group) {
             if ($group['key'] === $key) {
                 return $group;
             }
@@ -205,7 +222,7 @@ class MarketplacePickingService
      *
      * @return list<array>
      */
-    public function lines(People $provider): array
+    public function lines(People $provider, ?int $displayId = null): array
     {
         $collected = $this->shippingService->collectShipments($provider, false);
         $entries = $collected['printable'];
@@ -224,6 +241,10 @@ class MarketplacePickingService
             if (!empty($shipment['packed_at']) || $this->allPacked($orders)) {
                 continue;
             }
+            // Full shipment: already left out upstream (label logistic types only); kept as a guard (#381).
+            if (mb_strtolower(trim((string) ($shipment['logistic_type'] ?? ''))) === 'fulfillment') {
+                continue;
+            }
             foreach ($orders as $order) {
                 if (!$order instanceof Order || $order->getStatus()?->getRealStatus() === 'canceled') {
                     continue;
@@ -236,9 +257,17 @@ class MarketplacePickingService
                     if (!$product instanceof Product || (float) $orderProduct->getQuantity() <= 0) {
                         continue;
                     }
+                    $outInventory = $orderProduct->getOutInventory()
+                        ?? (method_exists($product, 'getDefaultOutInventory') ? $product->getDefaultOutInventory() : null);
                     $lines[] = [
+                        'inventory' => $outInventory ? [
+                            'id' => (int) $outInventory->getId(),
+                            'type' => (string) $outInventory->getType(),
+                            'name' => (string) $outInventory->getInventory(),
+                        ] : null,
                         'order_id' => (int) $order->getId(),
                         'order_product_id' => (int) $orderProduct->getId(),
+                        'original_product_id' => (int) $product->getId(),
                         'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
                         'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
                         'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
@@ -255,6 +284,32 @@ class MarketplacePickingService
             }
         }
 
+        // Warehouse x display x integration matrix (#386): the configuration
+        // decides, with the #381 behaviour as the unconfigured default.
+        $full = $this->fullProductIds(array_merge(array_column($lines, 'original_product_id'), array_column($lines, 'product_id')));
+        $fulfillmentInventory = $full !== [] ? $this->fulfillmentInventory($provider) : null;
+        try {
+            $routingRows = $this->routing->rows($provider);
+        } catch (\Throwable) {
+            // Matrix table not migrated yet: the default rule still applies.
+            $routingRows = [];
+        }
+        $kept = [];
+        foreach ($lines as $line) {
+            $original = (int) $line['original_product_id'];
+            unset($line['original_product_id']);
+            $isFull = isset($full[$original]) || isset($full[(int) $line['product_id']]);
+            $inventory = $isFull
+                ? ($fulfillmentInventory ?? ['id' => null, 'type' => 'fulfillment', 'name' => 'Full'])
+                : ($line['inventory'] ?? null);
+            unset($line['inventory']);
+            if (!DisplayRoutingRules::isEnabled($routingRows, $displayId, $inventory, 'mercadolivre')) {
+                continue;
+            }
+            $kept[] = $line;
+        }
+        $lines = $kept;
+
         $picked = $this->ledger->pickedByOrderProduct(array_column($lines, 'order_product_id'));
         foreach ($lines as &$line) {
             $line['picked'] = $picked[$line['order_product_id']] ?? 0.0;
@@ -264,11 +319,74 @@ class MarketplacePickingService
         return $lines;
     }
 
+    /**
+     * The company's fulfillment warehouse (depósito Full), when it has one.
+     *
+     * @return ?array{id: int, type: string, name: string}
+     */
+    private function fulfillmentInventory(People $provider): ?array
+    {
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT id, type, inventory FROM inventory WHERE people_id = :company',
+            ['company' => (int) $provider->getId()]
+        );
+        foreach ($rows as $row) {
+            if (DisplayRoutingRules::isFulfillmentInventory((string) $row['type'], (string) $row['inventory'])) {
+                return ['id' => (int) $row['id'], 'type' => (string) $row['type'], 'name' => (string) $row['inventory']];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Products whose Mercado Livre listing is Full (#381), read in one query from extra_data (context
+     * MercadoLivre, fields logistic_type and inventory_id; the latest row of each field wins).
+     *
+     * @param list<int> $productIds
+     * @return array<int, true> product id => true
+     */
+    private function fullProductIds(array $productIds): array
+    {
+        $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds), static fn (int $id): bool => $id > 0)));
+        if ($productIds === []) {
+            return [];
+        }
+
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            "SELECT de.entity_id, ef.field_name, de.data_value
+               FROM extra_data de
+               JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE de.entity_name = 'Product'
+                AND ef.context = :context
+                AND ef.field_name IN ('logistic_type', 'inventory_id')
+                AND de.entity_id IN (:ids)
+              ORDER BY de.id ASC",
+            ['context' => 'MercadoLivre', 'ids' => array_map('strval', $productIds)],
+            ['ids' => ArrayParameterType::STRING]
+        );
+
+        $marks = [];
+        foreach ($rows as $row) {
+            // Ascending ids: a later row of the same field overrides an older one.
+            $marks[(int) $row['entity_id']][(string) $row['field_name']] = (string) $row['data_value'];
+        }
+
+        $full = [];
+        foreach ($marks as $productId => $fields) {
+            if (PickingRules::isFullProduct($fields['logistic_type'] ?? null, $fields['inventory_id'] ?? null)) {
+                $full[$productId] = true;
+            }
+        }
+
+        return $full;
+    }
+
     /** @return list<array> lines of one group */
-    private function groupLines(People $provider, string $key): array
+    private function groupLines(People $provider, string $key, ?int $displayId = null): array
     {
         return array_values(array_filter(
-            $this->lines($provider),
+            $this->lines($provider, $displayId),
             static fn (array $line): bool => PickingRules::groupKey((int) $line['product_id'], (string) $line['variation_id'], (string) $line['variation']) === $key
         ));
     }
