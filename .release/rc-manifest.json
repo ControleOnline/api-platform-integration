@@ -1,18 +1,18 @@
 {
-  "version": "1.0.93",
+  "version": "1.0.95",
   "rc": 1,
-  "branch": "rc/1.0.93-rc.1",
-  "baseMaster": "2f78dce7b95d7a110c31799e048b9f1127e31903",
-  "baseTag": "v1.0.92",
+  "branch": "rc/1.0.95-rc.1",
+  "baseMaster": "76e5251f64dd11e4ecb8cc4e2375659838c75b77",
+  "baseTag": "v1.0.94",
   "tasks": [
-    386
+    390
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "827656f390b117d648daa3ee8dab4ef798d2b152"
+    "ControleOnline/api-platform-integration": "3f9beb66a5429af07ddcd4e6a33cc6a1663d93a6"
   },
   "validation": {
-    "rc1": "Separacao pela matriz deposito x display x integracao (#386, queue#24): filtro configuravel substitui exclusao fixa Full, display_id opcional. PR #387 mergeado em dev, lint-and-unit verde."
+    "rc1": "iFood KEEPALIVE rapido (segredo ambiente/cache APCu antes do banco, HMAC mantido) + registro ultimo recebimento webhooks iFood/99 + GET /webhook/health/{ifood,99food} com limiar ausencia (#390). PR #394 mergeado em dev, lint-and-unit + source-policy verdes, testes focados 9/9."
   }
 }

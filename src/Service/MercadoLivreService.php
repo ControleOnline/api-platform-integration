@@ -516,6 +516,18 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return $this->listingService()->updateItemStatus($provider, $itemId, $status);
     }
 
+    /** Clips of a listing with moderation status (api-platform-integration#399). */
+    public function mcpGetItemClips(People $provider, string $itemId): array
+    {
+        return $this->listingService()->getItemClips($provider, $itemId);
+    }
+
+    /** Uploads a clip (short vertical video) to an active listing (#399). */
+    public function mcpUploadItemClip(People $provider, string $itemId, string $filename, string $content, ?string $siteId = null): array
+    {
+        return $this->listingService()->uploadItemClip($provider, $itemId, $filename, $content, $siteId);
+    }
+
     /**
      * Sync semantics (api-platform-mcp#230): the listing must be linked to a
      * local product of this company (ExtraData MercadoLivre.id). Its local
