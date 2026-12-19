@@ -154,9 +154,10 @@ class NotificationController extends AbstractController
 
         $tokens = [];
         foreach ($this->ticketPushService->tokenEntries([(int) $people->getId()]) as $entry) {
-            $matches = $deviceEntityId > 0
-                ? $entry['deviceId'] === $deviceEntityId
-                : $entry['device'] === $device;
+            // Either reference identifies this device: the local id is enough even when the
+            // app never learned the device entity id (PUT /notifications/push-token, #375).
+            $matches = ($deviceEntityId > 0 && $entry['deviceId'] === $deviceEntityId)
+                || ($device !== '' && $entry['device'] === $device);
             if ($matches) {
                 $tokens[$entry['token']] = $entry['platform'];
             }

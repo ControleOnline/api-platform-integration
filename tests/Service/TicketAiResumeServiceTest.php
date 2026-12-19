@@ -118,4 +118,39 @@ final class TicketAiResumeServiceTest extends TestCase
         self::assertFalse($service->onCustomerMessage($row, $company));
         self::assertNull($task->getAiAgent());
     }
+
+    /** api-platform-integration#375: the time-limit escalation is sent as "ticketEscalation". */
+    public function testTimeLimitEscalationUsesTheEscalationPreferenceType(): void
+    {
+        $company = new People();
+        $client = new People();
+        $task = new Task();
+        $task->setType('support');
+        $task->setProvider($company);
+        $task->setClient($client);
+        $row = new TaskInteration();
+        $row->setTask($task);
+        $row->setRegisteredBy($client);
+        $row->setVisibility('public');
+        $row->setType('comment');
+        $row->setCreatesAt((new \DateTime())->modify('-45 minutes'));
+
+        $repository = $this->createStub(EntityRepository::class);
+        $repository->method('findBy')->willReturn([$row]);
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getRepository')->willReturn($repository);
+        $attendance = $this->createStub(TicketAttendanceService::class);
+        $attendance->method('companyHasAi')->willReturn(true);
+        $attendance->method('resumeSettings')->willReturn(['minutes' => 30, 'messages' => 5, 'escalation_people' => [7, 10]]);
+        $rules = $this->createStub(TicketRulesService::class);
+        $rules->method('isCustomerSide')->willReturn(true);
+        $push = $this->createMock(TicketPushService::class);
+        $push->expects(self::once())->method('send')
+            ->with([7, 10], self::stringContains('sem resposta'), self::anything(), self::anything(), 'ticketEscalation')
+            ->willReturn(2);
+
+        $service = new TicketAiResumeService($em, $attendance, $rules, $this->createStub(IntegrationService::class), $push);
+
+        self::assertTrue($service->onCustomerMessage($row, $company));
+    }
 }

@@ -13,6 +13,6 @@ class TicketPushMessageHandler
 
     public function __invoke(SendTicketPushMessage $message): void
     {
-        $this->ticketPushService->send($message->peopleIds, $message->title, $message->body, $message->taskId);
+        $this->ticketPushService->send($message->peopleIds, $message->title, $message->body, $message->taskId, $message->type ?: 'ticket');
     }
 }
