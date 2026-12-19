@@ -39,7 +39,7 @@ class PickingController extends AbstractController
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
 
-        return new JsonResponse($this->pickingService->board($provider));
+        return new JsonResponse($this->pickingService->board($provider, $this->displayId($request, [])));
     }
 
     #[Route('/marketplace/picking/scan', name: 'marketplace_picking_scan', methods: ['GET'])]
@@ -52,7 +52,7 @@ class PickingController extends AbstractController
         }
 
         // Always 200: "not in the list" is an answer the display shows, not an error.
-        return new JsonResponse($this->pickingService->scan($provider, (string) $request->query->get('code', '')));
+        return new JsonResponse($this->pickingService->scan($provider, (string) $request->query->get('code', ''), $this->displayId($request, [])));
     }
 
     #[Route('/marketplace/picking/pick', name: 'marketplace_picking_pick', methods: ['POST'])]
@@ -73,6 +73,7 @@ class PickingController extends AbstractController
                 (string) ($payload['idempotency_key'] ?? ''),
                 $this->getAuthenticatedPeople(),
                 isset($payload['device']) ? (string) $payload['device'] : null,
+                $this->displayId($request, $payload),
             );
         } catch (\InvalidArgumentException $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], Response::HTTP_BAD_REQUEST);
@@ -95,11 +96,19 @@ class PickingController extends AbstractController
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
 
-        $group = $this->pickingService->learnBarcode($provider, (string) ($payload['key'] ?? ''), (string) ($payload['code'] ?? ''));
+        $group = $this->pickingService->learnBarcode($provider, (string) ($payload['key'] ?? ''), (string) ($payload['code'] ?? ''), $this->displayId($request, $payload));
 
         return $group === null
             ? new JsonResponse(['error' => 'group_not_found'], Response::HTTP_NOT_FOUND)
             : new JsonResponse(['group' => $group]);
+    }
+
+    /** Display whose matrix filters the list (api-platform-queue#24); null = company rule. */
+    private function displayId(Request $request, array $payload): ?int
+    {
+        return $this->requestPayloadService->normalizeOptionalNumericId(
+            $payload['display_id'] ?? $request->query->get('display_id')
+        );
     }
 
     private function parseJsonBody(Request $request): array
