@@ -1,18 +1,16 @@
 {
-  "version": "1.0.89",
+  "version": "1.0.90",
   "rc": 1,
-  "branch": "rc/1.0.89-rc.1",
-  "baseMaster": "d6df9150aeadd30b8d953ab5fc090a94147ad393",
-  "baseTag": "v1.0.88",
-  "tasks": [
-    214
-  ],
-  "taskRepository": "ControleOnline/api-platform-mcp",
+  "branch": "rc/1.0.90-rc.1",
+  "baseMaster": "c4489a1a291b98fb8183a50b5095ad9f66915775",
+  "baseTag": "v1.0.89",
+  "tasks": [1208],
+  "taskRepository": "ControleOnline/app-community",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "a5c8a99c570576d8115e609b06e9d390c534a549"
+    "ControleOnline/api-platform-integration": "981b284ddd90e4509bf0d62b6ee6e042c4581132"
   },
   "validation": {
-    "rc1": "IA #214: encerra na confirmacao do cliente, mesmo assunto reabre/continua e assunto novo cria; IA reassume chamado pendente com humano (tempo/mensagens configuraveis) e push de escalonamento com link. Delta unico task-214 sobre master."
+    "rc1": "app-community#1208 Shopee: OAuthReturnUrlGuard blocks the OAuth return_url open redirect (Shopee + Amazon). Single delta 60c9073 cherry-picked over master. The original Shopee integration (755fdcd) and the MCP tools (api-platform-mcp cd97e17) are already in master. OAuthReturnUrlGuardTest 10/10."
   }
 }
