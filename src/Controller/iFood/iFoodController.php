@@ -9,6 +9,7 @@ use ControleOnline\Service\ExtraDataService;
 use ControleOnline\Service\IntegrationService;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\RequestPayloadService;
+use ControleOnline\Service\WebhookReceipt;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -58,24 +59,42 @@ class iFoodController extends AbstractController
         }
 
         $events = array_is_list($payload) ? $payload : [$payload];
-        $secretKeys = $this->resolveWebhookSecrets($events);
 
-        if ($secretKeys === []) {
-            self::$logger->warning('iFood webhook secret configuration not found', [
-                'merchant_ids' => $this->collectMerchantIds($events),
-            ]);
+        /*
+         * Fast path (#390): the KEEPALIVE healthcheck must answer 202 quickly.
+         * Environment secrets and the APCu-cached database secrets are tried
+         * before any database query; only a signature that matches neither
+         * falls through to resolveWebhookSecrets() (Config/ExtraData lookups).
+         * Authentication is unchanged: the HMAC must still match a known secret.
+         */
+        $authenticated = $this->matchesWebhookSignature($rawInput, $signature, $this->fastWebhookSecrets());
 
-            return new Response('Invalid signature', Response::HTTP_UNAUTHORIZED);
+        if (!$authenticated) {
+            $secretKeys = $this->resolveWebhookSecrets($events);
+
+            if ($secretKeys === []) {
+                self::$logger->warning('iFood webhook secret configuration not found', [
+                    'merchant_ids' => $this->collectMerchantIds($events),
+                ]);
+
+                return new Response('Invalid signature', Response::HTTP_UNAUTHORIZED);
+            }
+
+            $authenticated = $this->matchesWebhookSignature($rawInput, $signature, $secretKeys);
+            if ($authenticated) {
+                $this->cacheWebhookSecrets($secretKeys);
+            }
         }
 
-        if (!$this->matchesWebhookSignature($rawInput, $signature, $secretKeys)) {
+        if (!$authenticated) {
             self::$logger->error('iFood webhook signature mismatch', [
-                'received_signature' => $signature,
                 'merchant_ids' => $this->collectMerchantIds($events),
             ]);
 
             return new Response('Invalid signature', Response::HTTP_UNAUTHORIZED);
         }
+
+        WebhookReceipt::record('ifood', $this->firstEventType($events));
 
         $queued = 0;
 
@@ -156,6 +175,52 @@ class iFoodController extends AbstractController
             'accepted' => true,
             'queued' => $queued,
         ], Response::HTTP_ACCEPTED);
+    }
+
+    /** Secrets that need no database: environment first, then the APCu cache of database secrets. */
+    private function fastWebhookSecrets(): array
+    {
+        $secrets = [];
+        $this->appendEnvironmentWebhookSecrets($secrets);
+
+        if (function_exists('apcu_fetch')) {
+            $cached = apcu_fetch(self::secretCacheKey());
+            if (is_array($cached)) {
+                foreach ($cached as $secret) {
+                    $this->appendSecret($secrets, $secret);
+                }
+            }
+        }
+
+        return array_values(array_unique($secrets));
+    }
+
+    private function cacheWebhookSecrets(array $secretKeys): void
+    {
+        if (function_exists('apcu_store') && $secretKeys !== []) {
+            // Short TTL: a rotated secret in Config takes effect within minutes,
+            // and the database path above still runs whenever the cache misses.
+            apcu_store(self::secretCacheKey(), $secretKeys, 300);
+        }
+    }
+
+    private static function secretCacheKey(): string
+    {
+        return 'ifood_webhook_secrets_v1';
+    }
+
+    private function firstEventType(array $events): string
+    {
+        foreach ($events as $event) {
+            if (is_array($event)) {
+                $type = strtoupper(trim((string) ($event['fullCode'] ?? $event['code'] ?? '')));
+                if ($type !== '') {
+                    return $type;
+                }
+            }
+        }
+
+        return 'UNKNOWN';
     }
 
     private function resolveWebhookSecrets(array $events): array

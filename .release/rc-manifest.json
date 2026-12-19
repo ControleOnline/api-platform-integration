@@ -1,18 +1,18 @@
 {
-  "version": "1.0.94",
+  "version": "1.0.95",
   "rc": 1,
-  "branch": "rc/1.0.94-rc.1",
-  "baseMaster": "aeecb48e4cf4a864b33fa7a46661befbe5cd820c",
-  "baseTag": "v1.0.93",
+  "branch": "rc/1.0.95-rc.1",
+  "baseMaster": "76e5251f64dd11e4ecb8cc4e2375659838c75b77",
+  "baseTag": "v1.0.94",
   "tasks": [
-    365
+    390
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "05275a0e186af3d842dbe6ea2954b21cef891bf5"
+    "ControleOnline/api-platform-integration": "3f9beb66a5429af07ddcd4e6a33cc6a1663d93a6"
   },
   "validation": {
-    "rc1": "fix(#365): preferencias de notificacao gravadas por tipo em extra_data (campo legado so flags 0/1), PUT nao estoura mais data_value varchar(255) com 500 SQLSTATE 1406. PR #393 mergeado em dev, lint-and-unit + source-policy verdes."
+    "rc1": "iFood KEEPALIVE rapido (segredo ambiente/cache APCu antes do banco, HMAC mantido) + registro ultimo recebimento webhooks iFood/99 + GET /webhook/health/{ifood,99food} com limiar ausencia (#390). PR #394 mergeado em dev, lint-and-unit + source-policy verdes, testes focados 9/9."
   }
 }

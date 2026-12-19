@@ -10,6 +10,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use ControleOnline\Service\IntegrationService;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\RequestPayloadService;
+use ControleOnline\Service\WebhookReceipt;
 
 class WebhookController extends AbstractController
 {
@@ -29,7 +30,6 @@ class WebhookController extends AbstractController
     ): Response {
         $rawInput = $request->getContent();
         $headerSign = $request->headers->get('didi-header-sign');
-        $appSecret = $_ENV['OAUTH_99FOOD_CLIENT_SECRET'];
         try {
             $payload = $this->requestPayloadService->decodeJsonContent($rawInput);
         } catch (\InvalidArgumentException $exception) {
@@ -52,20 +52,26 @@ class WebhookController extends AbstractController
             ]);
             return new Response('Missing signature', Response::HTTP_UNAUTHORIZED);
         }
-        $signStr = $rawInput . $appSecret;
-        $checkSign = md5($signStr);
-        
-        if ($checkSign !== $headerSign) {
+
+        $appSecret = (string) ($_ENV['OAUTH_99FOOD_CLIENT_SECRET'] ?? $_SERVER['OAUTH_99FOOD_CLIENT_SECRET'] ?? getenv('OAUTH_99FOOD_CLIENT_SECRET') ?: '');
+        if ($appSecret === '') {
+            self::$logger->error('Food99 webhook secret is not configured');
+            return new Response('Webhook not configured', Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
+        $checkSign = md5($rawInput . $appSecret);
+
+        if (!hash_equals($checkSign, (string) $headerSign)) {
             self::$logger->warning('Invalid signature', [
                 'event_type' => $payload['type'] ?? null,
                 'order_id' => isset($data['order_id']) ? (string) $data['order_id'] : null,
                 'order_index' => isset($info['order_index']) ? (string) $info['order_index'] : null,
                 'shop_id' => isset($shop['shop_id']) ? (string) $shop['shop_id'] : null,
-                'expected' => $checkSign,
-                'received' => $headerSign
             ]);
             return new Response('Invalid signature', Response::HTTP_UNAUTHORIZED);
         }
+
+        WebhookReceipt::record('99food', trim((string) ($payload['type'] ?? 'unknown')) ?: 'unknown');
 
         $meta = $this->buildWebhookMeta($payload, $rawInput);
         $existingIntegrationId = $integrationService->findRecentIntegrationIdByWebhookEvent('Food99', $meta['event_id']);
