@@ -18,6 +18,12 @@ class NotificationPreferencesService
     public const TYPES = ['order', 'ticket', 'ticketEscalation'];
     public const CHANNELS = ['push', 'email', 'whatsapp'];
 
+    /** extra_data.data_value is varchar(255); nothing stored may exceed it. */
+    public const STORAGE_VALUE_MAX_LENGTH = 255;
+
+    /** Legacy single field, kept as flags only for existing readers. */
+    public const STORAGE_FIELD = 'notificationPreferences';
+
     public const TYPE_LABELS = [
         'order' => 'Pedidos',
         'ticket' => 'Chamados',
@@ -113,6 +119,91 @@ class NotificationPreferencesService
         }
 
         return '';
+    }
+
+    /** Per-type extra_data field holding the full preferences of one type. */
+    public static function storageFieldForType(string $type): string
+    {
+        return self::STORAGE_FIELD . '.' . $type;
+    }
+
+    /**
+     * Values to persist in extra_data, keyed by field name
+     * (api-platform-integration#365).
+     *
+     * The full JSON of the three types (flags plus chosen e-mail/WhatsApp
+     * repeated per type, ~436 chars) does not fit extra_data.data_value
+     * varchar(255) and the PUT died with SQLSTATE 1406 in production. Each
+     * type is stored in its own field (full JSON of one type), and the
+     * legacy single field keeps only the enabled/channel flags as 0/1
+     * (214 chars; boolean flags alone would reach 262 with everything off),
+     * so existing readers of that field keep seeing the right switches.
+     *
+     * @param array<string, array{enabled: bool, channels: array<string, bool>, email: string, whatsapp: string}> $preferences normalized
+     * @return array<string, string> field name => JSON value
+     */
+    public static function storageValues(array $preferences): array
+    {
+        $normalized = self::normalize($preferences);
+        $values = [];
+        $flags = [];
+        foreach (self::TYPES as $type) {
+            $values[self::storageFieldForType($type)] = self::encodeJson($normalized[$type]);
+            $flags[$type] = [
+                'enabled' => $normalized[$type]['enabled'] ? 1 : 0,
+                'channels' => [
+                    'push' => $normalized[$type]['channels']['push'] ? 1 : 0,
+                    'email' => $normalized[$type]['channels']['email'] ? 1 : 0,
+                    'whatsapp' => $normalized[$type]['channels']['whatsapp'] ? 1 : 0,
+                ],
+            ];
+        }
+        $values[self::STORAGE_FIELD] = self::encodeJson($flags);
+
+        return $values;
+    }
+
+    /** First field whose value would overflow data_value, '' when all fit. */
+    public static function oversizedStorageField(array $storageValues): string
+    {
+        foreach ($storageValues as $field => $value) {
+            if (mb_strlen((string) $value) > self::STORAGE_VALUE_MAX_LENGTH) {
+                return (string) $field;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Rebuilds the stored preferences input from the per-type fields,
+     * falling back to the legacy single field when no per-type value
+     * exists (rows written before #365, or flags written by storageValues).
+     *
+     * @param array<string, ?string> $storedByType type => stored JSON
+     */
+    public static function decodeStoredPreferences(array $storedByType, ?string $legacy): ?array
+    {
+        $decoded = [];
+        foreach (self::TYPES as $type) {
+            $value = $storedByType[$type] ?? null;
+            $typePreferences = $value !== null ? json_decode($value, true) : null;
+            if (is_array($typePreferences)) {
+                $decoded[$type] = $typePreferences;
+            }
+        }
+        if ($decoded !== []) {
+            return $decoded;
+        }
+
+        $legacyDecoded = $legacy !== null ? json_decode($legacy, true) : null;
+
+        return is_array($legacyDecoded) ? $legacyDecoded : null;
+    }
+
+    private static function encodeJson(array $value): string
+    {
+        return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     public static function isChannelEnabled(array $preferences, string $type, string $channel): bool

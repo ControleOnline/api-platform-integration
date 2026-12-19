@@ -1,18 +1,18 @@
 {
-  "version": "1.0.92",
+  "version": "1.0.93",
   "rc": 1,
-  "branch": "rc/1.0.92-rc.1",
-  "baseMaster": "df28a5e71edd1dd7b372613d02cc7d91293a1125",
-  "baseTag": "v1.0.91",
+  "branch": "rc/1.0.93-rc.1",
+  "baseMaster": "2f78dce7b95d7a110c31799e048b9f1127e31903",
+  "baseTag": "v1.0.92",
   "tasks": [
-    381
+    386
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "9e6f549f31b3fbf0a0e076fe0aa7c3fc415990e7"
+    "ControleOnline/api-platform-integration": "827656f390b117d648daa3ee8dab4ef798d2b152"
   },
   "validation": {
-    "rc1": "api-platform-integration#381 (hotfix): Separação ML exclui produtos Full — PickingRules::isFullProduct(logistic_type fulfillment / inventory_id), MarketplacePickingService::lines() exclui linha se produto original ou canônico for Full e pula entry com envio fulfillment; MercadoLivreService::importItemPayload grava logistic_type/inventory_id (limpa valor velho quando vazio). Commit e10bf27 cherry-picked sobre master (9e6f549). CI PR #382 verde (lint-and-unit + source-policy)."
+    "rc1": "Separacao pela matriz deposito x display x integracao (#386, queue#24): filtro configuravel substitui exclusao fixa Full, display_id opcional. PR #387 mergeado em dev, lint-and-unit verde."
   }
 }
