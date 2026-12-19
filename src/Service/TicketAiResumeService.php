@@ -218,6 +218,7 @@ class TicketAiResumeService
             sprintf('Chamado sem resposta há %d minutos', $waitingMinutes),
             self::escalationText($task, $first, $waitingMinutes),
             (int) $task->getId(),
+            'ticketEscalation',
         );
     }
 

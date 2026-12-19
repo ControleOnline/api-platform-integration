@@ -17,11 +17,32 @@ class TicketPushService
         private EntityManagerInterface $manager,
         private FirebaseCloudMessagingService $fcm,
         private ?LoggerInterface $logger = null,
+        private ?NotificationRecipientPreferencesService $preferences = null,
     ) {}
 
-    /** @param list<int> $peopleIds */
-    public function send(array $peopleIds, string $title, string $body, int $taskId): int
+    /**
+     * Only to recipients whose saved preferences keep this type on push
+     * (api-platform-integration#375): "ticket" for new request/answer,
+     * "ticketEscalation" for the AI resume escalation.
+     *
+     * @param list<int> $peopleIds
+     */
+    public function send(array $peopleIds, string $title, string $body, int $taskId, string $type = 'ticket'): int
     {
+        if ($this->preferences !== null) {
+            $before = array_values(array_unique(array_filter(array_map('intval', $peopleIds))));
+            $peopleIds = $this->preferences->filterPeople($before, $type, 'push');
+            if (count($peopleIds) !== count($before)) {
+                $this->logger?->info('Ticket push skipped for recipients with this notification turned off.', [
+                    'taskId' => $taskId,
+                    'type' => $type,
+                    'skippedPeopleIds' => array_values(array_diff($before, $peopleIds)),
+                ]);
+            }
+        }
+        if ($peopleIds === []) {
+            return 0;
+        }
         $results = $this->deliver(
             $this->tokensByPlatform($peopleIds),
             $title,
