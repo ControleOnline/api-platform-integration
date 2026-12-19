@@ -31,6 +31,7 @@ use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, MarketplaceIntegrationStateProviderInterface
 {
     private const APP_CONTEXT = 'MercadoLivre';
+    private ?MercadoLivre\MercadoLivreListingService $listingService = null;
     private const CONFIG_ACCESS_TOKEN = 'mercado-livre-access-token';
     private const CONFIG_REFRESH_TOKEN = 'mercado-livre-refresh-token';
     private const CONFIG_USER_ID = 'mercado-livre-user-id';
@@ -479,6 +480,71 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     public function mcpGetOrder(People $provider, string $orderId): array
     {
         return $this->mercadoLivreClient->getOrder($orderId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetCategoryAttributes(People $provider, string $categoryId): array
+    {
+        return $this->listingService()->getCategoryAttributes($provider, $categoryId);
+    }
+
+    /**
+     * Creates a listing (or only validates it). Refuses duplicated SKUs and,
+     * with $pauseAfterCreate, pauses it right after creation (see MercadoLivreListingService).
+     *
+     * @param array<string, mixed> $item
+     */
+    public function mcpCreateItem(People $provider, array $item, bool $validateOnly = false, bool $pauseAfterCreate = true): array
+    {
+        $sellerId = trim((string) ($this->getStoredIntegrationState($provider)['user_id'] ?? ''));
+
+        return $this->listingService()->createItem($provider, $sellerId, $item, $validateOnly, $pauseAfterCreate);
+    }
+
+    /** @param array<string, mixed> $fields */
+    public function mcpUpdateItem(People $provider, string $itemId, array $fields): array
+    {
+        return $this->listingService()->updateItem($provider, $itemId, $fields);
+    }
+
+    public function mcpUpdateItemDescription(People $provider, string $itemId, string $plainText): array
+    {
+        return $this->listingService()->updateItemDescription($provider, $itemId, $plainText);
+    }
+
+    public function mcpUpdateItemStatus(People $provider, string $itemId, string $status): array
+    {
+        return $this->listingService()->updateItemStatus($provider, $itemId, $status);
+    }
+
+    /**
+     * Sync semantics (api-platform-mcp#230): the listing must be linked to a
+     * local product of this company (ExtraData MercadoLivre.id). Its local
+     * stock is pushed with the existing pushProductStock (same rules as the
+     * periodic sync: stock master, Full listings, status follows stock).
+     * Price is not pushed: the integration has no local->ML price sync yet.
+     * Not linked = clear error, nothing is sent.
+     */
+    public function mcpSyncItem(People $provider, string $itemId): array
+    {
+        $product = $this->findProductByRemoteId($itemId);
+        if (!$product instanceof Product || (int) $product->getCompany()?->getId() !== (int) $provider->getId()) {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'error' => 'item_not_linked',
+                'message' => 'Este anúncio não está vinculado a um produto local desta empresa. Importe-o com mercadolivre_import_products antes de sincronizar.',
+            ];
+        }
+
+        $result = $this->pushProductStock($provider, (int) $product->getId());
+        $result['price_synced'] = false;
+
+        return $result;
+    }
+
+    private function listingService(): MercadoLivre\MercadoLivreListingService
+    {
+        return $this->listingService ??= new MercadoLivre\MercadoLivreListingService($this->mercadoLivreClient);
     }
 
     /**
@@ -1628,6 +1694,10 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'category_id', $item['category_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'listing_type_id', $item['listing_type_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'catalog_product_id', $item['catalog_product_id'] ?? '', 'text', 'mercadolivre');
+        // Full (fulfillment) listing marks, api-platform-integration#381: the picking leaves Full products out.
+        // Written even when empty, so a listing that left Full clears the old value.
+        $this->syncProductListingMark((int) $product->getId(), 'logistic_type', (string) ($item['shipping']['logistic_type'] ?? ''));
+        $this->syncProductListingMark((int) $product->getId(), 'inventory_id', (string) ($item['inventory_id'] ?? ''));
         // GTIN of the listing (and of each variation when the payload carries it) feeds the picking scan (#274).
         $this->productBarcodes?->syncMercadoLivreItem((int) $product->getId(), $item);
 
@@ -2921,6 +2991,34 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ->getOneOrNullResult();
 
         return $item instanceof ProductShowcaseItem ? $item : null;
+    }
+
+    /**
+     * Upserts a Mercado Livre listing mark of the product (extra_data, context MercadoLivre), clearing it
+     * when the listing no longer carries it. ExtraDataService::upsertExtraDataValue ignores empty values,
+     * so an empty value blanks the stored rows here instead (api-platform-integration#381).
+     */
+    private function syncProductListingMark(int $productId, string $fieldName, string $value): void
+    {
+        if ($productId <= 0) {
+            return;
+        }
+        $value = trim($value);
+        if ($value !== '') {
+            $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', $productId, $fieldName, $value, 'text', 'mercadolivre');
+
+            return;
+        }
+
+        $this->entityManager->getConnection()->executeStatement(
+            "UPDATE extra_data
+                SET data_value = ''
+              WHERE entity_name = 'Product'
+                AND entity_id = :id
+                AND data_value <> ''
+                AND extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :field)",
+            ['id' => (string) $productId, 'context' => self::APP_CONTEXT, 'field' => $fieldName]
+        );
     }
 
     private function countImportedProducts(People $provider): int

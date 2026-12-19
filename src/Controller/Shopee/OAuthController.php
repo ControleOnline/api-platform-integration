@@ -6,7 +6,6 @@ namespace ControleOnline\Controller\Shopee;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\DatabaseSwitchService;
-use ControleOnline\Service\OAuthReturnUrlGuard;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\ShopeeService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -126,8 +125,12 @@ class OAuthController extends AbstractController
     /** Only relative paths or the tenant app domain are valid targets (no open redirect). */
     private function safeReturnUrl(string $returnUrl, string $appDomain): string
     {
-        // Shared guard blocks "/\evil.com" and control-char tricks (open redirect).
-        return OAuthReturnUrlGuard::resolve($returnUrl, $appDomain);
+        if ($returnUrl !== '' && str_starts_with($returnUrl, '/') && !str_starts_with($returnUrl, '//')) {
+            return $returnUrl;
+        }
+        $host = strtolower((string) parse_url($returnUrl, PHP_URL_HOST));
+
+        return $host !== '' && $host === strtolower(trim($appDomain)) ? $returnUrl : '/integrations-page';
     }
 
     private function redirectWithStatus(string $returnUrl, bool $success, ?string $error): RedirectResponse

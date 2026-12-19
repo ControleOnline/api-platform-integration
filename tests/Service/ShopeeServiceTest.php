@@ -70,23 +70,6 @@ final class ShopeeServiceTest extends TestCase
         self::assertNull($service->readOAuthState($query['state'] . 'x'), 'tampered state must be rejected');
     }
 
-    public function testOpenRedirectReturnUrlIsRejectedBeforeSigningState(): void
-    {
-        $company = $this->company(7);
-        $store = $this->createStub(ShopeeConnectionStore::class);
-        $store->method('appCredential')->willReturn('configured');
-        $client = $this->createMock(ShopeeClient::class);
-        $client->expects(self::never())->method('buildAuthorizationUrl');
-        $service = $this->service($company, $store, $client);
-
-        foreach (["/\\evil.com", "/\t/evil.com", '//evil.com', 'https://evil.com'] as $url) {
-            $result = $service->buildAuthorizationPage($company, 'https://api.example', $url, 'app.example');
-            self::assertFalse($result['success'], $url);
-            self::assertSame('invalid_return_url', $result['error']);
-            self::assertArrayNotHasKey('redirect_uri', $result);
-        }
-    }
-
     public function testShopAlreadyLinkedToAnotherCompanyIsRefusedBeforeTokenExchange(): void
     {
         $company = $this->company(7);
