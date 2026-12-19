@@ -1,18 +1,18 @@
 {
-  "version": "1.0.95",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.95-rc.1",
-  "baseMaster": "76e5251f64dd11e4ecb8cc4e2375659838c75b77",
-  "baseTag": "v1.0.94",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    390
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "3f9beb66a5429af07ddcd4e6a33cc6a1663d93a6"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
   "validation": {
-    "rc1": "iFood KEEPALIVE rapido (segredo ambiente/cache APCu antes do banco, HMAC mantido) + registro ultimo recebimento webhooks iFood/99 + GET /webhook/health/{ifood,99food} com limiar ausencia (#390). PR #394 mergeado em dev, lint-and-unit + source-policy verdes, testes focados 9/9."
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
   }
 }
