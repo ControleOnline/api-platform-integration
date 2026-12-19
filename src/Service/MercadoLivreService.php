@@ -31,6 +31,7 @@ use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, MarketplaceIntegrationStateProviderInterface
 {
     private const APP_CONTEXT = 'MercadoLivre';
+    private ?MercadoLivre\MercadoLivreListingService $listingService = null;
     private const CONFIG_ACCESS_TOKEN = 'mercado-livre-access-token';
     private const CONFIG_REFRESH_TOKEN = 'mercado-livre-refresh-token';
     private const CONFIG_USER_ID = 'mercado-livre-user-id';
@@ -479,6 +480,71 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
     public function mcpGetOrder(People $provider, string $orderId): array
     {
         return $this->mercadoLivreClient->getOrder($orderId, $provider) ?? ['success' => false, 'error' => 'empty_response'];
+    }
+
+    public function mcpGetCategoryAttributes(People $provider, string $categoryId): array
+    {
+        return $this->listingService()->getCategoryAttributes($provider, $categoryId);
+    }
+
+    /**
+     * Creates a listing (or only validates it). Refuses duplicated SKUs and,
+     * with $pauseAfterCreate, pauses it right after creation (see MercadoLivreListingService).
+     *
+     * @param array<string, mixed> $item
+     */
+    public function mcpCreateItem(People $provider, array $item, bool $validateOnly = false, bool $pauseAfterCreate = true): array
+    {
+        $sellerId = trim((string) ($this->getStoredIntegrationState($provider)['user_id'] ?? ''));
+
+        return $this->listingService()->createItem($provider, $sellerId, $item, $validateOnly, $pauseAfterCreate);
+    }
+
+    /** @param array<string, mixed> $fields */
+    public function mcpUpdateItem(People $provider, string $itemId, array $fields): array
+    {
+        return $this->listingService()->updateItem($provider, $itemId, $fields);
+    }
+
+    public function mcpUpdateItemDescription(People $provider, string $itemId, string $plainText): array
+    {
+        return $this->listingService()->updateItemDescription($provider, $itemId, $plainText);
+    }
+
+    public function mcpUpdateItemStatus(People $provider, string $itemId, string $status): array
+    {
+        return $this->listingService()->updateItemStatus($provider, $itemId, $status);
+    }
+
+    /**
+     * Sync semantics (api-platform-mcp#230): the listing must be linked to a
+     * local product of this company (ExtraData MercadoLivre.id). Its local
+     * stock is pushed with the existing pushProductStock (same rules as the
+     * periodic sync: stock master, Full listings, status follows stock).
+     * Price is not pushed: the integration has no local->ML price sync yet.
+     * Not linked = clear error, nothing is sent.
+     */
+    public function mcpSyncItem(People $provider, string $itemId): array
+    {
+        $product = $this->findProductByRemoteId($itemId);
+        if (!$product instanceof Product || (int) $product->getCompany()?->getId() !== (int) $provider->getId()) {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'error' => 'item_not_linked',
+                'message' => 'Este anúncio não está vinculado a um produto local desta empresa. Importe-o com mercadolivre_import_products antes de sincronizar.',
+            ];
+        }
+
+        $result = $this->pushProductStock($provider, (int) $product->getId());
+        $result['price_synced'] = false;
+
+        return $result;
+    }
+
+    private function listingService(): MercadoLivre\MercadoLivreListingService
+    {
+        return $this->listingService ??= new MercadoLivre\MercadoLivreListingService($this->mercadoLivreClient);
     }
 
     /**
