@@ -220,6 +220,71 @@ final class MercadoLivreListingServiceTest extends TestCase
         ]));
     }
 
+    public function testUploadClipToActiveItemEntersModeration(): void
+    {
+        $video = "\x00\x00\x00\x18ftypmp42" . str_repeat("\x00", 64);
+        $this->client->method('getItem')->with('MLB8197502708')->willReturn(['id' => 'MLB8197502708', 'status' => 'active']);
+        $this->client->expects(self::once())->method('uploadItemClip')
+            ->with('MLB8197502708', 'cayatek-ia5255.mp4', $video, 'video/mp4', 'MLB')
+            ->willReturn(['status' => 201, 'body' => ['status' => 'accepted', 'clip_uuid' => 'clip-123', 'site_ids' => ['MLB']]]);
+
+        $result = $this->service->uploadItemClip($this->provider, 'MLB8197502708', 'cayatek-ia5255.mp4', $video);
+
+        self::assertTrue($result['success']);
+        self::assertSame('clip-123', $result['clip_uuid']);
+        self::assertSame('accepted', $result['status']);
+        self::assertSame(['MLB'], $result['site_ids']);
+    }
+
+    public function testUploadClipRejectsInvalidVideoAndInactiveItemWithoutUploading(): void
+    {
+        $this->client->expects(self::never())->method('uploadItemClip');
+        $this->client->method('getItem')->willReturn(['id' => 'MLB1', 'status' => 'paused']);
+
+        $invalid = $this->service->uploadItemClip($this->provider, 'MLB1', 'foto.jpg', 'not-a-video');
+        self::assertSame('invalid_video', $invalid['error']);
+
+        $fakeMp4 = $this->service->uploadItemClip($this->provider, 'MLB1', 'clip.mp4', 'plain text, not iso-bmff');
+        self::assertSame('invalid_video', $fakeMp4['error']);
+
+        $paused = $this->service->uploadItemClip($this->provider, 'MLB1', 'clip.mp4', "\x00\x00\x00\x18ftypmp42" . str_repeat("\x00", 16));
+        self::assertSame('item_not_active', $paused['error']);
+    }
+
+    public function testUploadClipPolicyAgent403IsSanitizedWithSellerPanelHint(): void
+    {
+        $this->client->method('getItem')->willReturn(['id' => 'MLB1', 'status' => 'active']);
+        $this->client->method('uploadItemClip')->willReturn(['status' => 403, 'body' => [
+            'message' => 'Forbidden by PolicyAgent APP_USR-123456789-secret',
+            'error' => 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES',
+            'status' => 403,
+        ]]);
+
+        $result = $this->service->uploadItemClip($this->provider, 'MLB1', 'clip.mp4', "\x00\x00\x00\x18ftypmp42" . str_repeat("\x00", 16));
+
+        self::assertFalse($result['success']);
+        self::assertSame(403, $result['http_status']);
+        self::assertSame('PA_UNAUTHORIZED_RESULT_FROM_POLICIES', $result['ml_error']);
+        self::assertStringNotContainsString('APP_USR', $result['message']);
+        self::assertStringContainsString('tela do vendedor', $result['hint']);
+    }
+
+    public function testGetItemClipsMapsModerationAndEmptyList(): void
+    {
+        $this->client->method('getItemClips')->willReturnOnConsecutiveCalls(
+            ['status' => 200, 'body' => ['parent_item_id' => 'MLB1', 'clips' => [
+                ['clip_uuid' => 'clip-1', 'metadata' => [['site_id' => 'MLB', 'status' => 'UNDER_REVIEW']]],
+            ]]],
+            ['status' => 404, 'body' => ['message' => 'No clips found for itemId: MLB2']],
+        );
+
+        $result = $this->service->getItemClips($this->provider, 'MLB1');
+        self::assertTrue($result['success']);
+        self::assertSame([['clip_uuid' => 'clip-1', 'metadata' => [['site_id' => 'MLB', 'status' => 'UNDER_REVIEW']]]], $result['clips']);
+
+        self::assertSame(['success' => true, 'item_id' => 'MLB2', 'clips' => []], $this->service->getItemClips($this->provider, 'MLB2'));
+    }
+
     /** @return array<string, mixed> */
     private function item(): array
     {
