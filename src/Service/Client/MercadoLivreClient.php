@@ -331,6 +331,39 @@ class MercadoLivreClient
     }
 
     /**
+     * Clips of a listing with moderation status per site:
+     * GET /marketplace/items/{id}/clips (Working with Clips, documented for
+     * Global Selling; local sellers may get 403 PolicyAgent).
+     *
+     * @return array{status: int, body: array}
+     */
+    public function getItemClips(string $itemId, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh('GET', '/marketplace/items/' . rawurlencode(trim($itemId)) . '/clips', [], $provider);
+    }
+
+    /**
+     * Uploads one clip (short vertical video) to an active listing:
+     * POST /marketplace/items/{id}/clips/upload, multipart field "file"
+     * plus "site_id" (e.g. MLB). The clip enters Mercado Livre moderation
+     * (24-48h) before it shows on the listing.
+     *
+     * @return array{status: int, body: array}
+     */
+    public function uploadItemClip(string $itemId, string $filename, string $content, string $contentType, string $siteId, ?People $provider = null): array
+    {
+        return $this->requestMultipart(
+            '/marketplace/items/' . rawurlencode(trim($itemId)) . '/clips/upload',
+            'file',
+            $filename,
+            $content,
+            $contentType,
+            $provider,
+            ['site_id' => $siteId]
+        );
+    }
+
+    /**
      * Seller items carrying this SKU, either in the SELLER_SKU attribute
      * (seller_sku) or in seller_custom_field (sku). Null when the search failed.
      *
@@ -560,15 +593,18 @@ class MercadoLivreClient
      *
      * @return array{status: int, body: array}
      */
-    public function requestMultipart(string $path, string $field, string $filename, string $content, string $contentType, ?People $provider = null): array
+    /** @param array<string, string> $extraFields plain multipart fields sent alongside the file */
+    public function requestMultipart(string $path, string $field, string $filename, string $content, string $contentType, ?People $provider = null, array $extraFields = []): array
     {
-        $form = new \Symfony\Component\Mime\Part\Multipart\FormDataPart([
+        $form = new \Symfony\Component\Mime\Part\Multipart\FormDataPart(array_merge($extraFields, [
             $field => new \Symfony\Component\Mime\Part\DataPart($content, $filename, $contentType),
-        ]);
+        ]));
 
         return $this->sendWithRefresh('POST', $path, [
             'headers' => $form->getPreparedHeaders()->toArray(),
-            'body' => $form->bodyToIterable(),
+            // String body, not an iterable: a 401 token-refresh retry must
+            // be able to replay the exact same multipart payload.
+            'body' => $form->bodyToString(),
         ], $provider);
     }
 

@@ -128,6 +128,16 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         return $this->mercadoLivreService->mcpSyncItem($this->resolveConnectedCompany($companyId), $itemId);
     }
 
+    public function getItemClips(int $companyId, string $itemId): array
+    {
+        return $this->mercadoLivreService->mcpGetItemClips($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function uploadItemClip(int $companyId, string $itemId, string $filename, string $content, ?string $siteId = null): array
+    {
+        return $this->mercadoLivreService->mcpUploadItemClip($this->resolveConnectedCompany($companyId), $itemId, $filename, $content, $siteId);
+    }
+
     private function resolveConnectedCompany(int $companyId): People
     {
         $company = $this->resolveAccessibleCompany($companyId);

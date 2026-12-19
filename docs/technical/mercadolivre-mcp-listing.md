@@ -10,6 +10,8 @@
 | `mcpUpdateItem` | PUT /items/{id} | only the given fields |
 | `mcpUpdateItemDescription` | PUT /items/{id}/description?api_version=2 (POST when the item has none) | plain text |
 | `mcpUpdateItemStatus` | PUT /items/{id} status (existing `updateItemStatus`, now also `closed`) | active/paused/closed |
+| `mcpGetItemClips` | GET /marketplace/items/{id}/clips | Clips with moderation status per site; "no clips" 404 = success with empty list. |
+| `mcpUploadItemClip` | GET /items/{id} (must be active), then POST /marketplace/items/{id}/clips/upload multipart `file` + `site_id` | MP4/MOV/MPEG/AVI checked locally (extension + magic bytes, max 280 MB); duration/resolution/moderation (24-48h) are Mercado Livre's. A 403 (PolicyAgent, measured for local Brazilian listings on other apps) returns the sanitized ML error plus the seller-panel upload path as `hint` — reconnecting does not fix it and no parallel ML app is used. |
 | `mcpSyncItem` | existing `pushProductStock` | The listing must be linked (ExtraData MercadoLivre.id) to a local product of the company; its local stock is pushed with the usual rules (stock master, Full, status follows stock). Price is not pushed (no local->ML price sync exists). Not linked = `item_not_linked`, nothing sent. |
 
 Errors are returned as `success:false`, `http_status`, `ml_error`, `message` and `causes[{code,type,message,references}]` only; credential-looking strings are redacted. Tests: `tests/Service/MercadoLivreListingServiceTest.php` (mocked client, runs in CI) and `MercadoLivreClientTest`.

@@ -26,6 +26,15 @@ final class MercadoLivreListingService
 {
     private const MAX_CAUSES = 20;
     private const MAX_TEXT = 500;
+    /** Mercado Livre Clips limits: MP4/MOV/MPEG/AVI, max 280 MB, active listing. */
+    private const CLIP_MAX_BYTES = 280 * 1024 * 1024;
+    private const CLIP_CONTENT_TYPES = [
+        'mp4' => 'video/mp4',
+        'mov' => 'video/quicktime',
+        'mpeg' => 'video/mpeg',
+        'mpg' => 'video/mpeg',
+        'avi' => 'video/x-msvideo',
+    ];
 
     public function __construct(
         private readonly MercadoLivreClient $client,
@@ -162,6 +171,128 @@ final class MercadoLivreListingService
     }
 
     /**
+     * Clips of a listing and their moderation status per site. A listing
+     * without clips is success with an empty list, not an error.
+     */
+    public function getItemClips(People $provider, string $itemId): array
+    {
+        $result = $this->client->getItemClips($itemId, $provider);
+        if ($result['status'] === 404 && stripos((string) ($result['body']['message'] ?? ''), 'no clips') !== false) {
+            return ['success' => true, 'item_id' => $itemId, 'clips' => []];
+        }
+        if ($result['status'] < 200 || $result['status'] >= 300) {
+            return ['item_id' => $itemId] + self::clipError($result['status'], $result['body'], 'get_item_clips');
+        }
+
+        $clips = [];
+        foreach ((array) ($result['body']['clips'] ?? []) as $clip) {
+            if (!is_array($clip)) {
+                continue;
+            }
+            $metadata = [];
+            foreach ((array) ($clip['metadata'] ?? []) as $meta) {
+                if (is_array($meta)) {
+                    $metadata[] = array_filter([
+                        'site_id' => self::safeText($meta['site_id'] ?? null),
+                        'status' => self::safeText($meta['status'] ?? $meta['moderation_status'] ?? null),
+                    ], static fn (mixed $value): bool => $value !== null);
+                }
+            }
+            $clips[] = array_filter([
+                'clip_uuid' => self::safeText($clip['clip_uuid'] ?? null),
+                'metadata' => $metadata,
+            ], static fn (mixed $value): bool => $value !== null && $value !== []);
+        }
+
+        return ['success' => true, 'item_id' => $itemId, 'clips' => $clips];
+    }
+
+    /**
+     * Uploads a clip to an active listing. Format and size are checked
+     * locally (extension + magic bytes); duration/resolution/moderation are
+     * Mercado Livre's call and its sanitized error is returned verbatim.
+     */
+    public function uploadItemClip(People $provider, string $itemId, string $filename, string $content, ?string $siteId = null): array
+    {
+        $filename = basename(trim($filename));
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $contentType = self::CLIP_CONTENT_TYPES[$extension] ?? null;
+        if ($contentType === null || $content === '' || !self::looksLikeVideo($extension, $content)) {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'error' => 'invalid_video',
+                'message' => 'Envie um vídeo MP4, MOV, MPEG ou AVI válido (vertical, 10-61s, mín. 360x640).',
+            ];
+        }
+        if (strlen($content) > self::CLIP_MAX_BYTES) {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'error' => 'video_too_large',
+                'message' => 'O clip excede o máximo de 280 MB do Mercado Livre.',
+            ];
+        }
+
+        // Clips only attach to active listings; fail before uploading bytes.
+        $item = $this->client->getItem($itemId, $provider);
+        if (!is_array($item)) {
+            return ['item_id' => $itemId] + $this->failureFromLastError('upload_item_clip');
+        }
+        if (($item['status'] ?? null) !== 'active') {
+            return [
+                'success' => false,
+                'item_id' => $itemId,
+                'error' => 'item_not_active',
+                'message' => 'Clips só podem ser enviados para anúncios ativos; status atual: ' . (string) ($item['status'] ?? 'desconhecido') . '.',
+            ];
+        }
+
+        $siteId = strtoupper(trim((string) $siteId));
+        if (preg_match('/^[A-Z]{3}$/', $siteId) !== 1) {
+            $siteId = substr(strtoupper($itemId), 0, 3);
+        }
+
+        $result = $this->client->uploadItemClip($itemId, $filename, $content, $contentType, $siteId, $provider);
+        if ($result['status'] < 200 || $result['status'] >= 300) {
+            return ['item_id' => $itemId] + self::clipError($result['status'], $result['body'], 'upload_item_clip');
+        }
+
+        return array_filter([
+            'success' => true,
+            'item_id' => $itemId,
+            'clip_uuid' => self::safeText($result['body']['clip_uuid'] ?? null),
+            'status' => self::safeText($result['body']['status'] ?? null) ?? 'accepted',
+            'site_ids' => is_array($result['body']['site_ids'] ?? null)
+                ? array_values(array_filter(array_map(self::safeText(...), $result['body']['site_ids'])))
+                : [$siteId],
+            'moderation' => 'Clip enviado; entra em moderação do Mercado Livre (24-48h). Confira com mercadolivre_get_item_clips.',
+        ], static fn (mixed $value): bool => $value !== null && $value !== []);
+    }
+
+    private static function looksLikeVideo(string $extension, string $content): bool
+    {
+        return match ($extension) {
+            // ISO-BMFF (MP4/MOV): size + "ftyp" box at offset 4.
+            'mp4', 'mov' => strlen($content) > 8 && substr($content, 4, 4) === 'ftyp',
+            'avi' => str_starts_with($content, 'RIFF') && substr($content, 8, 4) === 'AVI ',
+            'mpeg', 'mpg' => str_starts_with($content, "\x00\x00\x01\xBA") || str_starts_with($content, "\x00\x00\x01\xB3"),
+            default => false,
+        };
+    }
+
+    /** Sanitized ML error, plus the seller-panel path when Clips API is policy-blocked. */
+    private static function clipError(int $status, array $body, string $operation): array
+    {
+        $error = self::sanitizeError($status, $body, $operation);
+        if ($status === 403) {
+            $error['hint'] = 'O Mercado Livre recusou a API de Clips para este app/anúncio (403). Reconectar a conta não resolve: suba o vídeo pela tela do vendedor (Central de Vendedores > Marketing > Clips > Enviar um vídeo) e vincule ao anúncio ativo.';
+        }
+
+        return $error;
+    }
+
+    /**
      * SKUs present in an item payload: seller_custom_field and SELLER_SKU
      * attribute, at item and variation level.
      *
@@ -223,7 +354,7 @@ final class MercadoLivreListingService
             'operation' => $operation,
             'error' => 'mercadolivre_error',
             'http_status' => $status,
-            'ml_error' => self::safeText($body['error'] ?? null),
+            'ml_error' => self::safeText($body['error'] ?? $body['error_status'] ?? null),
             'message' => self::safeText($body['message'] ?? null) ?? ($status === 0 ? 'Mercado Livre indisponível ou sem resposta' : null),
             'causes' => $causes,
         ], static fn (mixed $value): bool => $value !== null && $value !== []);
