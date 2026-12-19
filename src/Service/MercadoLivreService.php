@@ -1694,6 +1694,10 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'category_id', $item['category_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'listing_type_id', $item['listing_type_id'] ?? '', 'text', 'mercadolivre');
         $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), 'catalog_product_id', $item['catalog_product_id'] ?? '', 'text', 'mercadolivre');
+        // Full (fulfillment) listing marks, api-platform-integration#381: the picking leaves Full products out.
+        // Written even when empty, so a listing that left Full clears the old value.
+        $this->syncProductListingMark((int) $product->getId(), 'logistic_type', (string) ($item['shipping']['logistic_type'] ?? ''));
+        $this->syncProductListingMark((int) $product->getId(), 'inventory_id', (string) ($item['inventory_id'] ?? ''));
         // GTIN of the listing (and of each variation when the payload carries it) feeds the picking scan (#274).
         $this->productBarcodes?->syncMercadoLivreItem((int) $product->getId(), $item);
 
@@ -2987,6 +2991,34 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ->getOneOrNullResult();
 
         return $item instanceof ProductShowcaseItem ? $item : null;
+    }
+
+    /**
+     * Upserts a Mercado Livre listing mark of the product (extra_data, context MercadoLivre), clearing it
+     * when the listing no longer carries it. ExtraDataService::upsertExtraDataValue ignores empty values,
+     * so an empty value blanks the stored rows here instead (api-platform-integration#381).
+     */
+    private function syncProductListingMark(int $productId, string $fieldName, string $value): void
+    {
+        if ($productId <= 0) {
+            return;
+        }
+        $value = trim($value);
+        if ($value !== '') {
+            $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', $productId, $fieldName, $value, 'text', 'mercadolivre');
+
+            return;
+        }
+
+        $this->entityManager->getConnection()->executeStatement(
+            "UPDATE extra_data
+                SET data_value = ''
+              WHERE entity_name = 'Product'
+                AND entity_id = :id
+                AND data_value <> ''
+                AND extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :field)",
+            ['id' => (string) $productId, 'context' => self::APP_CONTEXT, 'field' => $fieldName]
+        );
     }
 
     private function countImportedProducts(People $provider): int

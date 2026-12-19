@@ -104,4 +104,34 @@ class PickingRulesTest extends TestCase
         ], PickingRules::mercadoLivreGtins($item));
         self::assertSame([], PickingRules::mercadoLivreGtins(['attributes' => [['id' => 'GTIN', 'value_name' => 'sem código']]]));
     }
+
+    public function testFullProductByListingLogisticType(): void
+    {
+        self::assertTrue(PickingRules::isFullProduct('fulfillment', null));
+        self::assertTrue(PickingRules::isFullProduct('  FulFillment ', ''));
+        self::assertTrue(PickingRules::isFullProduct("fulfillment\n", '   '));
+    }
+
+    public function testFullProductByInventoryId(): void
+    {
+        self::assertTrue(PickingRules::isFullProduct(null, 'ABCD12345'));
+        self::assertTrue(PickingRules::isFullProduct('xd_drop_off', 'ABCD12345'));
+        self::assertTrue(PickingRules::isFullProduct('self_service', ' ABCD12345 '));
+    }
+
+    public function testNonFullListingsStayInPicking(): void
+    {
+        foreach (['xd_drop_off', 'self_service', 'cross_docking', 'drop_off'] as $logisticType) {
+            self::assertFalse(PickingRules::isFullProduct($logisticType, null), $logisticType);
+            self::assertFalse(PickingRules::isFullProduct($logisticType, ''), $logisticType);
+            self::assertFalse(PickingRules::isFullProduct($logisticType, '   '), $logisticType);
+        }
+    }
+
+    public function testMissingDataIsNotFull(): void
+    {
+        self::assertFalse(PickingRules::isFullProduct(null, null));
+        self::assertFalse(PickingRules::isFullProduct('', ''));
+        self::assertFalse(PickingRules::isFullProduct('  ', '  '));
+    }
 }

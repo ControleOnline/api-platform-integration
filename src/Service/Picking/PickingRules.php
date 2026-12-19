@@ -14,6 +14,23 @@ final class PickingRules
 {
     private const EPSILON = 1e-9;
 
+    /**
+     * True when the product's Mercado Livre listing is Full (fulfillment), api-platform-integration#381:
+     * the listing's shipping.logistic_type is "fulfillment" or the product carries a Full inventory_id.
+     *
+     * The shipment's logistic type is not enough: a Full listing can still produce an agency (xd_drop_off)
+     * or Flex (self_service) shipment, and Full stock is not picked by the store (Mercado Livre's warehouse
+     * ships it), so such items never belong in the picking list.
+     */
+    public static function isFullProduct(?string $logisticType, ?string $inventoryId): bool
+    {
+        if (mb_strtolower(trim((string) $logisticType)) === 'fulfillment') {
+            return true;
+        }
+
+        return trim((string) $inventoryId) !== '';
+    }
+
     /** "12:" (whole product) or "12:v:<marketplace variation id>" or "12:t:<hash of the variation text>". */
     public static function groupKey(int $productId, string $variationId = '', string $variation = ''): string
     {
