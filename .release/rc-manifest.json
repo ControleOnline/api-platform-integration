@@ -1,25 +1,18 @@
 {
-  "version": "1.0.98",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.98-rc.1",
-  "baseMaster": "fd18b2fe7ce3af2d6a708cf1c6b409f98a7c8f32",
-  "baseTag": "v1.0.97",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    1209
+    399
   ],
-  "taskRepository": "ControleOnline/app-community",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "670c140e8f496a49a3bd943ea9d296d9e375cde1"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
-  "integration": [
-    {
-      "task": 1209,
-      "source": "task-1209 @552a2fae (cherry-pick -x)",
-      "result": "670c140e8f496a49a3bd943ea9d296d9e375cde1"
-    }
-  ],
   "validation": {
-    "rc1": "Correção da recusa da Security em app-community#1209: Amazon OAuth state grava o app_domain de DomainService::getDomain() (tenant autenticado); app_domain divergente no payload -> 400 app_domain_mismatch. Cherry-pick limpo de 552a2fae sobre master v1.0.97. Amazon suites 26/26 OK; suite completa sem regressão vs master (mesmos 66 erros/6 falhas de ambiente do host em ambos, +4 testes novos passando). O restante do #1209 (integration 486a90d e mcp b1fc810) já está em produção (integration <= 1.0.97, mcp >= 1.0.75). QA e Security aceitos."
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
   }
 }
