@@ -7,6 +7,7 @@ namespace ControleOnline\Controller\Amazon;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\AmazonSpService;
 use ControleOnline\Service\DatabaseSwitchService;
+use ControleOnline\Service\OAuthReturnUrlGuard;
 use ControleOnline\Service\PeopleService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -26,6 +27,7 @@ class OAuthController extends AbstractController
         private readonly PeopleService $peopleService,
         private readonly AmazonSpService $amazonSpService,
         private readonly DatabaseSwitchService $databaseSwitchService,
+        private readonly \ControleOnline\Service\DomainService $domainService,
     ) {
     }
 
@@ -34,6 +36,10 @@ class OAuthController extends AbstractController
     public function getAuthorizationPage(Request $request): JsonResponse
     {
         $payload = $this->jsonBody($request);
+        $appDomain = $this->resolveStateAppDomain($payload);
+        if ($appDomain === null) {
+            return new JsonResponse(['error' => 'app_domain_mismatch'], Response::HTTP_BAD_REQUEST);
+        }
         $provider = $this->resolveProvider($request, $payload);
         if (!$provider) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
@@ -42,7 +48,7 @@ class OAuthController extends AbstractController
             $provider,
             $request->getSchemeAndHttpHost(),
             is_string($payload['return_url'] ?? null) ? $payload['return_url'] : null,
-            (string) ($payload['app_domain'] ?? $request->headers->get('app-domain', ''))
+            $appDomain
         );
 
         return new JsonResponse($result, !empty($result['success']) ? 200 : 400);
@@ -104,12 +110,8 @@ class OAuthController extends AbstractController
     /** Only relative paths or the tenant app domain are valid targets (no open redirect). */
     private function safeReturnUrl(string $returnUrl, string $appDomain): string
     {
-        if ($returnUrl !== '' && str_starts_with($returnUrl, '/') && !str_starts_with($returnUrl, '//')) {
-            return $returnUrl;
-        }
-        $host = strtolower((string) parse_url($returnUrl, PHP_URL_HOST));
-
-        return $host !== '' && $host === strtolower(trim($appDomain)) ? $returnUrl : '/integrations-page';
+        // Shared guard blocks "/\evil.com" and control-char tricks (open redirect).
+        return OAuthReturnUrlGuard::resolve($returnUrl, $appDomain);
     }
 
     private function redirectWithStatus(string $returnUrl, bool $success, ?string $error): RedirectResponse
@@ -146,5 +148,26 @@ class OAuthController extends AbstractController
         }
 
         return null;
+    }
+
+    /**
+     * The callback switches to the tenant stored in the state, so the state must carry the tenant
+     * the request was authorized against (DomainService), never a client-chosen domain. A payload
+     * app_domain that differs from it is rejected (null) to block cross-tenant seller binding.
+     */
+    private function resolveStateAppDomain(array $payload): ?string
+    {
+        $tenantDomain = strtolower(trim((string) $this->domainService->getDomain()));
+        $requested = $payload['app_domain'] ?? null;
+        if ($requested === null || $requested === '') {
+            return $tenantDomain;
+        }
+        if (!is_string($requested)) {
+            return null;
+        }
+        $requested = strtolower(trim($requested));
+        $requestedHost = str_contains($requested, '//') ? (string) parse_url($requested, PHP_URL_HOST) : $requested;
+
+        return $requestedHost === $tenantDomain ? $tenantDomain : null;
     }
 }
