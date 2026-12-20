@@ -1,18 +1,18 @@
 {
-  "version": "1.0.97",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.97-rc.1",
-  "baseMaster": "abef0e59a6f84a7d4897efb7213b7da54b0cc6a0",
-  "baseTag": "v1.0.96",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    375
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "0fe28a84cb36581baaa58ab5e886126614b4c321"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
   "validation": {
-    "rc1": "Registro do token push do aparelho para a pessoa logada (#375, ui-common#243): PUT/DELETE /notifications/push-token e GET /notifications/push-status (só tokenHash, nunca o token), sem depender de empresa/admin/entityId; /notifications/test casa por deviceEntityId ou device; disparos reais (TicketPushService, ManagerOrderPushService, escalonamento) respeitam as preferências salvas da pessoa. PR #376 mergeado em dev, lint-and-unit (inclui SQLite com --fail-on-skipped) + source-policy verdes. Par com ui-common (registro pelo endpoint novo)."
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
   }
 }
