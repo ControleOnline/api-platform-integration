@@ -12,6 +12,13 @@ class SendTicketPushMessage
      */
     public string $type = 'ticket';
 
+    /**
+     * Task type of the request (relationship, support...): picks the app that
+     * gets the push on a phone with more than one (api-platform-integration#420).
+     * '' for messages queued before this field existed.
+     */
+    public string $taskType = '';
+
     /** @param list<int> $peopleIds */
     public function __construct(
         public array $peopleIds,
@@ -19,7 +26,9 @@ class SendTicketPushMessage
         public string $body,
         public int $taskId,
         string $type = 'ticket',
+        string $taskType = '',
     ) {
         $this->type = $type;
+        $this->taskType = $taskType;
     }
 }
