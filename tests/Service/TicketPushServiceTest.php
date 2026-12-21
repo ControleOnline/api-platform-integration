@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Integration\Tests\Service;
 
+use ControleOnline\Service\DevicePushTokenService;
 use ControleOnline\Service\FirebaseCloudMessagingService;
 use ControleOnline\Service\NotificationRecipientPreferencesService;
 use ControleOnline\Service\TicketPushService;
@@ -99,5 +100,137 @@ final class TicketPushServiceTest extends TestCase
         $sent = [];
         self::assertSame(0, $service->send([7], 'Nova mensagem', 'Oi', 64));
         self::assertSame([], $sent);
+    }
+
+    private const PHONE = '6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b';
+
+    /**
+     * api-platform-integration#420: one phone with Gestor and CRM (same phoneId) gets a request
+     * push in one app only, chosen by the task type; the other person on the phone still gets hers.
+     */
+    public function testOneAppPerPhoneChosenByTaskType(): void
+    {
+        $rows = [
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7, self::PHONE)]]),
+            $this->row(2, ['crm' => ['android' => $this->entry('crm-7', 7, self::PHONE)]]),
+            $this->row(3, ['crm' => ['web' => $this->entry('browser-7', 7)]]),
+            // Someone else signed in on the same phone (CRM): a recipient of her own.
+            $this->row(4, ['crm' => ['android' => $this->entry('crm-8', 8, self::PHONE)]]),
+        ];
+
+        [$service, $sent] = $this->service($rows);
+        self::assertSame(3, $service->send([7, 8], 'Novo chamado', '#1', 1, 'ticket', 'relationship'));
+        self::assertSame(['crm-7', 'browser-7', 'crm-8'], $sent->tokens);
+
+        [$service, $sent] = $this->service($rows);
+        self::assertSame(3, $service->send([7, 8], 'Novo chamado', '#1', 1, 'ticket', 'support'));
+        self::assertSame(['gestor-7', 'browser-7', 'crm-8'], $sent->tokens);
+
+        // Messages queued before taskType existed, ia/triage contacts: Gestor first.
+        foreach (['', 'ia', 'triage', 'unknown'] as $taskType) {
+            [$service, $sent] = $this->service($rows);
+            $service->send([7], 'Novo chamado', '#1', 1, 'ticket', $taskType);
+            self::assertSame(['gestor-7', 'browser-7'], $sent->tokens, $taskType);
+        }
+    }
+
+    public function testCommercialRequestGoesToTheGestorWhenTheCrmIsNotOnThePhone(): void
+    {
+        [$service, $sent] = $this->service([
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7, self::PHONE)]]),
+            $this->row(2, ['delivery' => ['android' => $this->entry('delivery-7', 7, self::PHONE)]]),
+        ]);
+
+        self::assertSame(1, $service->send([7], 'Novo chamado', '#1', 1, 'ticket', 'relationship'));
+        self::assertSame(['gestor-7'], $sent->tokens);
+    }
+
+    public function testADeadTokenIsDroppedAndTheNextAppOfThePhoneGetsThePushRightAway(): void
+    {
+        $pushTokens = $this->createMock(DevicePushTokenService::class);
+        $pushTokens->expects(self::once())->method('forgetToken')->with(2, 'crm-7')->willReturn(1);
+
+        [$service, $sent] = $this->service([
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7, self::PHONE)]]),
+            $this->row(2, ['crm' => ['android' => $this->entry('crm-7', 7, self::PHONE)]]),
+        ], ['crm-7' => 'HTTP 404 UNREGISTERED Requested entity was not found.'], $pushTokens);
+
+        self::assertSame(1, $service->send([7], 'Novo chamado', '#1', 1, 'ticket', 'relationship'));
+        self::assertSame(['crm-7', 'gestor-7'], $sent->tokens);
+    }
+
+    public function testEntriesWithoutPhoneIdAreSentAsBefore(): void
+    {
+        $pushTokens = $this->createMock(DevicePushTokenService::class);
+        $pushTokens->expects(self::never())->method('forgetToken');
+
+        // Older apps: both register under "manager" on their own device row, without phoneId.
+        [$service, $sent] = $this->service([
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7)]]),
+            $this->row(2, ['manager' => ['android' => $this->entry('crm-7', 7)]]),
+            // One updated app on the phone does not swallow the push of the old one.
+            $this->row(3, ['crm' => ['android' => $this->entry('crm-new-7', 7, self::PHONE)]]),
+        ], ['gestor-7' => 'HTTP 404 UNREGISTERED gone'], $pushTokens);
+
+        self::assertSame(2, $service->send([7], 'Novo chamado', '#1', 1, 'ticket', 'support'));
+        self::assertSame(['gestor-7', 'crm-7', 'crm-new-7'], $sent->tokens);
+    }
+
+    public function testDeliveryGroupsOrderUnlistedAppsLastAndSendATokenOnce(): void
+    {
+        $entry = static fn (string $app, string $token, string $updatedAt = '') => [
+            'deviceId' => 1, 'device' => 'd', 'app' => $app, 'platform' => 'android', 'token' => $token,
+            'peopleId' => 7, 'updatedAt' => $updatedAt, 'phoneId' => self::PHONE,
+        ];
+        $groups = TicketPushService::deliveryGroups([
+            $entry('ppc', 'ppc-old', '2026-12-01'),
+            $entry('ppc', 'ppc-new', '2026-12-20'),
+            $entry('crm', 'crm'),
+            $entry('manager', 'gestor'),
+            $entry('manager', 'gestor'),
+        ], 'support');
+
+        self::assertCount(1, $groups);
+        self::assertSame(['gestor', 'crm', 'ppc-new', 'ppc-old'], array_column($groups[0], 'token'));
+        self::assertSame(['crm', 'manager'], TicketPushService::appOrder(' Relationship '));
+        self::assertTrue(TicketPushService::isGoneToken('HTTP 404 NOT_FOUND Requested entity was not found.'));
+        self::assertTrue(TicketPushService::isGoneToken('HTTP 404  '));
+        self::assertFalse(TicketPushService::isGoneToken('HTTP 429 QUOTA_EXCEEDED'));
+        self::assertFalse(TicketPushService::isGoneToken('HTTP 400 INVALID_ARGUMENT'));
+    }
+
+    private function row(int $id, array $pushTokens): array
+    {
+        return ['id' => $id, 'device' => 'device-' . $id, 'metadata' => json_encode(['pushTokens' => $pushTokens])];
+    }
+
+    private function entry(string $token, int $peopleId, string $phoneId = ''): array
+    {
+        return array_filter(['deviceToken' => $token, 'peopleId' => (string) $peopleId, 'phoneId' => $phoneId]);
+    }
+
+    /**
+     * @param array<string, string> $failures token => FCM error
+     * @return array{0: TicketPushService, 1: \stdClass}
+     */
+    private function service(array $rows, array $failures = [], ?DevicePushTokenService $pushTokens = null): array
+    {
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturn($rows);
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getConnection')->willReturn($connection);
+        $sent = new \stdClass();
+        $sent->tokens = [];
+        $fcm = $this->createStub(FirebaseCloudMessagingService::class);
+        $fcm->method('sendNotificationToToken')->willReturnCallback(static function (string $token) use ($sent, $failures) {
+            $sent->tokens[] = $token;
+            if (isset($failures[$token])) {
+                throw new \RuntimeException($failures[$token]);
+            }
+
+            return [];
+        });
+
+        return [new TicketPushService($em, $fcm, null, null, $pushTokens), $sent];
     }
 }
