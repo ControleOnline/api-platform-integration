@@ -256,7 +256,7 @@ class TicketPushSubscriber implements EventSubscriberInterface
         if ($remember) {
             $this->recent[$taskId] = ['at' => $now, 'ids' => $warned + array_fill_keys(array_keys($ids), true)];
         }
-        $this->bus->dispatch(new SendTicketPushMessage(array_values($ids), $title, $body, $taskId));
+        $this->bus->dispatch(new SendTicketPushMessage(array_values($ids), $title, $body, $taskId, 'ticket', (string) $task->getType()));
     }
 
     private function label(Task $task): string
