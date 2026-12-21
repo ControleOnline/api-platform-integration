@@ -219,6 +219,7 @@ class TicketAiResumeService
             self::escalationText($task, $first, $waitingMinutes),
             (int) $task->getId(),
             'ticketEscalation',
+            (string) $task->getType(),
         );
     }
 
