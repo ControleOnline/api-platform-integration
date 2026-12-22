@@ -508,6 +508,20 @@ class MercadoLivreClient
         }
     }
 
+    /**
+     * Pricing automation of a listing: GET|POST|PUT /pricing-automation/items/{item}/automation and GET .../rules
+     * (api-platform-integration#427). $suffix is "/automation" or "/rules".
+     *
+     * @param array<string, mixed>|null $json
+     * @return array{status: int, body: array}
+     */
+    public function sendPricingAutomation(string $method, string $itemId, string $suffix, ?array $json, ?People $provider = null): array
+    {
+        $options = $json === null ? [] : ['json' => $json];
+
+        return $this->sendWithRefresh($method, '/pricing-automation/items/' . rawurlencode(trim($itemId)) . $suffix, $options, $provider);
+    }
+
     /** Status and body of the last failed API request (null when the last request succeeded). */
     public function getLastError(): ?array
     {

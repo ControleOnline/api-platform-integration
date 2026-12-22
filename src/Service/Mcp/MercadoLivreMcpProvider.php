@@ -138,6 +138,16 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         return $this->mercadoLivreService->mcpUploadItemClip($this->resolveConnectedCompany($companyId), $itemId, $filename, $content, $siteId);
     }
 
+    public function getPricingAutomation(int $companyId, string $itemId): array
+    {
+        return $this->mercadoLivreService->mcpGetPricingAutomation($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function setPricingAutomation(int $companyId, string $itemId, float $minPrice, ?float $maxPrice = null, ?string $ruleId = null): array
+    {
+        return $this->mercadoLivreService->mcpSetPricingAutomation($this->resolveConnectedCompany($companyId), $itemId, $minPrice, $maxPrice, $ruleId);
+    }
+
     private function resolveConnectedCompany(int $companyId): People
     {
         $company = $this->resolveAccessibleCompany($companyId);
