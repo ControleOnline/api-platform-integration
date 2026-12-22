@@ -62,6 +62,7 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreAdsApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFullApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreMessagingApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreClaimsApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthReturnUrlGuardTest.php
       - name: Marketplace client links (SQLite)
         run: |
