@@ -4,6 +4,7 @@ namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Entity\Integration;
 use ControleOnline\Service\IntegrationService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreNotifications;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\WebhookCaptureService;
 use PHPUnit\Framework\TestCase;
@@ -12,6 +13,50 @@ use Symfony\Component\HttpFoundation\Request;
 
 final class WebhookCaptureServiceTest extends TestCase
 {
+    /** The event id of Mercado Livre is the notification id or topic + resource + user + actions + moment of the event, never the resource alone (api-platform-integration#436). */
+    public function testMercadoLivreEventIdKeepsTwoChangesOfTheSameResourceApart(): void
+    {
+        $ids = [];
+        foreach ([['received' => '2026-12-22T10:00:00.100Z', 'attempts' => 1], ['received' => '2026-12-22T10:00:00.100Z', 'attempts' => 5], ['received' => '2026-12-22T11:00:00.100Z', 'attempts' => 1]] as $extra) {
+            $integrationService = $this->createMock(IntegrationService::class);
+            $integrationService->method('findRecentIntegrationIdByWebhookEvent')->willReturnCallback(static function (string $queue, string $eventId) use (&$ids): ?int {
+                $ids[] = $eventId;
+
+                return null;
+            });
+            $integration = new Integration();
+            $this->setIntegrationId($integration, 5);
+            $integrationService->method('addIntegrationWithHeaders')->willReturn($integration);
+            $this->createService($integrationService)->capture(
+                Request::create('/oauth/mercadolivre/notifications', 'POST', [], [], [], [], json_encode(['resource' => '/orders/1', 'topic' => 'orders_v2', 'user_id' => 9] + $extra, JSON_THROW_ON_ERROR)),
+                'MercadoLivre'
+            );
+        }
+
+        self::assertSame($ids[0], $ids[1], 'a retry (other attempts) is the same event');
+        self::assertNotSame($ids[0], $ids[2], 'a new change of the same order is another event');
+    }
+
+    public function testMercadoLivreEventIdIsTheNotificationIdWhenPresent(): void
+    {
+        $seen = null;
+        $integrationService = $this->createMock(IntegrationService::class);
+        $integrationService->method('findRecentIntegrationIdByWebhookEvent')->willReturnCallback(static function (string $queue, string $eventId) use (&$seen): ?int {
+            $seen = $eventId;
+
+            return null;
+        });
+        $integration = new Integration();
+        $this->setIntegrationId($integration, 6);
+        $integrationService->method('addIntegrationWithHeaders')->willReturn($integration);
+        $this->createService($integrationService)->capture(
+            Request::create('/oauth/mercadolivre/notifications', 'POST', [], [], [], [], json_encode(['_id' => 'f9f08571-1f65', 'resource' => '/items/MLB1', 'topic' => 'items', 'attempts' => 3], JSON_THROW_ON_ERROR)),
+            'MercadoLivre'
+        );
+
+        self::assertSame('mercadolivre:f9f08571-1f65', $seen);
+    }
+
     public function testCapturesMercadoLivreNotificationWithProviderScopedEventId(): void
     {
         $rawBody = json_encode([
@@ -26,7 +71,7 @@ final class WebhookCaptureServiceTest extends TestCase
         $integrationService
             ->expects(self::once())
             ->method('findRecentIntegrationIdByWebhookEvent')
-            ->with('WebhookCapture', 'mercadolivre:/items/MLB123')
+            ->with('WebhookCapture', MercadoLivreNotifications::parse(['resource' => '/items/MLB123', 'topic' => 'items'])['key'])
             ->willReturn(null);
         $integrationService
             ->expects(self::once())
@@ -42,7 +87,7 @@ final class WebhookCaptureServiceTest extends TestCase
                 'WebhookCapture',
                 self::callback(static fn (array $headers): bool => (
                     ($headers['webhook']['provider'] ?? null) === 'MercadoLivre'
-                    && ($headers['webhook']['event_id'] ?? null) === 'mercadolivre:/items/MLB123'
+                    && ($headers['webhook']['event_id'] ?? null) === MercadoLivreNotifications::parse(['resource' => '/items/MLB123', 'topic' => 'items'])['key']
                 ))
             )
             ->willReturn($integration);
