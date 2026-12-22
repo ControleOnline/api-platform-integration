@@ -3,6 +3,7 @@
 namespace ControleOnline\Service;
 
 use ControleOnline\Entity\Integration;
+use ControleOnline\Service\MercadoLivre\MercadoLivreNotifications;
 use Symfony\Component\HttpFoundation\Request;
 
 class WebhookCaptureService
@@ -148,6 +149,10 @@ class WebhookCaptureService
 
     private function buildMeta(Request $request, string $provider, string $rawBody, array $payload): array
     {
+        if ($provider === MercadoLivreNotifications::PROVIDER) {
+            return $this->buildMercadoLivreMeta($request, $rawBody, $payload);
+        }
+
         $externalEventId = trim((string) (
             $request->headers->get('X-GitHub-Delivery')
             ?? $payload['id']
@@ -179,6 +184,28 @@ class WebhookCaptureService
             'external_event_id' => $externalEventId,
             'event_type' => $eventType,
             'resource' => $resource !== '' ? $resource : null,
+            'received_at' => date('Y-m-d H:i:s'),
+            'signature_present' => $this->hasSignatureHeader($request),
+        ];
+    }
+
+    /**
+     * Mercado Livre: the key of the event is the notification id (a retry repeats it) or topic + resource + user + actions + the moment
+     * of the event, never the resource alone: two changes of the same order must both be processed (api-platform-integration#436).
+     */
+    private function buildMercadoLivreMeta(Request $request, string $rawBody, array $payload): array
+    {
+        $note = MercadoLivreNotifications::parse($payload);
+
+        return [
+            'provider' => MercadoLivreNotifications::PROVIDER,
+            'event_id' => $note['key'],
+            'external_event_id' => $note['notification_id'] ?? $note['key'],
+            'event_type' => $note['raw_topic'] !== '' ? $note['raw_topic'] : 'notification',
+            'topic' => $note['topic'],
+            'actions' => $note['actions'],
+            'attempts' => $note['attempts'],
+            'resource' => $note['resource'] !== '' ? $note['resource'] : null,
             'received_at' => date('Y-m-d H:i:s'),
             'signature_present' => $this->hasSignatureHeader($request),
         ];

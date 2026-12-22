@@ -589,6 +589,27 @@ class IntegrationService
         return $integration;
     }
 
+    /** Puts a failed integration (status error) back in the queue and dispatches it (api-platform-integration#436). */
+    public function reopen(int $integrationId): bool
+    {
+        $integration = $this->reloadIntegration($integrationId);
+        if (!$integration instanceof Integration) {
+            return false;
+        }
+        $status = $integration->getStatus();
+        if (strtolower(trim((string) $status?->getStatus())) !== 'error') {
+            return false;
+        }
+        $integration->setRetry(0);
+        $integration->setStatus($this->statusService->discoveryStatus('open', 'open', 'integration'));
+        $manager = $this->getManager();
+        $manager->persist($integration);
+        $manager->flush();
+        $this->bus->dispatch(new SendIntegrationMessage($integrationId));
+
+        return true;
+    }
+
     public function findRecentIntegrationIdByWebhookEvent(
         string $queueName,
         string $eventId,

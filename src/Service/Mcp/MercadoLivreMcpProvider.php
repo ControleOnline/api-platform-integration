@@ -14,6 +14,7 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreClaimsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreListingsApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreNotificationsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreSalesApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreMessagingApi;
@@ -43,6 +44,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreClaimsApi $claimsApi,
         private readonly MercadoLivreSalesApi $salesApi,
         private readonly MercadoLivreListingsApi $listingsApi,
+        private readonly MercadoLivreNotificationsApi $notificationsApi,
         private readonly MercadoLivreShippingService $shippingService,
     ) {
     }
@@ -602,6 +604,48 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         $company = $this->resolveConnectedCompany($companyId);
 
         return $this->listingsApi->changeListingType($company, $this->sellerId($company), $itemId, $listingTypeId, $confirm);
+    }
+
+    public function getNotificationTopics(int $companyId, int $days = 7): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->getTopics($this->sellerId($company), $days);
+    }
+
+    public function listNotifications(int $companyId, ?string $topic = null, ?string $status = null, bool $attentionOnly = false, ?string $since = null, int $limit = 30, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->listEvents($this->sellerId($company), $topic, $status, $attentionOnly, $since, $limit, $offset);
+    }
+
+    public function getNotification(int $companyId, string $eventId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->getEvent($this->sellerId($company), $eventId);
+    }
+
+    public function retryNotification(int $companyId, string $eventId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->retryEvent($this->sellerId($company), $eventId);
+    }
+
+    public function getMissedFeeds(int $companyId, ?string $topic = null, int $limit = 50, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->getMissedFeeds($company, $this->sellerId($company), $this->mercadoLivreService->getApplicationId($company), $topic, $limit, $offset);
+    }
+
+    public function reprocessMissedFeeds(int $companyId, ?string $topic = null): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->notificationsApi->reprocessMissedFeeds($company, $this->sellerId($company), $this->mercadoLivreService->getApplicationId($company), $topic);
     }
 
     private function sellerId(People $company): string
