@@ -32,6 +32,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 {
     private const APP_CONTEXT = 'MercadoLivre';
     private ?MercadoLivre\MercadoLivreListingService $listingService = null;
+    private ?MercadoLivre\MercadoLivrePricingAutomationApi $pricingAutomationApi = null;
     private const CONFIG_ACCESS_TOKEN = 'mercado-livre-access-token';
     private const CONFIG_REFRESH_TOKEN = 'mercado-livre-refresh-token';
     private const CONFIG_USER_ID = 'mercado-livre-user-id';
@@ -550,6 +551,23 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $result['price_synced'] = false;
 
         return $result;
+    }
+
+    /** Current pricing automation (min/max price) and available rules of a listing (#427). */
+    public function mcpGetPricingAutomation(People $provider, string $itemId): array
+    {
+        return $this->pricingAutomationApi()->read($provider, $itemId);
+    }
+
+    /** Sets the pricing automation minimum/maximum of a listing, logging before/after (#427). */
+    public function mcpSetPricingAutomation(People $provider, string $itemId, float $minimum, ?float $maximum = null, ?string $ruleId = null): array
+    {
+        return $this->pricingAutomationApi()->setRange($provider, $itemId, $minimum, $maximum, $ruleId);
+    }
+
+    private function pricingAutomationApi(): MercadoLivre\MercadoLivrePricingAutomationApi
+    {
+        return $this->pricingAutomationApi ??= new MercadoLivre\MercadoLivrePricingAutomationApi($this->mercadoLivreClient, self::$logger);
     }
 
     private function listingService(): MercadoLivre\MercadoLivreListingService

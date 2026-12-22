@@ -87,8 +87,8 @@ class NotificationPushTestCommand extends DefaultCommand
 
         $entries = $this->ticketPush->tokenEntries($peopleIds);
         $this->output->writeln(sprintf('[notification:push:test] tokens de push: %d', count($entries)));
-        $this->render(['device_id', 'app', 'platform', 'people_id', 'token_hash', 'updated_at'], array_map(static fn($entry) => [
-            $entry['deviceId'], $entry['app'], $entry['platform'], $entry['peopleId'], TicketPushService::tokenHash($entry['token']), $entry['updatedAt'],
+        $this->render(['device_id', 'app', 'platform', 'people_id', 'phone_id', 'token_hash', 'updated_at'], array_map(static fn($entry) => [
+            $entry['deviceId'], $entry['app'], $entry['platform'], $entry['peopleId'], $entry['phoneId'] ?: '-', TicketPushService::tokenHash($entry['token']), $entry['updatedAt'],
         ], $entries));
 
         $this->companySummary($peopleIds);
