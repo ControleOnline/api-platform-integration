@@ -1,7 +1,7 @@
 {
   "version": "1.0.103",
-  "rc": 1,
-  "branch": "rc/1.0.103-rc.1",
+  "rc": 2,
+  "branch": "rc/1.0.103-rc.2",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
@@ -10,17 +10,23 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "adc4c00fd5c61edc18a22d0ca1894a2094148831"
+    "ControleOnline/api-platform-integration": "9f77b1e704ccc153ad50173b29a37279930f7a12"
   },
   "integration": [
     {
       "task": 406,
       "source": "task-406 @6fe4736 (cherry-pick -x; PR #439 em dev)",
       "result": "adc4c00fd5c61edc18a22d0ca1894a2094148831"
+    },
+    {
+      "task": 406,
+      "source": "fix @e77c443 (cherry-pick -x; PR #441 em dev)",
+      "result": "9f77b1e704ccc153ad50173b29a37279930f7a12"
     }
   ],
   "validation": {
-    "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439."
+    "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439.",
+    "rc2": "Correção do teste MercadoLivreOrderStatusTest (pedido Full em in_warehouse = ready to ship) apontada pela suíte do api-community na rc.1 (22 -> 23 falhas). Só teste; sem mudança de código de produção."
   },
-  "preserves": "rc/1.0.102-rc.1 (staging: api-platform-integration#427)"
+  "preserves": "rc/1.0.103-rc.1 (staging, não homologada) e rc/1.0.102-rc.1 (api-platform-integration#427)"
 }
