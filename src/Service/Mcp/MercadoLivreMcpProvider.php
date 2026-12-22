@@ -6,6 +6,7 @@ namespace ControleOnline\Service\Mcp;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\McpMercadoLivreProviderInterface;
+use ControleOnline\Service\MercadoLivre\MercadoLivreCatalogEligibilityApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCompetitionService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivreService;
@@ -24,6 +25,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly PeopleRoleService $peopleRoleService,
         private readonly MercadoLivreOrderFinanceService $orderFinanceService,
         private readonly MercadoLivreCompetitionService $competitionService,
+        private readonly MercadoLivreCatalogEligibilityApi $catalogEligibilityApi,
     ) {
     }
 
@@ -180,6 +182,17 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         }
 
         return $report;
+    }
+
+    /** @param list<string> $itemIds */
+    public function getCatalogEligibility(int $companyId, array $itemIds): array
+    {
+        return $this->catalogEligibilityApi->read($this->resolveConnectedCompany($companyId), $itemIds);
+    }
+
+    public function optInCatalogListing(int $companyId, string $itemId, string $catalogProductId, ?int $variationId = null): array
+    {
+        return $this->catalogEligibilityApi->optIn($this->resolveConnectedCompany($companyId), $itemId, $catalogProductId, $variationId);
     }
 
     private function resolveConnectedCompany(int $companyId): People
