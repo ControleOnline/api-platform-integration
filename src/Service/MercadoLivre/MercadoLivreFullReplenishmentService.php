@@ -188,7 +188,7 @@ class MercadoLivreFullReplenishmentService
     }
 
     /** The company's Full warehouse (inventory.type = fulfillment, or named "full"); created when missing. */
-    private function fullInventoryId(People $company): int
+    public function fullInventoryId(People $company): int
     {
         $found = $this->findFullInventoryId($company);
         if ($found !== null) {
