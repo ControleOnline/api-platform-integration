@@ -9,6 +9,7 @@ use ControleOnline\Service\McpMercadoLivreProviderInterface;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCatalogEligibilityApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCompetitionService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
@@ -28,6 +29,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreCompetitionService $competitionService,
         private readonly MercadoLivreCatalogEligibilityApi $catalogEligibilityApi,
         private readonly MercadoLivrePromotionsApi $promotionsApi,
+        private readonly MercadoLivreAdsApi $adsApi,
     ) {
     }
 
@@ -229,6 +231,36 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         $company = $this->resolveConnectedCompany($companyId);
 
         return $this->promotionsApi->createCampaign($company, $this->sellerId($company), $name, $startDate, $finishDate);
+    }
+
+    public function listAdsAdvertisers(int $companyId): array
+    {
+        return $this->adsApi->listAdvertisers($this->resolveConnectedCompany($companyId));
+    }
+
+    public function listAdsCampaigns(int $companyId, ?string $advertiserId = null, ?string $status = null, ?string $dateFrom = null, ?string $dateTo = null, ?array $metrics = null, int $limit = 50, int $offset = 0, bool $summary = false): array
+    {
+        return $this->adsApi->listCampaigns($this->resolveConnectedCompany($companyId), $advertiserId, $status, $dateFrom, $dateTo, $metrics, $limit, $offset, $summary);
+    }
+
+    public function getAdsCampaign(int $companyId, string $campaignId, ?string $advertiserId = null, ?string $dateFrom = null, ?string $dateTo = null, ?array $metrics = null): array
+    {
+        return $this->adsApi->getCampaign($this->resolveConnectedCompany($companyId), $campaignId, $advertiserId, $dateFrom, $dateTo, $metrics);
+    }
+
+    public function listAdsCampaignAds(int $companyId, string $campaignId, ?string $advertiserId = null, ?string $dateFrom = null, ?string $dateTo = null, ?array $metrics = null, ?string $status = null, int $limit = 50, int $offset = 0): array
+    {
+        return $this->adsApi->listCampaignAds($this->resolveConnectedCompany($companyId), $campaignId, $advertiserId, $dateFrom, $dateTo, $metrics, $status, $limit, $offset);
+    }
+
+    public function updateAdsCampaign(int $companyId, string $campaignId, ?string $status = null, ?float $budget = null, ?string $advertiserId = null): array
+    {
+        return $this->adsApi->updateCampaign(
+            $this->resolveConnectedCompany($companyId),
+            $campaignId,
+            array_filter(['status' => $status, 'budget' => $budget], static fn (mixed $v): bool => $v !== null),
+            $advertiserId
+        );
     }
 
     private function sellerId(People $company): string
