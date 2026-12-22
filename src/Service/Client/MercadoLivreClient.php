@@ -522,6 +522,23 @@ class MercadoLivreClient
         return $this->sendWithRefresh($method, '/pricing-automation/items/' . rawurlencode(trim($itemId)) . $suffix, $options, $provider);
     }
 
+    /**
+     * Seller promotions (api-platform-integration#429): GET|POST|DELETE under /seller-promotions, always app_version=v2.
+     *
+     * @param array<string, scalar> $query
+     * @param array<string, mixed>|null $json
+     * @return array{status: int, body: array}
+     */
+    public function sendSellerPromotions(string $method, string $path, array $query, ?array $json, ?People $provider = null): array
+    {
+        $options = ['query' => $query + ['app_version' => 'v2']];
+        if ($json !== null) {
+            $options['json'] = $json;
+        }
+
+        return $this->sendWithRefresh($method, $path, $options, $provider);
+    }
+
     /** Status and body of the last failed API request (null when the last request succeeded). */
     public function getLastError(): ?array
     {
