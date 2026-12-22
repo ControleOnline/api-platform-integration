@@ -1,19 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 10,
-  "branch": "rc/1.0.103-rc.10",
+  "rc": 11,
+  "branch": "rc/1.0.103-rc.11",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    428,
-    429,
-    430,
-    431
+    59
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "dc8308a97618d5f40a5ba61060e13d0aad3bd6d3"
+    "ControleOnline/api-platform-integration": "c10ed9c960b7366069e4acbe08f3a712bed7fcad"
   },
   "integration": [
     {
@@ -75,6 +72,11 @@
       "task": 431,
       "source": "task-431 @0703a68 (cherry-pick -x; PR #459 em dev)",
       "result": "dc8308a97618d5f40a5ba61060e13d0aad3bd6d3"
+    },
+    {
+      "task": 59,
+      "source": "task-59 @e56256e (cherry-pick -x; PR #461 em dev, issue ControleOnline/ui-logistic#59)",
+      "result": "c10ed9c960b7366069e4acbe08f3a712bed7fcad"
     }
   ],
   "validation": {
@@ -87,15 +89,21 @@
     "rc7": "Promoções do Mercado Livre (seller-promotions): listar promoções e campanhas, itens elegíveis, entrar/sair com antes/depois, campanha manual e preço de referência/credibilidade; API e provider MCP (api-platform-integration#429). Staging (rc/1.0.103-rc.6) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #450.",
     "rc8": "Product Ads do Mercado Livre (anunciante, campanhas, anúncios, gasto/ROAS, pausar/ativar, orçamento com antes/depois) na API e provider MCP (api-platform-integration#430). Staging (rc/1.0.103-rc.7) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #452; MercadoLivreAdsApiTest 20/20. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430) e `preservedTasks` as já presentes no staging.",
     "rc9": "Full do Mercado Livre (estoque, operações, reposição, relatório, idade estimada, custo com tarifas informadas e sync manual com antes/depois) na API e provider MCP (api-platform-integration#431). Staging (rc/1.0.103-rc.8) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #456; MercadoLivreFullApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
-    "rc10": "Correção da #431: a janela de datas das operações do Full passa a ser lida no fuso do relógio (o teste falhou na suíte completa do api-community com outro fuso padrão). Staging (rc/1.0.103-rc.9) + cherry-pick -x apenas do commit da correção; lint-and-unit verde no PR #459; MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging."
+    "rc10": "Correção da #431: a janela de datas das operações do Full passa a ser lida no fuso do relógio (o teste falhou na suíte completa do api-community com outro fuso padrão). Staging (rc/1.0.103-rc.9) + cherry-pick -x apenas do commit da correção; lint-and-unit verde no PR #459; MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
+    "rc11": "API unificada de envios para fulfillment (ui-logistic#59): registro como transferência (orders type transfer + order_product in/out inventory, sem tabela nova), listagem por etapa, sugestão de reposição do ML e histórico de recebimentos do Full. Staging (rc/1.0.103-rc.10) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #461; FulfillmentShipmentTest 19/19 e MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (59) e `preservedTasks` as já presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.9 (staging: api-platform-integration#406, #407, #413, #428, #429, #430, #431 (rc.9), app-community#1208)",
+  "preserves": "rc/1.0.103-rc.10 (staging: api-platform-integration#406, #407, #413, #428, #429, #430, #431, app-community#1208)",
   "crossRepoTasks": [
-    "ControleOnline/app-community#1208"
+    "ControleOnline/app-community#1208",
+    "ControleOnline/ui-logistic#59"
   ],
   "preservedTasks": [
     406,
     407,
-    413
+    413,
+    428,
+    429,
+    430,
+    431
   ]
 }
