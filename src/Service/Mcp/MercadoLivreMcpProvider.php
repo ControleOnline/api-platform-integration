@@ -10,6 +10,8 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreCatalogEligibilityApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCompetitionService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
@@ -30,6 +32,8 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreCatalogEligibilityApi $catalogEligibilityApi,
         private readonly MercadoLivrePromotionsApi $promotionsApi,
         private readonly MercadoLivreAdsApi $adsApi,
+        private readonly MercadoLivreFullApi $fullApi,
+        private readonly MercadoLivreFullSyncApi $fullSyncApi,
     ) {
     }
 
@@ -261,6 +265,52 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
             array_filter(['status' => $status, 'budget' => $budget], static fn (mixed $v): bool => $v !== null),
             $advertiserId
         );
+    }
+
+    public function getFullStock(int $companyId, ?string $itemId = null, ?string $inventoryId = null, bool $conditions = true): array
+    {
+        return $this->fullApi->getStock($this->resolveConnectedCompany($companyId), $itemId, $inventoryId, $conditions);
+    }
+
+    public function listFullOperations(int $companyId, string $inventoryId, ?string $dateFrom = null, ?string $dateTo = null, ?string $type = null, int $limit = 100, ?string $scroll = null): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->fullApi->listOperations($company, $this->sellerId($company), $inventoryId, $dateFrom, $dateTo, $type, $limit, $scroll);
+    }
+
+    public function getFullOperation(int $companyId, string $operationId): array
+    {
+        return $this->fullApi->getOperation($this->resolveConnectedCompany($companyId), $operationId);
+    }
+
+    public function getFullReplenishment(int $companyId, ?string $userProductId = null, string $country = 'BR', ?string $shippingUrgency = null, ?string $productTags = null, int $limit = 20, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+        if ($userProductId !== null && $userProductId !== '') {
+            return $this->fullApi->getReplenishment($company, $userProductId, $country);
+        }
+
+        return $this->fullApi->listReplenishment($company, $this->sellerId($company), $country, $shippingUrgency, $productTags, $limit, $offset);
+    }
+
+    public function getFullReport(int $companyId, string $country = 'BR', ?string $shippingUrgency = null, ?string $productTags = null, int $limit = 20, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->fullApi->report($company, $this->sellerId($company), $country, $shippingUrgency, $productTags, $limit, $offset);
+    }
+
+    public function getFullStockAge(int $companyId, string $inventoryId, mixed $rates = null): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->fullApi->stockAge($company, $this->sellerId($company), $inventoryId, $rates);
+    }
+
+    public function syncFullReplenishment(int $companyId, string $country = 'BR'): array
+    {
+        return $this->fullSyncApi->sync($this->resolveConnectedCompany($companyId), $country);
     }
 
     private function sellerId(People $company): string
