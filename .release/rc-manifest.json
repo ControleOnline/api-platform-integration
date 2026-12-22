@@ -1,26 +1,26 @@
 {
-  "version": "1.0.102",
+  "version": "1.0.103",
   "rc": 1,
-  "branch": "rc/1.0.102-rc.1",
+  "branch": "rc/1.0.103-rc.1",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    427
+    406
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "8b27fb1b988304017ec59b2726ab07a95fc79f65"
+    "ControleOnline/api-platform-integration": "adc4c00fd5c61edc18a22d0ca1894a2094148831"
   },
   "integration": [
     {
-      "task": 427,
-      "source": "task-427 @8ea9809 (cherry-pick -x; PR em dev)",
-      "result": "8b27fb1b988304017ec59b2726ab07a95fc79f65"
+      "task": 406,
+      "source": "task-406 @6fe4736 (cherry-pick -x; PR #439 em dev)",
+      "result": "adc4c00fd5c61edc18a22d0ca1894a2094148831"
     }
   ],
   "validation": {
-    "rc1": "Preço mínimo/automação de preços do Mercado Livre (api-platform-integration#427, épico #415). Cherry-pick -x apenas do commit da task; testes unitários verdes (CI do PR em dev)."
+    "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439."
   },
-  "preserves": "rc/1.0.101-rc.2 (staging: api-platform-integration#420, not yet in master)"
+  "preserves": "rc/1.0.102-rc.1 (staging: api-platform-integration#427)"
 }

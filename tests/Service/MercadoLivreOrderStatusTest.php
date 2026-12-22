@@ -20,8 +20,8 @@ class MercadoLivreOrderStatusTest extends TestCase
         yield 'label printed' => ['paid', ['status' => 'ready_to_ship', 'substatus' => 'printed', 'logistic_type' => 'xd_drop_off'], S::READY_TO_SHIP];
         yield 'shipped' => ['paid', ['status' => 'shipped', 'logistic_type' => 'cross_docking'], S::SHIPPED];
         yield 'delivered' => ['paid', ['status' => 'delivered', 'logistic_type' => 'self_service'], S::DELIVERED];
-        yield 'full preparing' => ['paid', ['status' => 'ready_to_ship', 'substatus' => 'in_warehouse', 'logistic_type' => 'fulfillment'], S::FULL];
-        yield 'full shipped' => ['paid', ['status' => 'shipped', 'logistic_type' => 'fulfillment'], S::SHIPPED_BY_FULL];
+        yield 'full preparing is still paid' => ['paid', ['status' => 'ready_to_ship', 'substatus' => 'in_warehouse', 'logistic_type' => 'fulfillment'], S::PAID];
+        yield 'full shipped is just shipped' => ['paid', ['status' => 'shipped', 'logistic_type' => 'fulfillment'], S::SHIPPED];
         yield 'full delivered' => ['paid', ['status' => 'delivered', 'logistic_type' => 'fulfillment'], S::DELIVERED];
         yield 'not delivered' => ['paid', ['status' => 'not_delivered', 'substatus' => 'delayed'], S::NOT_DELIVERED];
         yield 'returned' => ['paid', ['status' => 'not_delivered', 'substatus' => 'returning_to_sender'], S::RETURNED];
