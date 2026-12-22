@@ -13,6 +13,8 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreClaimsApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreSalesApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreMessagingApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
@@ -38,6 +40,8 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreFullSyncApi $fullSyncApi,
         private readonly MercadoLivreMessagingApi $messagingApi,
         private readonly MercadoLivreClaimsApi $claimsApi,
+        private readonly MercadoLivreSalesApi $salesApi,
+        private readonly MercadoLivreShippingService $shippingService,
     ) {
     }
 
@@ -492,6 +496,111 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
             throw new \InvalidArgumentException('Mercado Livre is not connected for this company');
         }
         return $company;
+    }
+
+    public function getOrderPayments(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getOrderPayments($company, $this->sellerId($company), $orderId);
+    }
+
+    public function getOrderDiscounts(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getOrderDiscounts($company, $this->sellerId($company), $orderId);
+    }
+
+    public function getOrderShipments(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getOrderShipments($company, $this->sellerId($company), $orderId);
+    }
+
+    public function getOrderFeedback(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getOrderFeedback($company, $this->sellerId($company), $orderId);
+    }
+
+    public function getPack(int $companyId, string $packId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getPack($company, $this->sellerId($company), $packId);
+    }
+
+    public function listPackNotes(int $companyId, string $packId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->listPackNotes($company, $this->sellerId($company), $packId);
+    }
+
+    public function addPackNote(int $companyId, string $packId, string $note): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->addPackNote($company, $this->sellerId($company), $packId, $note);
+    }
+
+    public function getShipment(int $companyId, string $shipmentId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getShipment($company, $this->sellerId($company), $shipmentId);
+    }
+
+    public function getShipmentLabel(int $companyId, string $shipmentId, string $responseType = 'pdf'): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getShipmentLabel($company, $this->sellerId($company), $shipmentId, $responseType);
+    }
+
+    public function sendOrderFeedback(int $companyId, string $orderId, bool $fulfilled, string $rating, ?string $message, ?string $reason, ?bool $restockItem, bool $confirm): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->sendOrderFeedback($company, $this->sellerId($company), $orderId, $fulfilled, $rating, $message, $reason, $restockItem, $confirm);
+    }
+
+    public function replyOrderFeedback(int $companyId, string $orderId, string $reply): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->replyOrderFeedback($company, $this->sellerId($company), $orderId, $reply);
+    }
+
+    public function listBillingPeriods(int $companyId, int $limit = 12, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->listBillingPeriods($company, $limit, $offset);
+    }
+
+    public function getBillingPayments(int $companyId, string $periodKey, int $limit = 50, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getBillingPayments($company, $periodKey, $limit, $offset);
+    }
+
+    public function getBillingPaymentCharges(int $companyId, string $paymentId, int $limit = 100, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->salesApi->getBillingPaymentCharges($company, $paymentId, $limit, $offset);
+    }
+
+    public function listPendingShipments(int $companyId, bool $refresh = false): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return ['success' => true] + $this->shippingService->summarize($this->shippingService->collectShipments($company, $refresh));
     }
 
     private function resolveAccessibleCompany(int $companyId): People
