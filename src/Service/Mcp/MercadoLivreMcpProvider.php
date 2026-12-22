@@ -9,6 +9,7 @@ use ControleOnline\Service\McpMercadoLivreProviderInterface;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCatalogEligibilityApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreCompetitionService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
+use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -26,6 +27,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreOrderFinanceService $orderFinanceService,
         private readonly MercadoLivreCompetitionService $competitionService,
         private readonly MercadoLivreCatalogEligibilityApi $catalogEligibilityApi,
+        private readonly MercadoLivrePromotionsApi $promotionsApi,
     ) {
     }
 
@@ -193,6 +195,45 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
     public function optInCatalogListing(int $companyId, string $itemId, string $catalogProductId, ?int $variationId = null): array
     {
         return $this->catalogEligibilityApi->optIn($this->resolveConnectedCompany($companyId), $itemId, $catalogProductId, $variationId);
+    }
+
+    public function listPromotions(int $companyId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->promotionsApi->listPromotions($company, $this->sellerId($company));
+    }
+
+    public function getPromotion(int $companyId, string $promotionId, string $promotionType, bool $includeItems = true, ?string $status = null, ?string $itemId = null, int $limit = 50, ?string $searchAfter = null): array
+    {
+        return $this->promotionsApi->getPromotion($this->resolveConnectedCompany($companyId), $promotionId, $promotionType, $includeItems, $status, $itemId, $limit, $searchAfter);
+    }
+
+    public function getItemPromotions(int $companyId, string $itemId): array
+    {
+        return $this->promotionsApi->getItemPromotions($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function joinPromotion(int $companyId, string $itemId, array $input): array
+    {
+        return $this->promotionsApi->join($this->resolveConnectedCompany($companyId), $itemId, $input);
+    }
+
+    public function leavePromotion(int $companyId, string $itemId, string $promotionType, ?string $promotionId = null): array
+    {
+        return $this->promotionsApi->leave($this->resolveConnectedCompany($companyId), $itemId, $promotionType, $promotionId);
+    }
+
+    public function createSellerCampaign(int $companyId, string $name, string $startDate, string $finishDate): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->promotionsApi->createCampaign($company, $this->sellerId($company), $name, $startDate, $finishDate);
+    }
+
+    private function sellerId(People $company): string
+    {
+        return (string) ($this->mercadoLivreService->getStoredIntegrationState($company)['user_id'] ?? '');
     }
 
     private function resolveConnectedCompany(int $companyId): People
