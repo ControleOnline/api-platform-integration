@@ -187,11 +187,12 @@ final class MercadoLivreFull
     public static function operationWindow(mixed $from, mixed $to, \DateTimeImmutable $now): array
     {
         $today = $now->setTime(0, 0);
-        $parse = static function (mixed $v): ?\DateTimeImmutable {
+        $zone = $now->getTimezone(); // dates are read in the clock's zone, whatever the process default is
+        $parse = static function (mixed $v) use ($zone): ?\DateTimeImmutable {
             if (!is_string($v) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) !== 1) {
                 return null;
             }
-            $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $v);
+            $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $v, $zone);
 
             return $d !== false && $d->format('Y-m-d') === $v ? $d : null;
         };
