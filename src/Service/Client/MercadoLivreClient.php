@@ -557,6 +557,19 @@ class MercadoLivreClient
         return $this->sendWithRefresh($method, $path, $options, $provider);
     }
 
+    /**
+     * Full / Fulfillment reads (api-platform-integration#431): GET /inventories/{id}/stock/fulfillment,
+     * /stock/fulfillment/operations and /marketplace/fbm/.../replenishment. Returns the status and the body so that 206
+     * (partial content) is not mistaken for a failure.
+     *
+     * @param array<string, scalar> $query
+     * @return array{status: int, body: array}
+     */
+    public function sendFulfillment(string $method, string $path, array $query, ?People $provider = null): array
+    {
+        return $this->sendWithRefresh($method, $path, ['query' => $query], $provider);
+    }
+
     /** Status and body of the last failed API request (null when the last request succeeded). */
     public function getLastError(): ?array
     {
