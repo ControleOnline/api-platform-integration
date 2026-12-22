@@ -1,16 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 12,
-  "branch": "rc/1.0.103-rc.12",
+  "rc": 13,
+  "branch": "rc/1.0.103-rc.13",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    432
+    433
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "79583daffdd09deb84deca4ec63d7a1f0a75399a"
+    "ControleOnline/api-platform-integration": "bd0592acdb1cc4b8ff661fa1e9e8233ffef91d11"
   },
   "integration": [
     {
@@ -82,6 +82,16 @@
       "task": 432,
       "source": "task-432 @ef79105 (cherry-pick -x; PR #463 em dev)",
       "result": "79583daffdd09deb84deca4ec63d7a1f0a75399a"
+    },
+    {
+      "task": 433,
+      "source": "task-433 @17ccc9c (cherry-pick -x; PR #465 em dev)",
+      "result": "37fc706330dc91edb970da8e55d3e6e0c973f01e"
+    },
+    {
+      "task": 433,
+      "source": "task-433 @87b148d (cherry-pick -x; PR #465 em dev)",
+      "result": "bd0592acdb1cc4b8ff661fa1e9e8233ffef91d11"
     }
   ],
   "validation": {
@@ -96,9 +106,10 @@
     "rc9": "Full do Mercado Livre (estoque, operações, reposição, relatório, idade estimada, custo com tarifas informadas e sync manual com antes/depois) na API e provider MCP (api-platform-integration#431). Staging (rc/1.0.103-rc.8) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #456; MercadoLivreFullApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
     "rc10": "Correção da #431: a janela de datas das operações do Full passa a ser lida no fuso do relógio (o teste falhou na suíte completa do api-community com outro fuso padrão). Staging (rc/1.0.103-rc.9) + cherry-pick -x apenas do commit da correção; lint-and-unit verde no PR #459; MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
     "rc11": "API unificada de envios para fulfillment (ui-logistic#59): registro como transferência (orders type transfer + order_product in/out inventory, sem tabela nova), listagem por etapa, sugestão de reposição do ML e histórico de recebimentos do Full. Staging (rc/1.0.103-rc.10) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #461; FulfillmentShipmentTest 19/19 e MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (59) e `preservedTasks` as já presentes no staging.",
-    "rc12": "Perguntas pré-venda e mensagens pós-venda do Mercado Livre (listar/responder perguntas, bloquear comprador, mensagens por pack com antes/depois) na API e provider MCP (api-platform-integration#432). Staging (rc/1.0.103-rc.11) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #463; MercadoLivreMessagingApiTest 15/15. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (432) e `preservedTasks` as já presentes no staging."
+    "rc12": "Perguntas pré-venda e mensagens pós-venda do Mercado Livre (listar/responder perguntas, bloquear comprador, mensagens por pack com antes/depois) na API e provider MCP (api-platform-integration#432). Staging (rc/1.0.103-rc.11) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #463; MercadoLivreMessagingApiTest 15/15. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (432) e `preservedTasks` as já presentes no staging.",
+    "rc13": "Reclamações (claims) e devoluções do Mercado Livre na API (listar, detalhe, mensagens, evidências, resoluções, devolução; mensagem, mediação, reembolso, reembolso parcial, aceitar devolução, prova de envio e revisão da devolução com antes/depois) e provider MCP (api-platform-integration#433). Staging (rc/1.0.103-rc.12) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #465; MercadoLivreClaimsApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (433) e `preservedTasks` as já presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.11 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431)",
+  "preserves": "rc/1.0.103-rc.12 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208",
     "ControleOnline/ui-logistic#59"
@@ -111,6 +122,7 @@
     428,
     429,
     430,
-    431
+    431,
+    432
   ]
 }
