@@ -6,6 +6,7 @@ namespace ControleOnline\Service\Mcp;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\McpMercadoLivreProviderInterface;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -20,6 +21,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly EntityManagerInterface $entityManager,
         private readonly MercadoLivreService $mercadoLivreService,
         private readonly PeopleRoleService $peopleRoleService,
+        private readonly MercadoLivreOrderFinanceService $orderFinanceService,
     ) {
     }
 
@@ -69,6 +71,17 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         return $this->mercadoLivreService->mcpGetOrder($this->resolveConnectedCompany($companyId), $orderId);
     }
 
+
+    public function getOrderFinance(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveAccessibleCompany($companyId);
+        $order = $this->orderFinanceService->findCompanyOrder($company, $orderId);
+        if ($order === null) {
+            throw new \InvalidArgumentException('Order not found for this company');
+        }
+
+        return $this->orderFinanceService->orderFinance($company, $order);
+    }
 
     public function searchOrders(int $companyId, int $offset = 0, int $limit = 50, ?string $status = null): array
     {
