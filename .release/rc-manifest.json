@@ -1,33 +1,26 @@
 {
-  "version": "1.0.101",
-  "rc": 2,
-  "branch": "rc/1.0.101-rc.2",
+  "version": "1.0.102",
+  "rc": 1,
+  "branch": "rc/1.0.102-rc.1",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
-  "baseStaging": "rc/1.0.100-rc.1 (21e42035, ui-products#57)",
   "tasks": [
-    420
+    427
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "70868802d102e503bdf8f1dd30a811fa64d40300"
+    "ControleOnline/api-platform-integration": "8b27fb1b988304017ec59b2726ab07a95fc79f65"
   },
-  "preserves": "rc/1.0.100-rc.1 (staging: ui-products#57, not yet in master)",
   "integration": [
     {
-      "task": 420,
-      "source": "task-420 @882b2d4 (cherry-pick -x; PR #421 merge 916970a3 in dev)",
-      "result": "77e97f1a9d7716530fd60721186c65b7b121aca5"
-    },
-    {
-      "task": 420,
-      "source": "task-420 @cc23411 (cherry-pick -x; PR #425 in dev)",
-      "result": "70868802d102e503bdf8f1dd30a811fa64d40300"
+      "task": 427,
+      "source": "task-427 @8ea9809 (cherry-pick -x; PR em dev)",
+      "result": "8b27fb1b988304017ec59b2726ab07a95fc79f65"
     }
   ],
   "validation": {
-    "rc1": "On top of the staging RC rc/1.0.100-rc.1 (ui-products#57, preserved) + clean cherry-pick -x of 882b2d4 (#420: ticket push to one app per phone; APP_ORDER by task type relationship -> crm,manager / support,ia,triage -> manager,crm; Android tokens of the same person+phoneId grouped, first successful send wins; UNREGISTERED/NOT_FOUND tokens of grouped entries forgotten). Same changes as the dev commit. php -l OK on the 12 files; TicketPushServiceTest 8/8, SendTicketPushMessageTest 2/2. Tokens without phoneId (current apps) and web tokens keep today's behavior. Client side: ui-common 1.2.167 + app-community rc/1.10.292-rc.1 (staging), phoneId sharing checked on an emulator with Gestor + CRM.",
-    "rc2": "rc.1 + cherry-pick -x of cc23411: PushTokenControllerTest expected the push-status entries without the new phoneId field (only new failure of the api-community suite on PR api-community#996, 22 -> 23); adds testRegisterKeepsOnlyAValidPhoneId. Test-only change; runs in the api-community suite (needs Symfony + entities)."
-  }
+    "rc1": "Preço mínimo/automação de preços do Mercado Livre (api-platform-integration#427, épico #415). Cherry-pick -x apenas do commit da task; testes unitários verdes (CI do PR em dev)."
+  },
+  "preserves": "rc/1.0.101-rc.2 (staging: api-platform-integration#420, not yet in master)"
 }
