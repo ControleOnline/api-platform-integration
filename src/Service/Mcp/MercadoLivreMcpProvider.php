@@ -13,6 +13,7 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreClaimsApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreListingsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreSalesApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreMessagingApi;
@@ -41,6 +42,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreMessagingApi $messagingApi,
         private readonly MercadoLivreClaimsApi $claimsApi,
         private readonly MercadoLivreSalesApi $salesApi,
+        private readonly MercadoLivreListingsApi $listingsApi,
         private readonly MercadoLivreShippingService $shippingService,
     ) {
     }
@@ -481,6 +483,125 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         $company = $this->resolveConnectedCompany($companyId);
 
         return $this->claimsApi->reviewReturn($company, $this->sellerId($company), $claimId, $review, $confirm);
+    }
+
+    public function getListingsBatch(int $companyId, array $itemIds, array $include = []): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getBatch($company, $this->sellerId($company), $itemIds, $include);
+    }
+
+    public function getListingVariations(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getVariations($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingPictures(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getPictures($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingAttributes(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getAttributes($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingQuality(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getQuality($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingModeration(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getModeration($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingTypes(int $companyId, string $itemId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getListingTypes($company, $this->sellerId($company), $itemId);
+    }
+
+    public function getListingInfractions(int $companyId, ?string $itemId = null, ?string $since = null, ?string $until = null, int $limit = 20, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getInfractions($company, $this->sellerId($company), $itemId, $since, $until, $limit, $offset);
+    }
+
+    public function getListingVisits(int $companyId, string $itemId, int $last = 30, ?string $ending = null): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->getVisits($company, $this->sellerId($company), $itemId, $last, $ending);
+    }
+
+    public function addListingPicture(int $companyId, string $itemId, ?string $source = null, ?string $pictureId = null): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->addPicture($company, $this->sellerId($company), $itemId, $source, $pictureId);
+    }
+
+    public function removeListingPicture(int $companyId, string $itemId, string $pictureId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->removePicture($company, $this->sellerId($company), $itemId, $pictureId);
+    }
+
+    public function reorderListingPictures(int $companyId, string $itemId, array $pictureIds): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->reorderPictures($company, $this->sellerId($company), $itemId, $pictureIds);
+    }
+
+    public function addListingVariation(int $companyId, string $itemId, array $variation): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->addVariation($company, $this->sellerId($company), $itemId, $variation);
+    }
+
+    public function updateListingVariation(int $companyId, string $itemId, string $variationId, array $changes, bool $confirm = false): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->updateVariation($company, $this->sellerId($company), $itemId, $variationId, $changes, $confirm);
+    }
+
+    public function removeListingVariation(int $companyId, string $itemId, string $variationId, bool $confirm = false): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->removeVariation($company, $this->sellerId($company), $itemId, $variationId, $confirm);
+    }
+
+    public function setListingAttributes(int $companyId, string $itemId, array $attributes, bool $confirm = false): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->setAttributes($company, $this->sellerId($company), $itemId, $attributes, $confirm);
+    }
+
+    public function changeListingType(int $companyId, string $itemId, string $listingTypeId, bool $confirm = false): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->listingsApi->changeListingType($company, $this->sellerId($company), $itemId, $listingTypeId, $confirm);
     }
 
     private function sellerId(People $company): string
