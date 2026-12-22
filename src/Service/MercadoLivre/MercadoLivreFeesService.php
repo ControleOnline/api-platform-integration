@@ -405,6 +405,38 @@ class MercadoLivreFeesService
         ];
     }
 
+    /**
+     * Cost snapshot of one product sold, for the order finance (api-platform-integration#407): unit cost (supplier,
+     * else product, else the estimated half of the price), its source, whether it is an estimate, the preferred
+     * supplier and the packaging per unit (product override, else the company default).
+     *
+     * @return array{unit_cost: ?float, cost_source: ?string, cost_estimated: bool, supplier_id: ?int, packaging_unit: float, packaging_source: string}
+     */
+    public function orderItemCosts(People $company, int $productId, float $unitPrice): array
+    {
+        $product = $this->productRow($company, $productId);
+        $cost = $product === null ? null : $this->resolveCost($product, $unitPrice);
+        $supplier = null;
+        try {
+            $value = $this->connection()->fetchOne('SELECT people_id FROM product_people WHERE product_id = ? AND cost_price > 0 ORDER BY cost_price ASC, id ASC LIMIT 1', [$productId]);
+            $supplier = $value !== null && $value !== false ? (int) $value : null;
+        } catch (\Throwable) {
+        }
+        $overrides = MercadoLivreFees::normalizePackagingOverrides($this->readConfig($company, MercadoLivreFees::CONFIG_PACKAGING_OVERRIDES));
+        $hasOverride = array_key_exists((string) $productId, $overrides);
+        $packaging = $hasOverride ? $overrides[(string) $productId]
+            : MercadoLivreFees::packagingTotal(MercadoLivreFees::normalizePackaging($this->readConfig($company, MercadoLivreFees::CONFIG_PACKAGING)));
+
+        return [
+            'unit_cost' => $cost['amount'] ?? null,
+            'cost_source' => $cost['source'] ?? null,
+            'cost_estimated' => $cost['estimated'] ?? true,
+            'supplier_id' => $cost !== null && ($cost['source'] ?? '') === 'supplier' ? $supplier : null,
+            'packaging_unit' => round((float) $packaging, 4),
+            'packaging_source' => $hasOverride ? 'product' : 'default',
+        ];
+    }
+
     /** Cost of an own Flex delivery for an order (region of the buyer zip when regions are configured). */
     public function flexDeliveryCost(People $company, ?string $zip = null): ?float
     {
