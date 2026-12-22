@@ -12,6 +12,7 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreMessagingApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
@@ -34,6 +35,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreAdsApi $adsApi,
         private readonly MercadoLivreFullApi $fullApi,
         private readonly MercadoLivreFullSyncApi $fullSyncApi,
+        private readonly MercadoLivreMessagingApi $messagingApi,
     ) {
     }
 
@@ -311,6 +313,63 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
     public function syncFullReplenishment(int $companyId, string $country = 'BR'): array
     {
         return $this->fullSyncApi->sync($this->resolveConnectedCompany($companyId), $country);
+    }
+
+    public function listQuestions(int $companyId, ?string $status = null, ?string $itemId = null, ?string $fromUserId = null, int $limit = 50, int $offset = 0, string $sort = 'DESC'): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->listQuestions($company, $this->sellerId($company), $status, $itemId, $fromUserId, $limit, $offset, $sort);
+    }
+
+    public function getQuestion(int $companyId, string $questionId): array
+    {
+        return $this->messagingApi->getQuestion($this->resolveConnectedCompany($companyId), $questionId);
+    }
+
+    public function answerQuestion(int $companyId, string $questionId, string $text): array
+    {
+        return $this->messagingApi->answerQuestion($this->resolveConnectedCompany($companyId), $questionId, $text);
+    }
+
+    public function listQuestionBlocklist(int $companyId, int $limit = 50, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->listBlockedBuyers($company, $this->sellerId($company), $limit, $offset);
+    }
+
+    public function blockQuestionBuyer(int $companyId, string $buyerId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->blockBuyer($company, $this->sellerId($company), $buyerId);
+    }
+
+    public function unblockQuestionBuyer(int $companyId, string $buyerId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->unblockBuyer($company, $this->sellerId($company), $buyerId);
+    }
+
+    public function listUnreadMessages(int $companyId): array
+    {
+        return $this->messagingApi->listUnreadMessages($this->resolveConnectedCompany($companyId));
+    }
+
+    public function getPackMessages(int $companyId, string $packId, int $limit = 50, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->getPackMessages($company, $this->sellerId($company), $packId, $limit, $offset);
+    }
+
+    public function sendPackMessage(int $companyId, string $packId, string $text): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->messagingApi->sendPackMessage($company, $this->sellerId($company), $packId, $text);
     }
 
     private function sellerId(People $company): string
