@@ -6,6 +6,8 @@ namespace ControleOnline\Service\Mcp;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\McpMercadoLivreProviderInterface;
+use ControleOnline\Service\MercadoLivre\MercadoLivreCompetitionService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleRoleService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -20,6 +22,8 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly EntityManagerInterface $entityManager,
         private readonly MercadoLivreService $mercadoLivreService,
         private readonly PeopleRoleService $peopleRoleService,
+        private readonly MercadoLivreOrderFinanceService $orderFinanceService,
+        private readonly MercadoLivreCompetitionService $competitionService,
     ) {
     }
 
@@ -69,6 +73,17 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         return $this->mercadoLivreService->mcpGetOrder($this->resolveConnectedCompany($companyId), $orderId);
     }
 
+
+    public function getOrderFinance(int $companyId, string $orderId): array
+    {
+        $company = $this->resolveAccessibleCompany($companyId);
+        $order = $this->orderFinanceService->findCompanyOrder($company, $orderId);
+        if ($order === null) {
+            throw new \InvalidArgumentException('Order not found for this company');
+        }
+
+        return $this->orderFinanceService->orderFinance($company, $order);
+    }
 
     public function searchOrders(int $companyId, int $offset = 0, int $limit = 50, ?string $status = null): array
     {
@@ -136,6 +151,35 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
     public function uploadItemClip(int $companyId, string $itemId, string $filename, string $content, ?string $siteId = null): array
     {
         return $this->mercadoLivreService->mcpUploadItemClip($this->resolveConnectedCompany($companyId), $itemId, $filename, $content, $siteId);
+    }
+
+    public function getPricingAutomation(int $companyId, string $itemId): array
+    {
+        return $this->mercadoLivreService->mcpGetPricingAutomation($this->resolveConnectedCompany($companyId), $itemId);
+    }
+
+    public function setPricingAutomation(int $companyId, string $itemId, float $minPrice, ?float $maxPrice = null, ?string $ruleId = null): array
+    {
+        return $this->mercadoLivreService->mcpSetPricingAutomation($this->resolveConnectedCompany($companyId), $itemId, $minPrice, $maxPrice, $ruleId);
+    }
+
+    public function getPriceToWin(int $companyId, string $itemId, bool $withOffers = false): array
+    {
+        return $this->competitionService->readItem($this->resolveConnectedCompany($companyId), $itemId, $withOffers);
+    }
+
+    public function listCompetition(int $companyId, ?string $status = losing, bool $refresh = false, int $limit = 100): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+        $refreshed = $refresh ? $this->competitionService->syncCompany($company, 60, time() + 40) : null;
+        $report = $this->competitionService->report($company, $status);
+        $report[items] = array_slice($report[items], 0, max(1, min(500, $limit)));
+        $report[shown] = count($report[items]);
+        if ($refreshed !== null) {
+            $report[refresh] = [read => $refreshed[read], failed => $refreshed[failed], stopped => $refreshed[stopped], pending => $refreshed[pending]];
+        }
+
+        return $report;
     }
 
     private function resolveConnectedCompany(int $companyId): People

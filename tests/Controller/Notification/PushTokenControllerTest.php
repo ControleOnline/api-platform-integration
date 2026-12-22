@@ -70,7 +70,7 @@ final class PushTokenControllerTest extends TestCase
         self::assertSame(200, $status['status']);
         self::assertSame(131, $status['body']['deviceEntityId']);
         self::assertTrue($status['body']['registeredForMe']);
-        self::assertSame([['app' => 'manager', 'platform' => 'android', 'mine' => true, 'tokenHash' => $put['body']['tokenHash'], 'updatedAt' => $put['body']['updatedAt']]], $status['body']['entries']);
+        self::assertSame([['app' => 'manager', 'platform' => 'android', 'mine' => true, 'tokenHash' => $put['body']['tokenHash'], 'updatedAt' => $put['body']['updatedAt'], 'phoneId' => '']], $status['body']['entries']);
         self::assertStringNotContainsString(self::TOKEN, json_encode($status['body']));
 
         // Someone else on the same phone sees it as not theirs and cannot remove it.
@@ -83,6 +83,28 @@ final class PushTokenControllerTest extends TestCase
         self::assertSame(['removed' => true], $delete['body']);
         self::assertSame(['deviceEntityId' => 131, 'entries' => [], 'registeredForMe' => false],
             $this->json($controller->status(Request::create('/notifications/push-status?device=phone-luiz', 'GET')))['body']);
+    }
+
+    public function testRegisterKeepsOnlyAValidPhoneId(): void
+    {
+        $controller = $this->controller(7);
+        $phoneId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+        $put = $this->json($controller->register($this->request('PUT', [
+            'app' => 'crm', 'platform' => 'android', 'token' => self::TOKEN, 'device' => 'phone-luiz', 'phoneId' => strtoupper($phoneId),
+        ])));
+        self::assertSame(200, $put['status']);
+        self::assertSame($phoneId, $put['body']['phoneId']);
+        self::assertSame($phoneId, $this->metadata(131)['pushTokens']['crm']['android']['phoneId']);
+        $status = $this->json($controller->status($this->request('GET', [], ['DEVICE' => 'phone-luiz'])));
+        self::assertSame($phoneId, $status['body']['entries'][0]['phoneId']);
+
+        // Anything that is not a UUID is dropped instead of stored (api-platform-integration#420).
+        $put = $this->json($controller->register($this->request('PUT', [
+            'app' => 'crm', 'platform' => 'android', 'token' => self::TOKEN, 'device' => 'phone-luiz', 'phoneId' => 'not-a-phone-id',
+        ])));
+        self::assertSame('', $put['body']['phoneId']);
+        self::assertArrayNotHasKey('phoneId', $this->metadata(131)['pushTokens']['crm']['android']);
     }
 
     public function testUnknownDeviceIsCreatedOnPutButNotOnGet(): void
