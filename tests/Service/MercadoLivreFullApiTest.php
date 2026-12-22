@@ -164,6 +164,19 @@ final class MercadoLivreFullApiTest extends TestCase
         self::assertSame('invalid_scroll', $api->listOperations($this->provider, '1', 'LCQI05831', null, null, null, 10, 'a b')['error']);
     }
 
+    public function testWindowDoesNotDependOnTheProcessTimezone(): void
+    {
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('America/Sao_Paulo');
+        try {
+            $window = MercadoLivreFull::operationWindow('2026-12-01', '2026-12-22', new \DateTimeImmutable('2026-12-22 10:00:00', new \DateTimeZone('UTC')));
+            self::assertTrue($window['ok']);
+            self::assertSame('2026-12-22', $window['date_to']);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+    }
+
     public function testDefaultOperationWindowIsFifteenDays(): void
     {
         $this->script([[200, ['paging' => ['total' => 0, 'scroll' => ''], 'results' => []]]]);
