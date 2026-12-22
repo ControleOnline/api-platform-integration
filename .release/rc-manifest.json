@@ -1,16 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 15,
-  "branch": "rc/1.0.103-rc.15",
+  "rc": 16,
+  "branch": "rc/1.0.103-rc.16",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    435
+    436
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "0174bcc7e187a49c41e4b9b914aa24f1279a7d0a"
+    "ControleOnline/api-platform-integration": "4f0ec57898746e9b36a39b886ed96d4901ddcf92"
   },
   "integration": [
     {
@@ -112,6 +112,11 @@
       "task": 435,
       "source": "task-435 @3d17e5d (cherry-pick -x; PR #469 em dev)",
       "result": "0174bcc7e187a49c41e4b9b914aa24f1279a7d0a"
+    },
+    {
+      "task": 436,
+      "source": "task-436 @e200225 (cherry-pick -x; PR #471 em dev)",
+      "result": "4f0ec57898746e9b36a39b886ed96d4901ddcf92"
     }
   ],
   "validation": {
@@ -129,9 +134,10 @@
     "rc12": "Perguntas pré-venda e mensagens pós-venda do Mercado Livre (listar/responder perguntas, bloquear comprador, mensagens por pack com antes/depois) na API e provider MCP (api-platform-integration#432). Staging (rc/1.0.103-rc.11) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #463; MercadoLivreMessagingApiTest 15/15. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (432) e `preservedTasks` as já presentes no staging.",
     "rc13": "Reclamações (claims) e devoluções do Mercado Livre na API (listar, detalhe, mensagens, evidências, resoluções, devolução; mensagem, mediação, reembolso, reembolso parcial, aceitar devolução, prova de envio e revisão da devolução com antes/depois) e provider MCP (api-platform-integration#433). Staging (rc/1.0.103-rc.12) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #465; MercadoLivreClaimsApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (433) e `preservedTasks` as já presentes no staging.",
     "rc14": "Pedidos, packs, pagamentos, descontos, envios, etiquetas, feedback e cobrança do Mercado Livre na API (pedido sem dados do comprador; pagamentos; envio com destino só cidade/estado; etiqueta, nota de pack, feedback e resposta com antes/depois; períodos de cobrança, pagamentos/liberações e cobranças quitadas) e provider MCP (api-platform-integration#434). Staging (rc/1.0.103-rc.13) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #467; MercadoLivreSalesApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (434) e `preservedTasks` as já presentes no staging.",
-    "rc15": "Variações, fotos, atributos, qualidade, infrações/moderação, tipo de listagem, visitas e consulta em lote dos anúncios do Mercado Livre na API (antes/depois e log nas escritas; nunca remove a última foto/variação; confirm nos casos sensíveis) e provider MCP (api-platform-integration#435). Staging (rc/1.0.103-rc.14) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #469; MercadoLivreListingsApiTest 32/32. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (435) e `preservedTasks` as já presentes no staging."
+    "rc15": "Variações, fotos, atributos, qualidade, infrações/moderação, tipo de listagem, visitas e consulta em lote dos anúncios do Mercado Livre na API (antes/depois e log nas escritas; nunca remove a última foto/variação; confirm nos casos sensíveis) e provider MCP (api-platform-integration#435). Staging (rc/1.0.103-rc.14) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #469; MercadoLivreListingsApiTest 32/32. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (435) e `preservedTasks` as já presentes no staging.",
+    "rc16": "Notificações/webhooks do Mercado Livre: idempotência por _id/instante do evento (não descarta mais a segunda mudança do mesmo recurso), tópicos items_prices, payments, orders_feedback, questions, messages, post_purchase, promoções, Full, catálogo, flex e demais tratados no worker pela integração (sem tabela nova), caixa de entrada, retry de falhas e reprocesso de missed_feeds (api-platform-integration#436). Staging (rc/1.0.103-rc.15) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #471; MercadoLivreNotificationsTest 18/18. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.14 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434)",
+  "preserves": "rc/1.0.103-rc.15 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208",
     "ControleOnline/ui-logistic#59"
@@ -147,6 +153,7 @@
     431,
     432,
     433,
-    434
+    434,
+    435
   ]
 }
