@@ -10,7 +10,10 @@ use Doctrine\ORM\EntityManagerInterface;
  *
  * Same storage the senders already read (TicketPushService::tokenEntries,
  * ManagerOrderPushService, DeliveryOrderPushService):
- * device.metadata.pushTokens.<app>.<platform> = {deviceToken, peopleId, updatedAt}.
+ * device.metadata.pushTokens.<app>.<platform> = {deviceToken, peopleId, updatedAt, phoneId?}.
+ * phoneId (api-platform-integration#420) is the id the native runtime shares
+ * with every app on the same phone; TicketPushService uses it to push a
+ * ticket to only one app per phone.
  * Works without company, admin link or device_config: only the device row.
  * The raw token never leaves this class except to the database; callers get
  * tokenHash (TicketPushService::tokenHash).
@@ -22,6 +25,7 @@ class DevicePushTokenService
     private const TOKEN_PATTERN = '/^[A-Za-z0-9_:.\-]{16,4096}$/';
     private const DEVICE_MAX_LENGTH = 100;
     private const ALIAS_MAX_LENGTH = 100;
+    private const PHONE_ID_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
 
     public function __construct(private EntityManagerInterface $manager) {}
 
@@ -59,13 +63,24 @@ class DevicePushTokenService
     }
 
     /**
+     * Shared phone id sent by the app ('' when absent or not a UUID). An invalid
+     * value is ignored instead of refused, so the token is still registered.
+     */
+    public static function normalizePhoneId(mixed $phoneId): string
+    {
+        $phoneId = is_string($phoneId) ? mb_strtolower(trim($phoneId)) : '';
+
+        return preg_match(self::PHONE_ID_PATTERN, $phoneId) ? $phoneId : '';
+    }
+
+    /**
      * Stores the token on the device for the person and removes the same token
      * from every other device/entry, so one phone is never pushed twice nor in
      * the name of a person who signed out of it.
      *
      * @return array{updatedAt: string, removedElsewhere: int}
      */
-    public function register(int $deviceId, string $app, string $platform, string $token, int $peopleId, ?string $alias = null): array
+    public function register(int $deviceId, string $app, string $platform, string $token, int $peopleId, ?string $alias = null, string $phoneId = ''): array
     {
         $connection = $this->manager->getConnection();
         $updatedAt = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format(\DateTimeInterface::ATOM);
@@ -89,7 +104,7 @@ class DevicePushTokenService
             $metadata = self::decode($connection->fetchOne('SELECT metadata FROM device WHERE id = ?', [$deviceId]));
             [$metadata, $removedHere] = self::withoutToken($metadata, $token, $app, $platform);
             $removedElsewhere += $removedHere;
-            $metadata = self::withEntry($metadata, $app, $platform, $token, $peopleId, $updatedAt);
+            $metadata = self::withEntry($metadata, $app, $platform, $token, $peopleId, $updatedAt, $phoneId);
             $this->saveMetadata($deviceId, $metadata);
 
             $alias = trim((string) $alias);
@@ -123,9 +138,28 @@ class DevicePushTokenService
     }
 
     /**
+     * Drops a token FCM reported as gone (UNREGISTERED/NOT_FOUND) from the
+     * device row, so the next sends skip it.
+     *
+     * @return int entries removed
+     */
+    public function forgetToken(int $deviceId, string $token): int
+    {
+        $metadata = self::decode(
+            $this->manager->getConnection()->fetchOne('SELECT metadata FROM device WHERE id = ?', [$deviceId])
+        );
+        [$metadata, $removed] = self::withoutToken($metadata, $token);
+        if ($removed > 0) {
+            $this->saveMetadata($deviceId, $metadata);
+        }
+
+        return $removed;
+    }
+
+    /**
      * Entries stored on the device, without the raw token.
      *
-     * @return list<array{app: string, platform: string, mine: bool, tokenHash: string, updatedAt: string}>
+     * @return list<array{app: string, platform: string, mine: bool, tokenHash: string, updatedAt: string, phoneId: string}>
      */
     public function status(int $deviceId, int $peopleId): array
     {
@@ -136,7 +170,7 @@ class DevicePushTokenService
         return self::statusEntries($metadata, $peopleId);
     }
 
-    /** @return list<array{app: string, platform: string, mine: bool, tokenHash: string, updatedAt: string}> */
+    /** @return list<array{app: string, platform: string, mine: bool, tokenHash: string, updatedAt: string, phoneId: string}> */
     public static function statusEntries(array $metadata, int $peopleId): array
     {
         $entries = [];
@@ -156,6 +190,7 @@ class DevicePushTokenService
                     'mine' => $peopleId > 0 && (int) ($entry['peopleId'] ?? 0) === $peopleId,
                     'tokenHash' => TicketPushService::tokenHash($token),
                     'updatedAt' => (string) ($entry['updatedAt'] ?? ''),
+                    'phoneId' => (string) ($entry['phoneId'] ?? ''),
                 ];
             }
         }
@@ -163,12 +198,18 @@ class DevicePushTokenService
         return $entries;
     }
 
-    public static function withEntry(array $metadata, string $app, string $platform, string $token, int $peopleId, string $updatedAt): array
+    /** The entry is rebuilt: a register without phoneId drops an old one. */
+    public static function withEntry(array $metadata, string $app, string $platform, string $token, int $peopleId, string $updatedAt, string $phoneId = ''): array
     {
         $pushTokens = is_array($metadata['pushTokens'] ?? null) ? $metadata['pushTokens'] : [];
         $appTokens = is_array($pushTokens[$app] ?? null) ? $pushTokens[$app] : [];
         // peopleId as string: the apps compare it as text (ui-common webPush.js).
-        $appTokens[$platform] = ['deviceToken' => $token, 'peopleId' => (string) $peopleId, 'updatedAt' => $updatedAt];
+        $entry = ['deviceToken' => $token, 'peopleId' => (string) $peopleId, 'updatedAt' => $updatedAt];
+        $phoneId = self::normalizePhoneId($phoneId);
+        if ($phoneId !== '') {
+            $entry['phoneId'] = $phoneId;
+        }
+        $appTokens[$platform] = $entry;
         $pushTokens[$app] = $appTokens;
         $metadata['pushTokens'] = $pushTokens;
 

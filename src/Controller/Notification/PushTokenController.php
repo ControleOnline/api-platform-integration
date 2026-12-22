@@ -59,6 +59,8 @@ class PushTokenController extends AbstractController
 
         $device = $this->deviceService->discoveryDevice($identifier);
         $peopleId = (int) $people->getId();
+        // Shared by every app on the phone (app-community#2129); optional.
+        $phoneId = DevicePushTokenService::normalizePhoneId($payload['phoneId'] ?? null);
         $result = $this->pushTokens->register(
             $device->getId(),
             $input['app'],
@@ -66,6 +68,7 @@ class PushTokenController extends AbstractController
             $input['token'],
             $peopleId,
             isset($payload['alias']) ? (string) $payload['alias'] : null,
+            $phoneId,
         );
         // The row was written with SQL; keep the managed entity in sync.
         $this->entityManager->refresh($device);
@@ -77,6 +80,7 @@ class PushTokenController extends AbstractController
             'platform' => $input['platform'],
             'peopleId' => $peopleId,
             'tokenHash' => $tokenHash,
+            'phoneId' => $phoneId,
             'removedElsewhere' => $result['removedElsewhere'],
         ]);
 
@@ -86,6 +90,7 @@ class PushTokenController extends AbstractController
             'app' => $input['app'],
             'platform' => $input['platform'],
             'tokenHash' => $tokenHash,
+            'phoneId' => $phoneId,
             'updatedAt' => $result['updatedAt'],
         ]);
     }
