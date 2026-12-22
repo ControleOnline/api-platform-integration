@@ -107,4 +107,20 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         ]));
         self::assertSame('', MercadoLivreService::describeVariation(null));
     }
+
+    public function testLogisticLabelNamesFullWithoutChangingModeLabel(): void
+    {
+        self::assertSame('Full', MercadoLivreShipmentSummary::logisticLabel(['logistic_type' => 'fulfillment']));
+        self::assertSame('', MercadoLivreShipmentSummary::modeLabel(['logistic_type' => 'fulfillment']));
+        self::assertSame('Flex', MercadoLivreShipmentSummary::logisticLabel(['logistic_type' => 'self_service']));
+        self::assertSame('', MercadoLivreShipmentSummary::logisticLabel([]));
+    }
+
+    public function testWarehouseSurvivesRemoteRefresh(): void
+    {
+        $current = MercadoLivreShipmentSummary::withWarehouse(['logistic_type' => 'fulfillment'], 18, ' Full Mercado Livre ', 'fulfillment');
+        $summary = MercadoLivreShipmentSummary::fromRemote('1', ['status' => 'shipped', 'logistic' => ['type' => 'fulfillment']], $current);
+
+        self::assertSame(['id' => 18, 'name' => 'Full Mercado Livre', 'kind' => 'fulfillment'], $summary['warehouse']);
+    }
 }

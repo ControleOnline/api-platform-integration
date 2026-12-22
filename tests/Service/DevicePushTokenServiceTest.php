@@ -115,12 +115,57 @@ final class DevicePushTokenServiceTest extends TestCase
         $entries = $this->service->status(131, 7);
 
         self::assertSame([
-            ['app' => 'manager', 'platform' => 'android', 'mine' => true, 'tokenHash' => TicketPushService::tokenHash(self::TOKEN)],
-            ['app' => 'crm', 'platform' => 'web', 'mine' => false, 'tokenHash' => TicketPushService::tokenHash('browser-token-of-person-8')],
+            ['app' => 'manager', 'platform' => 'android', 'mine' => true, 'tokenHash' => TicketPushService::tokenHash(self::TOKEN), 'phoneId' => ''],
+            ['app' => 'crm', 'platform' => 'web', 'mine' => false, 'tokenHash' => TicketPushService::tokenHash('browser-token-of-person-8'), 'phoneId' => ''],
         ], array_map(static fn (array $e): array => array_diff_key($e, ['updatedAt' => 1]), $entries));
         self::assertMatchesRegularExpression('/^[0-9a-f]{12}$/', $entries[0]['tokenHash']);
         self::assertStringNotContainsString(self::TOKEN, json_encode($entries));
         self::assertSame([], $this->service->status(133, 7));
+    }
+
+    /** api-platform-integration#420: the shared phone id rides along with the token. */
+    public function testRegisterKeepsThePhoneIdOnlyWhenItIsAUuid(): void
+    {
+        $this->service->register(131, 'crm', 'android', self::TOKEN, 7, null, ' 6F1C2A4E-8B3D-4E5F-9A7B-1C2D3E4F5A6B ');
+        self::assertSame('6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b', $this->metadata(131)['pushTokens']['crm']['android']['phoneId']);
+        self::assertSame('6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b', $this->service->status(131, 7)[0]['phoneId']);
+
+        $push = new TicketPushService($this->manager, $this->createStub(\ControleOnline\Service\FirebaseCloudMessagingService::class));
+        self::assertSame('6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b', $push->tokenEntries([7])[0]['phoneId']);
+
+        // An older app (no phoneId) or a bad value: the token is stored and the old phoneId goes away.
+        $this->service->register(131, 'crm', 'android', self::TOKEN, 7, null, 'not-a-uuid');
+        self::assertArrayNotHasKey('phoneId', $this->metadata(131)['pushTokens']['crm']['android']);
+        self::assertSame(self::TOKEN, $this->metadata(131)['pushTokens']['crm']['android']['deviceToken']);
+        self::assertSame('', $push->tokenEntries([7])[0]['phoneId']);
+    }
+
+    /** The CRM moves from the shared "manager" key to its own "crm" key on the same device row. */
+    public function testMovingToTheOwnAppKeyDropsTheOldManagerEntryOfTheSameToken(): void
+    {
+        $this->service->register(133, 'manager', 'android', self::TOKEN, 7);
+        $result = $this->service->register(133, 'crm', 'android', self::TOKEN, 7, null, '6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b');
+
+        self::assertSame(1, $result['removedElsewhere']);
+        self::assertSame(['crm'], array_keys($this->metadata(133)['pushTokens']));
+    }
+
+    public function testForgetTokenDropsOnlyThatTokenFromTheDevice(): void
+    {
+        $this->service->register(131, 'crm', 'android', self::TOKEN, 7);
+
+        self::assertSame(1, $this->service->forgetToken(132, 'browser-token-of-someone'));
+        self::assertSame(0, $this->service->forgetToken(132, 'browser-token-of-someone'));
+        self::assertSame(1, $this->service->forgetToken(131, self::TOKEN));
+        self::assertSame(['printer' => ['x' => 1]], $this->metadata(131));
+    }
+
+    public function testNormalizePhoneId(): void
+    {
+        self::assertSame('6f1c2a4e-8b3d-4e5f-9a7b-1c2d3e4f5a6b', DevicePushTokenService::normalizePhoneId('6F1C2A4E-8B3D-4E5F-9A7B-1C2D3E4F5A6B'));
+        self::assertSame('', DevicePushTokenService::normalizePhoneId(null));
+        self::assertSame('', DevicePushTokenService::normalizePhoneId(['x']));
+        self::assertSame('', DevicePushTokenService::normalizePhoneId('6f1c2a4e8b3d4e5f9a7b1c2d3e4f5a6b'));
     }
 
     private function metadata(int $id): array

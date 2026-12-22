@@ -39,6 +39,7 @@ final class MercadoLivreShipmentSummary
             'printed_by' => $current['printed_by'] ?? null,
             'packed_at' => $current['packed_at'] ?? null,
             'invoice_key' => $current['invoice_key'] ?? null,
+            'warehouse' => $current['warehouse'] ?? null,
             'synced_at' => $remote !== null ? date('Y-m-d H:i:s') : ($current['synced_at'] ?? null),
         ];
     }
@@ -130,6 +131,25 @@ final class MercadoLivreShipmentSummary
     public static function firstZplLabel(string $zpl): string
     {
         return preg_match('/\^XA.*?\^XZ/s', $zpl, $match) ? $match[0] : $zpl;
+    }
+
+    /**
+     * Logistic modality shown next to the order status (Full, Flex...). Unlike modeLabel it also names Full, which
+     * prints no label here; "" when the shipment is unknown.
+     */
+    public static function logisticLabel(array $summary): string
+    {
+        return ((string) ($summary['logistic_type'] ?? '')) === 'fulfillment'
+            ? 'Full'
+            : self::modeLabel($summary);
+    }
+
+    /** Warehouse the sale ships from, kept on the summary: ['id' => int, 'name' => string, 'kind' => own|fulfillment]. */
+    public static function withWarehouse(array $summary, int $id, string $name, string $kind): array
+    {
+        $summary['warehouse'] = ['id' => $id, 'name' => trim($name), 'kind' => $kind];
+
+        return $summary;
     }
 
     public static function modeLabel(array $summary): string
