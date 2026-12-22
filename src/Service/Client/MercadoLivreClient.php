@@ -577,11 +577,15 @@ class MercadoLivreClient
      *
      * @param array<string, scalar> $query
      * @param array<string, mixed>|null $json
+     * @param array<string, string> $headers extra request headers (e.g. X-Public for the pack notes)
      * @return array{status: int, body: array}
      */
-    public function sendCommunication(string $method, string $path, array $query, ?array $json, ?People $provider = null): array
+    public function sendCommunication(string $method, string $path, array $query, ?array $json, ?People $provider = null, array $headers = []): array
     {
         $options = ['query' => $query];
+        if ($headers !== []) {
+            $options['headers'] = $headers;
+        }
         if ($json !== null) {
             $options['json'] = $json;
         }

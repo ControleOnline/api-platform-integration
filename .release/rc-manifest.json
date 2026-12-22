@@ -1,16 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 13,
-  "branch": "rc/1.0.103-rc.13",
+  "rc": 14,
+  "branch": "rc/1.0.103-rc.14",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    433
+    434
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "bd0592acdb1cc4b8ff661fa1e9e8233ffef91d11"
+    "ControleOnline/api-platform-integration": "10a3d0c4fef1c38c0f9664b67aaaf86e0d75b9d7"
   },
   "integration": [
     {
@@ -92,6 +92,16 @@
       "task": 433,
       "source": "task-433 @87b148d (cherry-pick -x; PR #465 em dev)",
       "result": "bd0592acdb1cc4b8ff661fa1e9e8233ffef91d11"
+    },
+    {
+      "task": 434,
+      "source": "task-434 @5311af3 (cherry-pick -x; PR #467 em dev)",
+      "result": "6b1504ffcbc5ccd1f66445844adce3c56a574a6a"
+    },
+    {
+      "task": 434,
+      "source": "task-434 @2cf557b (cherry-pick -x; PR #467 em dev)",
+      "result": "10a3d0c4fef1c38c0f9664b67aaaf86e0d75b9d7"
     }
   ],
   "validation": {
@@ -107,9 +117,10 @@
     "rc10": "Correção da #431: a janela de datas das operações do Full passa a ser lida no fuso do relógio (o teste falhou na suíte completa do api-community com outro fuso padrão). Staging (rc/1.0.103-rc.9) + cherry-pick -x apenas do commit da correção; lint-and-unit verde no PR #459; MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
     "rc11": "API unificada de envios para fulfillment (ui-logistic#59): registro como transferência (orders type transfer + order_product in/out inventory, sem tabela nova), listagem por etapa, sugestão de reposição do ML e histórico de recebimentos do Full. Staging (rc/1.0.103-rc.10) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #461; FulfillmentShipmentTest 19/19 e MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (59) e `preservedTasks` as já presentes no staging.",
     "rc12": "Perguntas pré-venda e mensagens pós-venda do Mercado Livre (listar/responder perguntas, bloquear comprador, mensagens por pack com antes/depois) na API e provider MCP (api-platform-integration#432). Staging (rc/1.0.103-rc.11) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #463; MercadoLivreMessagingApiTest 15/15. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (432) e `preservedTasks` as já presentes no staging.",
-    "rc13": "Reclamações (claims) e devoluções do Mercado Livre na API (listar, detalhe, mensagens, evidências, resoluções, devolução; mensagem, mediação, reembolso, reembolso parcial, aceitar devolução, prova de envio e revisão da devolução com antes/depois) e provider MCP (api-platform-integration#433). Staging (rc/1.0.103-rc.12) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #465; MercadoLivreClaimsApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (433) e `preservedTasks` as já presentes no staging."
+    "rc13": "Reclamações (claims) e devoluções do Mercado Livre na API (listar, detalhe, mensagens, evidências, resoluções, devolução; mensagem, mediação, reembolso, reembolso parcial, aceitar devolução, prova de envio e revisão da devolução com antes/depois) e provider MCP (api-platform-integration#433). Staging (rc/1.0.103-rc.12) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #465; MercadoLivreClaimsApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (433) e `preservedTasks` as já presentes no staging.",
+    "rc14": "Pedidos, packs, pagamentos, descontos, envios, etiquetas, feedback e cobrança do Mercado Livre na API (pedido sem dados do comprador; pagamentos; envio com destino só cidade/estado; etiqueta, nota de pack, feedback e resposta com antes/depois; períodos de cobrança, pagamentos/liberações e cobranças quitadas) e provider MCP (api-platform-integration#434). Staging (rc/1.0.103-rc.13) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #467; MercadoLivreSalesApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (434) e `preservedTasks` as já presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.12 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432)",
+  "preserves": "rc/1.0.103-rc.13 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208",
     "ControleOnline/ui-logistic#59"
@@ -123,6 +134,7 @@
     429,
     430,
     431,
-    432
+    432,
+    433
   ]
 }
