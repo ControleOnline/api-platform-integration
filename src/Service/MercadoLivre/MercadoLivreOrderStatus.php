@@ -3,6 +3,8 @@
 namespace ControleOnline\Service\MercadoLivre;
 
 /**
+ * "Full" (fulfillment) is a logistic modality, not a stage: the status only tells the progress of the order and the
+ * modality / warehouse travel in the shipment summary (ControleOnline/api-platform-integration#406).
  * Maps a Mercado Livre order (order.status) and its shipment (status, substatus, logistic_type) to the ERP order
  * status, as [real_status, label]. Labels are created per tenant when missing, so each stage of the ML cycle has
  * its own status instead of collapsing into "open" (ControleOnline/api-platform-integration#158).
@@ -13,8 +15,6 @@ final class MercadoLivreOrderStatus
     public const PAID = ['open', 'paid'];
     public const READY_TO_SHIP = ['open', 'ready to ship'];
     public const SHIPPED = ['open', 'shipped'];
-    public const FULL = ['open', 'full'];
-    public const SHIPPED_BY_FULL = ['open', 'shipped by full'];
     public const DELIVERED = ['closed', 'delivered'];
     public const NOT_DELIVERED = ['open', 'not delivered'];
     public const RETURNED = ['canceled', 'returned'];
@@ -36,7 +36,6 @@ final class MercadoLivreOrderStatus
         $orderStatus = strtolower(trim($orderStatus));
         $status = strtolower(trim((string) ($shipment['status'] ?? '')));
         $substatus = strtolower(trim((string) ($shipment['substatus'] ?? '')));
-        $full = strtolower(trim((string) ($shipment['logistic_type'] ?? ''))) === 'fulfillment';
 
         if (in_array($orderStatus, ['cancelled', 'canceled', 'invalid'], true)) {
             return self::isReturn($substatus) ? self::RETURNED : self::CANCELED;
@@ -59,11 +58,7 @@ final class MercadoLivreOrderStatus
         }
 
         if ($status === 'shipped') {
-            return $full ? self::SHIPPED_BY_FULL : self::SHIPPED;
-        }
-
-        if ($full) {
-            return self::FULL;
+            return self::SHIPPED;
         }
 
         if ($status === 'ready_to_ship' && in_array($substatus, self::READY_SUBSTATUSES, true)) {

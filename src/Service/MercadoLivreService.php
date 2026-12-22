@@ -45,8 +45,6 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         'paid' => '#ff9800',
         'ready to ship' => '#2196f3',
         'shipped' => '#3f51b5',
-        'full' => '#ffc107',
-        'shipped by full' => '#673ab7',
         'delivered' => '#4caf50',
         'not delivered' => '#e91e63',
         'returned' => '#795548',
