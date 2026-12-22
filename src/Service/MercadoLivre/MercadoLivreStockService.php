@@ -239,6 +239,8 @@ class MercadoLivreStockService
         $realStatus = strtolower((string) $order->getStatus()?->getRealStatus());
         $counts = $loadedAt !== null && $orderDate !== null && $orderDate >= $loadedAt;
 
+        $this->recordWarehouse($order, $shipment, $type, $inventoryId);
+
         foreach ($order->getOrderProducts() as $orderProduct) {
             if (!$orderProduct instanceof OrderProduct || !$orderProduct->getId()) {
                 continue;
@@ -271,6 +273,27 @@ class MercadoLivreStockService
         }
 
         $this->entityManager->flush();
+    }
+
+    /**
+     * Keeps on the shipment summary the warehouse the sale ships from (#406), so the order list can show it next to
+     * the status. Only when the shipment summary exists; written when it changes.
+     */
+    private function recordWarehouse(Order $order, array $shipment, string $kind, int $inventoryId): void
+    {
+        $inventory = $inventoryId > 0 ? $this->entityManager->find(Inventory::class, $inventoryId) : null;
+        if ($shipment === [] || !$inventory instanceof Inventory) {
+            return;
+        }
+        $name = trim((string) $inventory->getInventory());
+        $current = $shipment['warehouse'] ?? null;
+        if (is_array($current) && (int) ($current['id'] ?? 0) === $inventoryId && ($current['name'] ?? '') === $name && ($current['kind'] ?? '') === $kind) {
+            return;
+        }
+        $order->addOtherInformations(
+            MercadoLivreShipmentSummary::ORDER_KEY,
+            MercadoLivreShipmentSummary::withWarehouse($shipment, $inventoryId, $name, $kind)
+        );
     }
 
     /** Warehouse kind of an ML shipment: Full (fulfillment) or the own warehouse (Flex, agency, collection...). */
