@@ -570,6 +570,24 @@ class MercadoLivreClient
         return $this->sendWithRefresh($method, $path, ['query' => $query], $provider);
     }
 
+    /**
+     * Pre-sale questions and post-sale messages (api-platform-integration#432): /questions, /answers, /users/{id}/questions_blacklist
+     * and /messages. Returns the status and the body (202 pending_review is not a failure).
+     *
+     * @param array<string, scalar> $query
+     * @param array<string, mixed>|null $json
+     * @return array{status: int, body: array}
+     */
+    public function sendCommunication(string $method, string $path, array $query, ?array $json, ?People $provider = null): array
+    {
+        $options = ['query' => $query];
+        if ($json !== null) {
+            $options['json'] = $json;
+        }
+
+        return $this->sendWithRefresh($method, $path, $options, $provider);
+    }
+
     /** Status and body of the last failed API request (null when the last request succeeded). */
     public function getLastError(): ?array
     {
