@@ -1,16 +1,17 @@
 {
   "version": "1.0.103",
-  "rc": 2,
-  "branch": "rc/1.0.103-rc.2",
+  "rc": 3,
+  "branch": "rc/1.0.103-rc.3",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    406
+    406,
+    407
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "9f77b1e704ccc153ad50173b29a37279930f7a12"
+    "ControleOnline/api-platform-integration": "677ee2df406eafb6f8dc6c378813d378230bbbe1"
   },
   "integration": [
     {
@@ -22,11 +23,17 @@
       "task": 406,
       "source": "fix @e77c443 (cherry-pick -x; PR #441 em dev)",
       "result": "9f77b1e704ccc153ad50173b29a37279930f7a12"
+    },
+    {
+      "task": 407,
+      "source": "task-407 @86dadc2 (cherry-pick -x; PR #443 em dev)",
+      "result": "677ee2df406eafb6f8dc6c378813d378230bbbe1"
     }
   ],
   "validation": {
     "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439.",
-    "rc2": "Correção do teste MercadoLivreOrderStatusTest (pedido Full em in_warehouse = ready to ship) apontada pela suíte do api-community na rc.1 (22 -> 23 falhas). Só teste; sem mudança de código de produção."
+    "rc2": "Correção do teste MercadoLivreOrderStatusTest (pedido Full em in_warehouse = ready to ship) apontada pela suíte do api-community na rc.1 (22 -> 23 falhas). Só teste; sem mudança de código de produção.",
+    "rc3": "Financeiro completo do pedido Mercado Livre em invoices: motoboy, CMV e embalagem por item, lucro real por item/pedido, conferência por API e MCP (api-platform-integration#407). Staging (rc/1.0.103-rc.2) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #443."
   },
-  "preserves": "rc/1.0.103-rc.1 (staging, não homologada) e rc/1.0.102-rc.1 (api-platform-integration#427)"
+  "preserves": "rc/1.0.103-rc.2 (staging: api-platform-integration#406, #427)"
 }
