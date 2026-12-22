@@ -1,18 +1,19 @@
 {
   "version": "1.0.103",
-  "rc": 8,
-  "branch": "rc/1.0.103-rc.8",
+  "rc": 9,
+  "branch": "rc/1.0.103-rc.9",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
     428,
     429,
-    430
+    430,
+    431
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "ce8aa6293cba6908e88ad50a1991870bbc927fb4"
+    "ControleOnline/api-platform-integration": "0e69ce37db49514cb22519e970ccd406d17d3d09"
   },
   "integration": [
     {
@@ -64,6 +65,11 @@
       "task": 430,
       "source": "task-430 @b8e8eac (cherry-pick -x; PR #452 em dev)",
       "result": "ce8aa6293cba6908e88ad50a1991870bbc927fb4"
+    },
+    {
+      "task": 431,
+      "source": "task-431 @8a4f950 (cherry-pick -x; PR #456 em dev)",
+      "result": "0e69ce37db49514cb22519e970ccd406d17d3d09"
     }
   ],
   "validation": {
@@ -74,9 +80,10 @@
     "rc5": "Restaura o OAuthReturnUrlGuard (open redirect do callback OAuth Shopee + Amazon), apagado de staging/master pela sobrescrita 3625a7e; CI passa a rodar OAuthReturnUrlGuardTest (app-community#1208, QA e Security aceitos em 2026-12-21). Staging (rc/1.0.103-rc.4) + cherry-pick -x apenas dos commits da task.",
     "rc6": "Elegibilidade de catálogo e opt-in do Mercado Livre (GET catalog_listing_eligibility e multiget, POST items/catalog_listings; API e provider MCP; api-platform-integration#428). Staging (rc/1.0.103-rc.5) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #448.",
     "rc7": "Promoções do Mercado Livre (seller-promotions): listar promoções e campanhas, itens elegíveis, entrar/sair com antes/depois, campanha manual e preço de referência/credibilidade; API e provider MCP (api-platform-integration#429). Staging (rc/1.0.103-rc.6) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #450.",
-    "rc8": "Product Ads do Mercado Livre (anunciante, campanhas, anúncios, gasto/ROAS, pausar/ativar, orçamento com antes/depois) na API e provider MCP (api-platform-integration#430). Staging (rc/1.0.103-rc.7) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #452; MercadoLivreAdsApiTest 20/20. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430) e `preservedTasks` as já presentes no staging."
+    "rc8": "Product Ads do Mercado Livre (anunciante, campanhas, anúncios, gasto/ROAS, pausar/ativar, orçamento com antes/depois) na API e provider MCP (api-platform-integration#430). Staging (rc/1.0.103-rc.7) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #452; MercadoLivreAdsApiTest 20/20. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430) e `preservedTasks` as já presentes no staging.",
+    "rc9": "Full do Mercado Livre (estoque, operações, reposição, relatório, idade estimada, custo com tarifas informadas e sync manual com antes/depois) na API e provider MCP (api-platform-integration#431). Staging (rc/1.0.103-rc.8) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #456; MercadoLivreFullApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.7 (staging: api-platform-integration#406, #407, #413, #428, #429, app-community#1208)",
+  "preserves": "rc/1.0.103-rc.8 (staging: api-platform-integration#406, #407, #413, #428, #429, #430, app-community#1208)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208"
   ],
