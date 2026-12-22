@@ -41,6 +41,10 @@ final class MercadoLivreFinanceBreakdown
         self::CATEGORY_ADS => ['name' => 'Publicidade Mercado Livre', 'context' => 'payer'],
         self::CATEGORY_ADVANCE => ['name' => 'Antecipação Mercado Pago', 'context' => 'payer'],
         self::CATEGORY_OTHER => ['name' => 'Outras tarifas Mercado Livre', 'context' => 'payer'],
+        // Own costs of the sale (api-platform-integration#407), see MercadoLivreOrderCosts.
+        MercadoLivreOrderCosts::CATEGORY_OWN_DELIVERY => ['name' => 'Entrega própria (motoboy/Flex)', 'context' => 'payer'],
+        MercadoLivreOrderCosts::CATEGORY_PRODUCT_COST => ['name' => 'Custo da mercadoria vendida (CMV)', 'context' => 'payer'],
+        MercadoLivreOrderCosts::CATEGORY_PACKAGING => ['name' => 'Embalagem', 'context' => 'payer'],
     ];
 
     public const PARENT_CATEGORY_NAME = 'Mercado Livre';

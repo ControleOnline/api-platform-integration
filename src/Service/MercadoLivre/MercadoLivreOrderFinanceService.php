@@ -35,6 +35,9 @@ class MercadoLivreOrderFinanceService
     public const ORDER_STATE_KEY = 'MercadoLivreFinance';
     public const WALLET_NAME = 'Mercado Pago';
     public const PAYMENT_TYPE_NAME = 'Mercado Pago';
+    public const COMPETENCE_PAYMENT_TYPE_NAME = 'Custo apropriado (sem caixa)';
+    /** Bump to re-book already synced orders (2 = own costs: courier, cost of goods, packaging, #407). */
+    public const FINANCE_VERSION = 2;
 
     private const MERCADO_LIVRE_DOCUMENT = '03007331000141';
     private const MERCADO_LIVRE_NAME = 'Mercado Livre (Ebazar.com.br Ltda)';
@@ -73,6 +76,7 @@ class MercadoLivreOrderFinanceService
     {
         $sql = "SELECT o.id FROM orders o
                  WHERE o.provider_id = :provider AND o.app = :app AND o.order_type = 'sale'";
+        $versionPath = "IF(JSON_VALID(o.other_informations), JSON_EXTRACT(o.other_informations, '$.MercadoLivreFinance.version'), NULL)";
         $params = ['provider' => $provider->getId(), 'app' => Order::APP_MERCADO_LIVRE];
         if ($since !== null) {
             $sql .= ' AND o.order_date >= :since';
@@ -80,7 +84,8 @@ class MercadoLivreOrderFinanceService
         }
         if (!$all) {
             $sql .= " AND (
-                    IF(JSON_VALID(o.other_informations), JSON_EXTRACT(o.other_informations, '$.MercadoLivreFinance.synced_at'), NULL) IS NULL
+                    COALESCE(CAST(JSON_UNQUOTE($versionPath) AS UNSIGNED), 0) < " . self::FINANCE_VERSION . "
+                 OR IF(JSON_VALID(o.other_informations), JSON_EXTRACT(o.other_informations, '$.MercadoLivreFinance.synced_at'), NULL) IS NULL
                  OR o.alter_date > JSON_UNQUOTE(IF(JSON_VALID(o.other_informations), JSON_EXTRACT(o.other_informations, '$.MercadoLivreFinance.synced_at'), NULL))
                  OR EXISTS (SELECT 1 FROM order_invoice oi INNER JOIN invoice i ON i.id = oi.invoice_id
                              INNER JOIN status s ON s.id = i.status_id
@@ -137,6 +142,20 @@ class MercadoLivreOrderFinanceService
 
         $breakdown = MercadoLivreFinanceBreakdown::forSale($payload, $payments, is_array($costs) ? $costs : null);
         $ownDelivery = $this->ownDeliveryCost($order, $provider, $shipmentId);
+        // Own costs (courier, cost of the goods, packaging) become invoices of the order too (#407).
+        $items = $this->orderItems($order, $provider);
+        $reconciled = $breakdown['reconciliation'];
+        $gross = array_sum(array_map(static fn (array $row): float => (float) $row['gross'], $reconciled));
+        $refundedTotal = array_sum(array_map(static fn (array $row): float => (float) $row['refunded'], $reconciled));
+        $ownEntries = MercadoLivreOrderCosts::forOrder($items, [
+            'date' => MercadoLivreFinanceBreakdown::date($payload['date_created'] ?? null) ?? date('Y-m-d'),
+            'cancelled' => strtolower((string) ($payload['status'] ?? '')) === 'cancelled',
+            'fully_refunded' => $gross > 0 && $refundedTotal >= $gross,
+            'order_remote_id' => $remoteId,
+            'own_delivery_cost' => $ownDelivery,
+            'own_delivery_source' => 'configured',
+        ]);
+        $breakdown['entries'] = array_merge($breakdown['entries'], $ownEntries);
 
         $connection = $this->connection();
         $connection->beginTransaction();
@@ -146,7 +165,7 @@ class MercadoLivreOrderFinanceService
                 'logistic_type' => self::readShipmentLogisticType($order),
             ]);
             $this->entityManager->flush();
-            $this->markOrderSynced($order, $breakdown['reconciliation'], $ownDelivery);
+            $this->markOrderSynced($order, $breakdown['reconciliation'], $ownDelivery, $items);
             $this->recomputeWalletBalance($provider);
             $connection->commit();
         } catch (\Throwable $exception) {
@@ -166,9 +185,99 @@ class MercadoLivreOrderFinanceService
     }
 
     /**
+     * Conference of one order (api-platform-integration#407): order -> linked invoices -> cost per product -> profit.
+     * Managed invoices (generated_by ml_finance) count for the profit; invoices added by hand stay listed apart and
+     * are never touched or counted.
+     *
+     * @return array<string, mixed>
+     */
+    public function orderFinance(People $provider, Order $order): array
+    {
+        $rows = $this->connection()->fetchAllAssociative(
+            'SELECT i.id, i.price, i.due_date, i.description, i.other_informations, s.real_status, oi.real_price,
+                    pp.name AS payer_name, pr.name AS receiver_name
+               FROM order_invoice oi INNER JOIN invoice i ON i.id = oi.invoice_id
+               INNER JOIN status s ON s.id = i.status_id
+               LEFT JOIN people pp ON pp.id = i.payer_id LEFT JOIN people pr ON pr.id = i.receiver_id
+              WHERE oi.order_id = :order ORDER BY i.due_date ASC, i.id ASC',
+            ['order' => $order->getId()]
+        );
+        $managed = [];
+        $manual = [];
+        foreach ($rows as $row) {
+            $info = $row['other_informations'] ?? null;
+            $decoded = is_string($info) ? json_decode($info, true) : null;
+            if (is_string($decoded)) {
+                $decoded = json_decode($decoded, true);
+            }
+            $meta = is_array($decoded) && is_array($decoded[self::META_KEY] ?? null) ? $decoded[self::META_KEY] : [];
+            $line = [
+                'id' => (int) $row['id'],
+                'amount' => round((float) $row['real_price'], 2),
+                'due_date' => $row['due_date'],
+                'description' => $row['description'],
+                'paid' => $row['real_status'] === 'closed',
+                'payer' => $row['payer_name'],
+                'receiver' => $row['receiver_name'],
+            ];
+            if (($meta['generated_by'] ?? null) === self::GENERATED_BY) {
+                $managed[] = $line + [
+                    'key' => $meta['ml_finance_key'] ?? null,
+                    'category' => (string) ($meta['invoice_purpose'] ?? ''),
+                    'kind' => $meta['financial_kind'] ?? null,
+                    'cash' => ($meta['cash_effect'] ?? true) !== false,
+                    'meta' => $meta,
+                ];
+            } else {
+                $manual[] = $line;
+            }
+        }
+        $state = $this->orderState($order);
+        $items = array_map(static fn (array $item): array => $item, $this->orderItems($order, $provider));
+
+        return [
+            'order_id' => $order->getId(),
+            'remote_id' => $this->remoteOrderId($order),
+            'synced_at' => $state['synced_at'] ?? null,
+            'invoices' => $managed,
+            'manual_invoices' => $manual,
+            'items_cost' => array_map(static fn (array $item): array => [
+                'order_product_id' => $item['order_product_id'], 'product_id' => $item['product_id'], 'product' => $item['name'], 'quantity' => $item['quantity'],
+                'unit_cost' => $item['unit_cost'], 'cost_source' => $item['cost_source'], 'cost_estimated' => $item['cost_estimated'], 'supplier_id' => $item['supplier_id'],
+                'packaging_unit' => $item['packaging_unit'],
+            ], $items),
+        ] + MercadoLivreOrderProfit::compute($managed, $items, isset($state['reported_net']) ? (float) $state['reported_net'] : null);
+    }
+
+    /** A Mercado Livre order of the company by local id or Mercado Livre id (external code). */
+    public function findCompanyOrder(People $provider, string $id): ?Order
+    {
+        $id = trim($id);
+        if ($id === '') {
+            return null;
+        }
+        $found = $this->connection()->fetchOne(
+            "SELECT o.id FROM orders o WHERE o.provider_id = :provider AND o.app = :app AND o.order_type = 'sale'
+                AND (o.id = :numeric OR o.external_code = :id) ORDER BY (o.external_code = :id) DESC LIMIT 1",
+            ['provider' => $provider->getId(), 'app' => Order::APP_MERCADO_LIVRE, 'numeric' => ctype_digit($id) ? (int) $id : 0, 'id' => $id]
+        );
+
+        return $found ? $this->findOrder((int) $found) : null;
+    }
+
+    private function orderState(Order $order): array
+    {
+        $info = json_decode((string) json_encode($order->getOtherInformations(true)), true);
+        $state = is_array($info) ? ($info[self::ORDER_STATE_KEY] ?? []) : [];
+
+        return is_array($state) ? $state : [];
+    }
+
+    /**
      * What the company pays its own courier for a Flex order (api-platform-integration#251): config
      * mercado-livre-flex-cost, by the region of the buyer zip when regions are configured. Kept on the order
-     * (other_informations.MercadoLivreFinance.own_delivery_cost) as a cost of the sale; no invoice is booked.
+     * (other_informations.MercadoLivreFinance.own_delivery_cost) and booked as a payable invoice of the order
+     * (category own_delivery, api-platform-integration#407).
      */
     private function ownDeliveryCost(Order $order, People $provider, string $shipmentId): ?float
     {
@@ -395,8 +504,9 @@ class MercadoLivreOrderFinanceService
     private function writeInvoice(People $company, ?Order $order, array $entry, ?Invoice $invoice, array $extraMeta): Invoice
     {
         $wallet = $this->wallet($company);
-        $counterparty = $this->counterparty($entry['counterparty'], $order);
+        $counterparty = $this->counterparty($entry['counterparty'], $order, $company);
         $isReceivable = $entry['kind'] === 'receivable';
+        $cash = $entry['cash'] ?? true;
         $isNew = !$invoice instanceof Invoice;
 
         if ($isNew) {
@@ -407,22 +517,24 @@ class MercadoLivreOrderFinanceService
 
         $invoice->setPayer($isReceivable ? $counterparty : $company);
         $invoice->setReceiver($isReceivable ? $company : $counterparty);
-        $invoice->setSourceWallet($isReceivable ? null : $wallet);
-        $invoice->setDestinationWallet($isReceivable ? $wallet : null);
+        // Competence costs (cost of goods, packaging) move no money: no wallet (#407).
+        $invoice->setSourceWallet($isReceivable || !$cash ? null : $wallet);
+        $invoice->setDestinationWallet($isReceivable && $cash ? $wallet : null);
         $invoice->setPrice($entry['amount']);
         $invoice->setDueDate(new \DateTime($entry['date']));
         $invoice->setStatus($this->invoiceStatus($entry['paid']));
-        $invoice->setPaymentType($this->paymentType($company, $wallet));
+        $invoice->setPaymentType($cash ? $this->paymentType($company, $wallet) : $this->competencePaymentType($company));
         $invoice->setCategory($this->category($company, $entry['category']));
         $invoice->setDescription($entry['description']);
         $invoice->setInvoiceType(match ($entry['category']) {
             MercadoLivreFinanceBreakdown::CATEGORY_SALE, MercadoLivreFinanceBreakdown::CATEGORY_CREDIT, MercadoLivreFinanceBreakdown::CATEGORY_REFUND => Invoice::TYPE_INVOICE,
             MercadoLivreFinanceBreakdown::CATEGORY_DISCOUNT => Invoice::TYPE_DISCOUNT,
+            MercadoLivreOrderCosts::CATEGORY_OWN_DELIVERY, MercadoLivreOrderCosts::CATEGORY_PRODUCT_COST, MercadoLivreOrderCosts::CATEGORY_PACKAGING => Invoice::TYPE_INVOICE,
             default => Invoice::TYPE_TAX,
         });
 
         // The wallet carries only what actually moved: paid entries.
-        $applied = $entry['paid'] ? $entry['amount'] : 0.0;
+        $applied = $entry['paid'] && $cash ? $entry['amount'] : 0.0;
 
         $info = $isNew ? [] : $this->readAllInformations($invoice);
         $info[self::META_KEY] = array_merge($extraMeta, $entry['meta'], [
@@ -432,6 +544,7 @@ class MercadoLivreOrderFinanceService
             'invoice_purpose' => $entry['category'],
             'financial_kind' => $isReceivable ? 'account_receivable' : 'account_payable',
             'wallet_applied' => $applied,
+            'cash_effect' => $cash,
             'synced_at' => date('Y-m-d H:i:s'),
         ]);
         $invoice->setOtherInformations($info);
@@ -561,7 +674,7 @@ class MercadoLivreOrderFinanceService
         return count($rows) < $total ? null : array_values($rows);
     }
 
-    private function markOrderSynced(Order $order, array $reconciliation, ?float $ownDeliveryCost = null): void
+    private function markOrderSynced(Order $order, array $reconciliation, ?float $ownDeliveryCost = null, array $items = []): void
     {
         $differences = array_values(array_filter($reconciliation, static fn (array $row): bool => abs((float) ($row['difference'] ?? 0)) > 0.01));
         $state = json_encode([
@@ -570,6 +683,13 @@ class MercadoLivreOrderFinanceService
             'net' => round(array_sum(array_map(static fn (array $row): float => (float) $row['computed_net'], $reconciliation)), 2),
             'divergent' => $differences !== [],
             'own_delivery_cost' => $ownDeliveryCost,
+            'reported_net' => ($reported = array_filter(array_map(static fn (array $row) => $row['reported_net'] ?? null, $reconciliation), static fn ($value): bool => $value !== null)) === [] ? null : round(array_sum($reported), 2),
+            'version' => self::FINANCE_VERSION,
+            'items' => array_map(static fn (array $item): array => [
+                'order_product_id' => $item['order_product_id'], 'product_id' => $item['product_id'], 'quantity' => $item['quantity'],
+                'unit_cost' => $item['unit_cost'], 'cost_source' => $item['cost_source'], 'cost_estimated' => $item['cost_estimated'],
+                'supplier_id' => $item['supplier_id'], 'packaging_unit' => $item['packaging_unit'],
+            ], $items),
         ]);
         // Plain SQL: keeps alter_date and does not fire the order listeners (status, push, websocket).
         $this->connection()->executeStatement(
@@ -580,8 +700,19 @@ class MercadoLivreOrderFinanceService
         );
     }
 
-    private function counterparty(string $kind, ?Order $order): People
+    private function counterparty(string $kind, ?Order $order, ?People $company = null): People
     {
+        // Own costs (#407): the supplier of the item when known, else the company itself (courier not registered yet).
+        if (str_starts_with($kind, 'supplier:')) {
+            $supplier = $this->entityManager->getRepository(People::class)->find((int) substr($kind, 9));
+            if ($supplier instanceof People) {
+                return $supplier;
+            }
+        }
+        if (($kind === 'courier' || $kind === 'self' || str_starts_with($kind, 'supplier:')) && $company instanceof People) {
+            return $company;
+        }
+
         if ($kind === 'buyer' && $order instanceof Order) {
             $buyer = $order->getPayer() ?? $order->getClient();
             if ($buyer instanceof People) {
@@ -615,6 +746,50 @@ class MercadoLivreOrderFinanceService
         }
 
         return $this->cache[$key];
+    }
+
+    /** Payment type of the competence costs (no wallet, no money moved). */
+    private function competencePaymentType(People $company): PaymentType
+    {
+        $key = 'competence_payment_type_' . $company->getId();
+
+        return $this->cache[$key] ??= $this->walletService->discoverPaymentType($company, [
+            'paymentType' => self::COMPETENCE_PAYMENT_TYPE_NAME,
+            'frequency' => 'single',
+            'installments' => 'single',
+        ]);
+    }
+
+    /**
+     * Items sold with the cost snapshot used by the own cost entries (#407). Components of a kit are not counted
+     * (their parent line carries the price).
+     *
+     * @return list<array>
+     */
+    private function orderItems(Order $order, People $provider): array
+    {
+        $rows = $this->connection()->fetchAllAssociative(
+            'SELECT op.id, op.product_id, op.quantity, op.price, p.product AS name
+               FROM order_product op INNER JOIN product p ON p.id = op.product_id
+              WHERE op.order_id = :order AND op.order_product_id IS NULL ORDER BY op.id ASC',
+            ['order' => $order->getId()]
+        );
+        $items = [];
+        foreach ($rows as $row) {
+            $unitPrice = (float) $row['price'];
+            $costs = $this->feesService?->orderItemCosts($provider, (int) $row['product_id'], $unitPrice) ?? [
+                'unit_cost' => null, 'cost_source' => null, 'cost_estimated' => true, 'supplier_id' => null, 'packaging_unit' => 0.0, 'packaging_source' => 'none',
+            ];
+            $items[] = [
+                'order_product_id' => (int) $row['id'],
+                'product_id' => (int) $row['product_id'],
+                'name' => (string) $row['name'],
+                'quantity' => (float) $row['quantity'],
+                'unit_price' => $unitPrice,
+            ] + $costs;
+        }
+
+        return $items;
     }
 
     private function invoiceStatus(bool $paid): Status
