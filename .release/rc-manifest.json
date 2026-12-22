@@ -1,7 +1,7 @@
 {
   "version": "1.0.103",
-  "rc": 4,
-  "branch": "rc/1.0.103-rc.4",
+  "rc": 5,
+  "branch": "rc/1.0.103-rc.5",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
@@ -12,7 +12,7 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "c971d3805785a1fd30313d86958f7568d86f37ab"
+    "ControleOnline/api-platform-integration": "2d14c41191be7a584ed50bacb1e434aa808558e2"
   },
   "integration": [
     {
@@ -34,13 +34,27 @@
       "task": 413,
       "source": "task-413 @adbeb95 (cherry-pick -x; PR #445 em dev)",
       "result": "c971d3805785a1fd30313d86958f7568d86f37ab"
+    },
+    {
+      "task": "ControleOnline/app-community#1208",
+      "source": "task-1208 @e901317 (cherry-pick -x; PR #418 em dev)",
+      "result": "18d860ca4a33b35f12605bfdc2631cc2f0f6a400"
+    },
+    {
+      "task": "ControleOnline/app-community#1208",
+      "source": "task-1208 @08c3ced (cherry-pick -x; conflito aditivo em php-checks.yml resolvido mantendo os dois testes)",
+      "result": "2d14c41191be7a584ed50bacb1e434aa808558e2"
     }
   ],
   "validation": {
     "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439.",
     "rc2": "Correção do teste MercadoLivreOrderStatusTest (pedido Full em in_warehouse = ready to ship) apontada pela suíte do api-community na rc.1 (22 -> 23 falhas). Só teste; sem mudança de código de produção.",
     "rc3": "Financeiro completo do pedido Mercado Livre em invoices: motoboy, CMV e embalagem por item, lucro real por item/pedido, conferência por API e MCP (api-platform-integration#407). Staging (rc/1.0.103-rc.2) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #443.",
-    "rc4": "Concorrência do Mercado Livre (price_to_win e ofertas do catálogo; relatório de anúncios perdendo; rotina de leitura; API; migration de traduções da tela, api-platform-integration#413 e ui-products#55). Staging (rc/1.0.103-rc.3) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #445."
+    "rc4": "Concorrência do Mercado Livre (price_to_win e ofertas do catálogo; relatório de anúncios perdendo; rotina de leitura; API; migration de traduções da tela, api-platform-integration#413 e ui-products#55). Staging (rc/1.0.103-rc.3) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #445.",
+    "rc5": "Restaura o OAuthReturnUrlGuard (open redirect do callback OAuth Shopee + Amazon), apagado de staging/master pela sobrescrita 3625a7e; CI passa a rodar OAuthReturnUrlGuardTest (app-community#1208, QA e Security aceitos em 2026-12-21). Staging (rc/1.0.103-rc.4) + cherry-pick -x apenas dos commits da task."
   },
-  "preserves": "rc/1.0.103-rc.3 (staging: api-platform-integration#406, #407, #427)"
+  "preserves": "rc/1.0.103-rc.4 (staging: api-platform-integration#406, #407, #413)",
+  "crossRepoTasks": [
+    "ControleOnline/app-community#1208"
+  ]
 }
