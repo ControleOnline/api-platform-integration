@@ -12,6 +12,7 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreOrderFinanceService;
 use ControleOnline\Service\MercadoLivre\MercadoLivreAdsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullSyncApi;
+use ControleOnline\Service\MercadoLivre\MercadoLivreClaimsApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivreMessagingApi;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionsApi;
 use ControleOnline\Service\MercadoLivreService;
@@ -36,6 +37,7 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         private readonly MercadoLivreFullApi $fullApi,
         private readonly MercadoLivreFullSyncApi $fullSyncApi,
         private readonly MercadoLivreMessagingApi $messagingApi,
+        private readonly MercadoLivreClaimsApi $claimsApi,
     ) {
     }
 
@@ -370,6 +372,111 @@ final class MercadoLivreMcpProvider implements McpMercadoLivreProviderInterface
         $company = $this->resolveConnectedCompany($companyId);
 
         return $this->messagingApi->sendPackMessage($company, $this->sellerId($company), $packId, $text);
+    }
+
+    public function listClaims(int $companyId, ?string $status = null, ?string $type = null, ?string $stage = null, ?string $orderId = null, ?string $packId = null, int $limit = 30, int $offset = 0): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->listClaims($company, $this->sellerId($company), $status, $type, $stage, $orderId, $packId, $limit, $offset);
+    }
+
+    public function getClaim(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaim($company, $this->sellerId($company), $claimId);
+    }
+
+    public function getClaimMessages(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaimMessages($company, $this->sellerId($company), $claimId);
+    }
+
+    public function getClaimEvidences(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaimEvidences($company, $this->sellerId($company), $claimId);
+    }
+
+    public function getClaimHistory(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaimHistory($company, $this->sellerId($company), $claimId);
+    }
+
+    public function getClaimResolutions(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaimResolutions($company, $this->sellerId($company), $claimId);
+    }
+
+    public function getClaimReturn(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->getClaimReturn($company, $this->sellerId($company), $claimId);
+    }
+
+    public function listReturnReasons(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->listReturnReasons($company, $this->sellerId($company), $claimId);
+    }
+
+    public function sendClaimMessage(int $companyId, string $claimId, string $receiverRole, string $text): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->sendClaimMessage($company, $this->sellerId($company), $claimId, $receiverRole, $text);
+    }
+
+    public function openClaimDispute(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->openDispute($company, $this->sellerId($company), $claimId);
+    }
+
+    public function refundClaim(int $companyId, string $claimId, bool $confirm): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->refund($company, $this->sellerId($company), $claimId, $confirm);
+    }
+
+    public function partialRefundClaim(int $companyId, string $claimId, float $percentage, bool $confirm): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->partialRefund($company, $this->sellerId($company), $claimId, $percentage, $confirm);
+    }
+
+    public function allowClaimReturn(int $companyId, string $claimId): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->allowReturn($company, $this->sellerId($company), $claimId);
+    }
+
+    public function addClaimShippingEvidence(int $companyId, string $claimId, array $evidence, bool $confirm): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->addShippingEvidence($company, $this->sellerId($company), $claimId, $evidence, $confirm);
+    }
+
+    public function reviewClaimReturn(int $companyId, string $claimId, array $review, bool $confirm): array
+    {
+        $company = $this->resolveConnectedCompany($companyId);
+
+        return $this->claimsApi->reviewReturn($company, $this->sellerId($company), $claimId, $review, $confirm);
     }
 
     private function sellerId(People $company): string

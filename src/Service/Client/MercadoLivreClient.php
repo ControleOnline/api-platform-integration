@@ -533,7 +533,8 @@ class MercadoLivreClient
     {
         $options = ['query' => $query + ['app_version' => 'v2']];
         if ($json !== null) {
-            $options['json'] = $json;
+            // An empty list would be sent as `[]`; the endpoints that take an empty body expect `{}`.
+            $options['json'] = $json === [] ? new \stdClass() : $json;
         }
 
         return $this->sendWithRefresh($method, $path, $options, $provider);
