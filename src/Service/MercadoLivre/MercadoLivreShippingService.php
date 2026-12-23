@@ -157,9 +157,14 @@ class MercadoLivreShippingService
      * @param list<int>|null $orderIds limit to these orders; null prints every pending shipment
      * @return array{documents: list<array{content_type: string, content_base64: string, shipments: list<string>}>, printed: list<int>, failed: list<array>}
      */
-    public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null): array
+    /**
+     * `$deliver(array $document)` (api-platform-integration#476): when given, every label document goes to it
+     * (the thermal printer spool) instead of being returned, and its shipments are only marked as printed
+     * once it returned; if it throws they land in `failed` and stay unprinted.
+     */
+    public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null, bool $refresh = true): array
     {
-        $pending = $this->listPendingShipments($provider);
+        $pending = $this->listPendingShipments($provider, $refresh);
         if ($orderIds !== null) {
             $wanted = array_flip(array_map('intval', $orderIds));
             $pending = array_values(array_filter($pending, static function (array $entry) use ($wanted): bool {
@@ -191,13 +196,16 @@ class MercadoLivreShippingService
                 $uncached[] = $entry;
                 continue;
             }
-            $documents[] = [
+            $document = [
                 'content_type' => $cached['content_type'],
                 'content_base64' => base64_encode($cached['content']),
                 'shipments' => [(string) $entry['shipment']['id']],
                 'label_pages' => $cached['label_pages'],
                 'cached' => true,
             ];
+            if (!$this->deliverDocument($deliver, $document, [$entry], $documents, $failed)) {
+                continue;
+            }
             $this->markPrinted($entry, $now, $printedBy);
             $printed[] = (int) $entry['order']->getId();
         }
@@ -222,13 +230,16 @@ class MercadoLivreShippingService
                 continue;
             }
 
-            $documents[] = [
+            $document = [
                 'content_type' => $result['content_type'],
                 'content_base64' => base64_encode($result['content']),
                 'shipments' => $ids,
                 // One shipment whose PDF carries the simplified DANFE after the label: print only page 1.
                 'label_pages' => $withDanfe && $responseType === 'pdf' ? 1 : null,
             ];
+            if (!$this->deliverDocument($deliver, $document, $batch, $documents, $failed)) {
+                continue;
+            }
 
             foreach ($batch as $entry) {
                 $this->markPrinted($entry, $now, $printedBy);
@@ -313,6 +324,40 @@ class MercadoLivreShippingService
         $this->entityManager->flush();
 
         return $summary;
+    }
+
+    /**
+     * Without a `$deliver` callback the document is returned to the caller (browser printing); with one it is
+     * handed over and a failure marks the whole batch as failed. True when the batch may be marked as printed.
+     *
+     * @param list<array> $batch
+     * @param list<array> $documents
+     * @param list<array> $failed
+     */
+    private function deliverDocument(?callable $deliver, array $document, array $batch, array &$documents, array &$failed): bool
+    {
+        if ($deliver === null) {
+            $documents[] = $document;
+
+            return true;
+        }
+        try {
+            $deliver($document);
+
+            return true;
+        } catch (\Throwable $exception) {
+            foreach ($batch as $entry) {
+                $failed[] = [
+                    'order_id' => (int) $entry['order']->getId(),
+                    'order_ids' => $this->orderIds($entry['orders']),
+                    'shipment_id' => (string) $entry['shipment']['id'],
+                    'error' => 'print_failed',
+                    'message' => $exception->getMessage(),
+                ];
+            }
+
+            return false;
+        }
     }
 
     private function markPrinted(array $entry, string $now, ?People $printedBy): void

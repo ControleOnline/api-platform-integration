@@ -24,6 +24,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
+          extensions: gd
           tools: composer
           coverage: none
       - name: Syntax check (php -l)
@@ -57,7 +58,18 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreInvoiceDataTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingServiceTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreCatalogEligibilityApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePromotionsApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreAdsApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFullApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreMessagingApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreClaimsApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreSalesApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingsApiTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreNotificationsTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthReturnUrlGuardTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ThermalLabelEscPosTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreLabelAutoPrintTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e

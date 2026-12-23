@@ -20,6 +20,8 @@ use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Entity\ProductShowcaseItem;
 use ControleOnline\Entity\ProductUnity;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\MercadoLivre\MercadoLivreNotificationReactor;
+use ControleOnline\Service\MercadoLivre\MercadoLivreNotifications;
 use ControleOnline\Service\MercadoLivre\MercadoLivreOrderStatus;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
@@ -71,6 +73,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?MercadoLivre\MercadoLivreInvoiceService $invoiceService = null,
         private readonly ?MercadoLivre\MercadoLivreLabelCacheService $labelCache = null,
         private readonly ?MercadoLivre\MercadoLivreBuyerRegistry $buyerRegistry = null,
+        private readonly ?MercadoLivreNotificationReactor $notificationReactor = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -1575,6 +1578,13 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             return null;
         }
 
+        // Topics beyond items/orders/shipments (api-platform-integration#436): items_prices, payments, questions, messages, claims,
+        // promotions, Full, catalog competition, flex... are handled by the reactor, which records the outcome on this integration row.
+        $note = MercadoLivreNotifications::parse($payload, $webhook);
+        if ($this->notificationReactor !== null && $this->isReactorTopic($note['topic'])) {
+            return $this->reactToNotification($integration, $note, $payload, $webhook);
+        }
+
         if (str_contains($topic, 'item') || str_starts_with($resource, '/items/')) {
             $provider = $this->resolveProviderFromPayload($payload);
             $itemId = $this->extractResourceId($resource);
@@ -1598,6 +1608,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             $this->storeWebhookState($provider, $webhook, $payload, [
                 'last_webhook_product_id' => $itemId,
             ]);
+            $this->recordNotificationReaction($integration, 'Cópia local do anúncio ' . $itemId . ' atualizada', $note);
 
             return null;
         }
@@ -1626,6 +1637,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                 'last_webhook_order_id' => $orderId,
                 'last_imported_order_id' => $order?->getId(),
             ]);
+            $this->recordNotificationReaction($integration, 'Pedido ' . $orderId . ' importado/atualizado', $note);
 
             return $order;
         }
@@ -1638,6 +1650,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
                     'last_webhook_shipment_id' => $this->extractResourceId($resource),
                 ]);
             }
+            $this->recordNotificationReaction($integration, 'Envio ' . $this->extractResourceId($resource) . ' atualizado', $note);
             // The label of a shipment ready to print goes to the local cache; one that left is dropped.
             $cacheProvider = $provider ?? $order?->getProvider();
             if ($order instanceof Order && $cacheProvider instanceof People && $this->labelCache !== null) {
@@ -1661,6 +1674,122 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         ]);
 
         return null;
+    }
+
+    /** Topics the reactor handles: every known topic except the three that already had their own branch. */
+    private function isReactorTopic(string $topic): bool
+    {
+        return MercadoLivreNotifications::definition($topic) !== null
+            && !in_array($topic, ['orders_v2', 'items', 'shipments'], true);
+    }
+
+    /**
+     * @param array<string, mixed> $note MercadoLivreNotifications::parse()
+     * @param array<string, mixed> $payload
+     * @param array<string, mixed> $webhook
+     */
+    private function reactToNotification(Integration $integration, array $note, array $payload, array $webhook): ?Order
+    {
+        $provider = $this->resolveProviderFromPayload($payload);
+        $sync = [
+            'item' => function (string $itemId) use ($provider): bool {
+                $item = $this->mercadoLivreClient->getItem($itemId, $provider);
+                if (!is_array($item)) {
+                    return false;
+                }
+                $owner = $provider ?? $this->resolveProviderFromSellerId($item['seller_id'] ?? null);
+
+                if (!$owner instanceof People) {
+                    return false;
+                }
+                $this->importItemPayload($item, $owner);
+
+                return true;
+            },
+            'order' => function (string $orderId) use ($provider): bool {
+                $payload = $this->mercadoLivreClient->getOrder($orderId, $provider);
+                if (!is_array($payload)) {
+                    return false;
+                }
+                $owner = $provider ?? $this->resolveProviderFromSellerId($payload['seller']['id'] ?? $payload['seller_id'] ?? null);
+                if (!$owner instanceof People) {
+                    return false;
+                }
+                $this->importOrderPayload($payload, $owner);
+
+                return true;
+            },
+            'payment_order' => function (string $paymentId) use ($provider): bool {
+                $payment = $this->mercadoLivreClient->requestApi('GET', '/collections/' . $paymentId, [], $provider);
+                if (!is_array($payment)) {
+                    return false;
+                }
+                $orderId = (string) ($payment['collection']['order_id'] ?? $payment['order_id'] ?? '');
+                $owner = $provider;
+                if (preg_match('/^\d+$/', $orderId) !== 1 || !$owner instanceof People) {
+                    return true;
+                }
+                $orderPayload = $this->mercadoLivreClient->getOrder($orderId, $owner);
+                if (!is_array($orderPayload)) {
+                    return false;
+                }
+                $this->importOrderPayload($orderPayload, $owner);
+
+                return true;
+            },
+            'shipment' => function (string $shipmentId) use ($provider): bool {
+                $this->syncShipmentById($shipmentId, $provider);
+
+                return true;
+            },
+        ];
+        $reaction = $this->notificationReactor->react($provider, $note, $sync);
+        $this->storeReaction($integration, $reaction);
+        if ($provider instanceof People) {
+            $this->storeWebhookState($provider, $webhook, $payload, []);
+        }
+        if (!empty($reaction['retryable'])) {
+            // The worker retries (Messenger); when the retries end the row stays in "error" and mercadolivre_retry_notification re-queues it.
+            throw new \RuntimeException((string) $reaction['summary']);
+        }
+
+        return null;
+    }
+
+    /** @param array<string, mixed> $note */
+    private function recordNotificationReaction(Integration $integration, string $summary, array $note): void
+    {
+        $this->storeReaction($integration, [
+            'status' => 'done',
+            'handling' => MercadoLivreNotifications::SYNC,
+            'attention' => false,
+            'summary' => $summary,
+            'ref' => MercadoLivreNotifications::resourceRef((string) $note['topic'], (string) $note['resource']),
+            'tool' => MercadoLivreNotifications::definition((string) $note['topic'])['tool'] ?? null,
+            'at' => date('Y-m-d H:i:s'),
+        ]);
+    }
+
+    /** The outcome stays on the integration row (headers.webhook.reaction); never fails the processing. @param array<string, mixed> $reaction */
+    private function storeReaction(Integration $integration, array $reaction): void
+    {
+        try {
+            $headers = json_decode((string) $integration->getHeaders(), true);
+            $headers = is_array($headers) ? $headers : [];
+            $headers['webhook'] = is_array($headers['webhook'] ?? null) ? $headers['webhook'] : [];
+            $headers['webhook']['reaction'] = $reaction;
+            $integration->setHeaders((string) json_encode($headers, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            $this->entityManager->persist($integration);
+            $this->entityManager->flush();
+        } catch (\Throwable $exception) {
+            self::$logger?->warning('Mercado Livre notification reaction not stored', ['integration_id' => $integration->getId(), 'error' => $exception->getMessage()]);
+        }
+    }
+
+    /** Application (client) id of the Mercado Livre app: what GET /missed_feeds?app_id= needs. */
+    public function getApplicationId(People $provider): string
+    {
+        return $this->resolveClientId($provider);
     }
 
     public function canHandleWebhookPayload(array $payload): bool

@@ -150,16 +150,51 @@ class MercadoLivreFullReplenishmentService
         return $map;
     }
 
-    /** The company's Full warehouse (inventory.type = fulfillment, or named "full"); created when missing. */
-    private function fullInventoryId(People $company): int
+    /**
+     * What the ERP holds today for the Full warehouse (restock suggestion and the stock the channel reports), by product id.
+     * Read-only: used to answer before/after of the manual sync (api-platform-integration#431).
+     *
+     * @return array<int, array{restock_suggestion: ?int, external_stock: ?float}>
+     */
+    public function snapshot(People $company): array
     {
-        $connection = $this->connection();
-        foreach ($connection->fetchAllAssociative('SELECT id, inventory, type FROM inventory WHERE people_id = ? ORDER BY id', [(int) $company->getId()]) as $row) {
+        $inventoryId = $this->findFullInventoryId($company);
+        if ($inventoryId === null) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->connection()->fetchAllAssociative(
+            'SELECT product_id, restock_suggestion, external_stock FROM product_inventory WHERE inventory_id = ?',
+            [$inventoryId]
+        ) as $row) {
+            $out[(int) $row['product_id']] = [
+                'restock_suggestion' => $row['restock_suggestion'] === null ? null : (int) $row['restock_suggestion'],
+                'external_stock' => $row['external_stock'] === null ? null : (float) $row['external_stock'],
+            ];
+        }
+
+        return $out;
+    }
+
+    private function findFullInventoryId(People $company): ?int
+    {
+        foreach ($this->connection()->fetchAllAssociative('SELECT id, inventory, type FROM inventory WHERE people_id = ? ORDER BY id', [(int) $company->getId()]) as $row) {
             if ($row['type'] === 'fulfillment' || preg_match('/(^|[^a-z])full([^a-z]|$)/i', (string) $row['inventory']) === 1) {
                 return (int) $row['id'];
             }
         }
 
+        return null;
+    }
+
+    /** The company's Full warehouse (inventory.type = fulfillment, or named "full"); created when missing. */
+    public function fullInventoryId(People $company): int
+    {
+        $found = $this->findFullInventoryId($company);
+        if ($found !== null) {
+            return $found;
+        }
+        $connection = $this->connection();
         $connection->executeStatement(
             "INSERT INTO inventory (inventory, type, people_id) VALUES (?, 'fulfillment', ?)",
             [self::FULL_INVENTORY_NAME, (int) $company->getId()]
