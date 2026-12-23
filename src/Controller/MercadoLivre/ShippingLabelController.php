@@ -5,6 +5,7 @@ namespace ControleOnline\Controller\MercadoLivre;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
+use ControleOnline\Service\MercadoLivre\ThermalLabelPrintService;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\RequestPayloadService;
@@ -30,6 +31,7 @@ class ShippingLabelController extends AbstractController
         private readonly RequestPayloadService $requestPayloadService,
         private readonly MercadoLivreShippingService $shippingService,
         private readonly MercadoLivreService $mercadoLivreService,
+        private readonly ThermalLabelPrintService $thermalLabelPrint,
     ) {}
 
     #[Route('/marketplace/integrations/mercadolivre/shipments/pending', name: 'marketplace_integrations_mercadolivre_shipments_pending', methods: ['GET'])]
@@ -63,6 +65,31 @@ class ShippingLabelController extends AbstractController
             : null;
         $onlyUnprinted = !in_array($payload['only_unprinted'] ?? true, [false, 'false', 0, '0'], true);
         $format = ($payload['format'] ?? 'pdf') === 'zpl2' ? 'zpl2' : 'pdf';
+
+        // target=device (api-platform-integration#476): the app cannot render PDFs, so the labels are
+        // rasterized here and queued in the spool of the thermal printer, one job (and one cut) per label.
+        if (($payload['target'] ?? null) === 'device') {
+            $device = trim((string) ($payload['device'] ?? ''));
+            if ($device === '') {
+                return new JsonResponse(['error' => 'device_required'], Response::HTTP_BAD_REQUEST);
+            }
+            $spools = [];
+            $result = $this->shippingService->printLabels(
+                $provider,
+                $orderIds,
+                $onlyUnprinted,
+                'pdf',
+                $this->getAuthenticatedPeople(),
+                function (array $document) use ($provider, $device, &$spools): void {
+                    array_push($spools, ...$this->thermalLabelPrint->print($provider, $device, $document));
+                }
+            );
+            $result['target'] = 'device';
+            $result['spools'] = $spools;
+            $result['pages'] = count($spools);
+
+            return new JsonResponse($result, $spools === [] && $result['failed'] !== [] ? Response::HTTP_BAD_GATEWAY : Response::HTTP_OK);
+        }
 
         return new JsonResponse($this->shippingService->printLabels(
             $provider,
