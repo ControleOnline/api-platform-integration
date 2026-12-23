@@ -24,6 +24,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
+          extensions: gd
           tools: composer
           coverage: none
       - name: Syntax check (php -l)
@@ -67,6 +68,7 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingsApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreNotificationsTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthReturnUrlGuardTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ThermalLabelEscPosTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e
