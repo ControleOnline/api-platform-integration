@@ -1,16 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 17,
-  "branch": "rc/1.0.103-rc.17",
+  "rc": 18,
+  "branch": "rc/1.0.103-rc.18",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    436
+    476
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "f07bac6cfafb78e03ec578f1b3dedef181e7df5b"
+    "ControleOnline/api-platform-integration": "1b1fef90503f5d8a2878a00af4b95be0c04371e7"
   },
   "integration": [
     {
@@ -122,6 +122,11 @@
       "task": 436,
       "source": "task-436 @bf15ee3 (cherry-pick -x; PR #473 em dev)",
       "result": "f07bac6cfafb78e03ec578f1b3dedef181e7df5b"
+    },
+    {
+      "task": 476,
+      "source": "task-476 @bfcb672 (cherry-pick -x; PR #477 em dev)",
+      "result": "1b1fef90503f5d8a2878a00af4b95be0c04371e7"
     }
   ],
   "validation": {
@@ -141,9 +146,10 @@
     "rc14": "Pedidos, packs, pagamentos, descontos, envios, etiquetas, feedback e cobrança do Mercado Livre na API (pedido sem dados do comprador; pagamentos; envio com destino só cidade/estado; etiqueta, nota de pack, feedback e resposta com antes/depois; períodos de cobrança, pagamentos/liberações e cobranças quitadas) e provider MCP (api-platform-integration#434). Staging (rc/1.0.103-rc.13) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #467; MercadoLivreSalesApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (434) e `preservedTasks` as já presentes no staging.",
     "rc15": "Variações, fotos, atributos, qualidade, infrações/moderação, tipo de listagem, visitas e consulta em lote dos anúncios do Mercado Livre na API (antes/depois e log nas escritas; nunca remove a última foto/variação; confirm nos casos sensíveis) e provider MCP (api-platform-integration#435). Staging (rc/1.0.103-rc.14) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #469; MercadoLivreListingsApiTest 32/32. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (435) e `preservedTasks` as já presentes no staging.",
     "rc16": "Notificações/webhooks do Mercado Livre: idempotência por _id/instante do evento (não descarta mais a segunda mudança do mesmo recurso), tópicos items_prices, payments, orders_feedback, questions, messages, post_purchase, promoções, Full, catálogo, flex e demais tratados no worker pela integração (sem tabela nova), caixa de entrada, retry de falhas e reprocesso de missed_feeds (api-platform-integration#436). Staging (rc/1.0.103-rc.15) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #471; MercadoLivreNotificationsTest 18/18. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
-    "rc17": "Correção do teste WebhookCaptureServiceTest da #436 (esperava a chave de idempotência antiga event_id = resource, que descartava a segunda mudança do mesmo recurso); sem mudança de código de produção. Staging (rc/1.0.103-rc.16) + cherry-pick -x apenas do commit do teste; lint-and-unit verde no PR #473; WebhookCaptureServiceTest 4/4 rodado localmente. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging."
+    "rc17": "Correção do teste WebhookCaptureServiceTest da #436 (esperava a chave de idempotência antiga event_id = resource, que descartava a segunda mudança do mesmo recurso); sem mudança de código de produção. Staging (rc/1.0.103-rc.16) + cherry-pick -x apenas do commit do teste; lint-and-unit verde no PR #473; WebhookCaptureServiceTest 4/4 rodado localmente. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
+    "rc18": "Etiquetas do Mercado Livre direto na impressora termica (ui-ppc#91, api-platform-integration#476): POST .../shipments/labels com target=device rasteriza cada pagina no servidor (Ghostscript) e enfileira um job ESC/POS GS v 0 + corte por etiqueta via PrintService::addRawToSpool (common >= 1.0.42, /print/raw); so marca impressa depois de enfileirar. Staging (rc/1.0.103-rc.17) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #477; ThermalLabelEscPosTest 5/5 (rasterizador com gs real rodado). O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (476) e `preservedTasks` as ja presentes no staging."
   },
-  "preserves": "rc/1.0.103-rc.16 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435)",
+  "preserves": "rc/1.0.103-rc.17 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435, 436)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208",
     "ControleOnline/ui-logistic#59"
@@ -160,6 +166,7 @@
     432,
     433,
     434,
-    435
+    435,
+    436
   ]
 }
