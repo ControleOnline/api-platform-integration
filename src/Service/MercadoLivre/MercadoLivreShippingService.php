@@ -162,9 +162,9 @@ class MercadoLivreShippingService
      * (the thermal printer spool) instead of being returned, and its shipments are only marked as printed
      * once it returned; if it throws they land in `failed` and stay unprinted.
      */
-    public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null): array
+    public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null, bool $refresh = true): array
     {
-        $pending = $this->listPendingShipments($provider);
+        $pending = $this->listPendingShipments($provider, $refresh);
         if ($orderIds !== null) {
             $wanted = array_flip(array_map('intval', $orderIds));
             $pending = array_values(array_filter($pending, static function (array $entry) use ($wanted): bool {
