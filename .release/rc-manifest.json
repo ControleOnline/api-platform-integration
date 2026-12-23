@@ -1,16 +1,16 @@
 {
   "version": "1.0.103",
-  "rc": 18,
-  "branch": "rc/1.0.103-rc.18",
+  "rc": 19,
+  "branch": "rc/1.0.103-rc.19",
   "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
   "baseTag": "v1.0.99",
   "tasks": [
-    476
+    479
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "1b1fef90503f5d8a2878a00af4b95be0c04371e7"
+    "ControleOnline/api-platform-integration": "0a78690c58f66b39a478b91d0c88efbb2cad48c8"
   },
   "integration": [
     {
@@ -127,6 +127,11 @@
       "task": 476,
       "source": "task-476 @bfcb672 (cherry-pick -x; PR #477 em dev)",
       "result": "1b1fef90503f5d8a2878a00af4b95be0c04371e7"
+    },
+    {
+      "task": 479,
+      "source": "task-479 @bbce2d9 (cherry-pick -x; PR #480 em dev)",
+      "result": "0a78690c58f66b39a478b91d0c88efbb2cad48c8"
     }
   ],
   "validation": {
@@ -147,9 +152,10 @@
     "rc15": "Variações, fotos, atributos, qualidade, infrações/moderação, tipo de listagem, visitas e consulta em lote dos anúncios do Mercado Livre na API (antes/depois e log nas escritas; nunca remove a última foto/variação; confirm nos casos sensíveis) e provider MCP (api-platform-integration#435). Staging (rc/1.0.103-rc.14) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #469; MercadoLivreListingsApiTest 32/32. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (435) e `preservedTasks` as já presentes no staging.",
     "rc16": "Notificações/webhooks do Mercado Livre: idempotência por _id/instante do evento (não descarta mais a segunda mudança do mesmo recurso), tópicos items_prices, payments, orders_feedback, questions, messages, post_purchase, promoções, Full, catálogo, flex e demais tratados no worker pela integração (sem tabela nova), caixa de entrada, retry de falhas e reprocesso de missed_feeds (api-platform-integration#436). Staging (rc/1.0.103-rc.15) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #471; MercadoLivreNotificationsTest 18/18. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
     "rc17": "Correção do teste WebhookCaptureServiceTest da #436 (esperava a chave de idempotência antiga event_id = resource, que descartava a segunda mudança do mesmo recurso); sem mudança de código de produção. Staging (rc/1.0.103-rc.16) + cherry-pick -x apenas do commit do teste; lint-and-unit verde no PR #473; WebhookCaptureServiceTest 4/4 rodado localmente. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
-    "rc18": "Etiquetas do Mercado Livre direto na impressora termica (ui-ppc#91, api-platform-integration#476): POST .../shipments/labels com target=device rasteriza cada pagina no servidor (Ghostscript) e enfileira um job ESC/POS GS v 0 + corte por etiqueta via PrintService::addRawToSpool (common >= 1.0.42, /print/raw); so marca impressa depois de enfileirar. Staging (rc/1.0.103-rc.17) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #477; ThermalLabelEscPosTest 5/5 (rasterizador com gs real rodado). O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (476) e `preservedTasks` as ja presentes no staging."
+    "rc18": "Etiquetas do Mercado Livre direto na impressora termica (ui-ppc#91, api-platform-integration#476): POST .../shipments/labels com target=device rasteriza cada pagina no servidor (Ghostscript) e enfileira um job ESC/POS GS v 0 + corte por etiqueta via PrintService::addRawToSpool (common >= 1.0.42, /print/raw); so marca impressa depois de enfileirar. Staging (rc/1.0.103-rc.17) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #477; ThermalLabelEscPosTest 5/5 (rasterizador com gs real rodado). O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (476) e `preservedTasks` as ja presentes no staging.",
+    "rc19": "Impressao automatica da etiqueta de envio do ML no servidor (api-platform-integration#479): rotina mercadolivre_label_auto_print a cada 2 min imprime, na impressora do display com display-auto-print-product ligado, a etiqueta Flex/agencia (nunca fulfillment) pronta (ready_to_print), uma por envio com corte, idempotente pela marca printed_at; falha deixa nao impressa e registra log. Migration agenda a rotina. Staging (rc/1.0.103-rc.18) + cherry-pick -x apenas do commit da task; MercadoLivreLabelAutoPrintTest no CI. Sem mudanca de ui-ppc."
   },
-  "preserves": "rc/1.0.103-rc.17 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435, 436)",
+  "preserves": "rc/1.0.103-rc.18 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435, 436, 476)",
   "crossRepoTasks": [
     "ControleOnline/app-community#1208",
     "ControleOnline/ui-logistic#59"
@@ -167,6 +173,7 @@
     433,
     434,
     435,
-    436
+    436,
+    476
   ]
 }
