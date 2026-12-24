@@ -296,6 +296,127 @@ class MercadoLivreStockService
         );
     }
 
+    /**
+     * Warehouse of the ML sales imported before the stock load (api-platform-integration#500): applyOrderStock only
+     * writes out_inventory when an order goes through the refresh again, and the old (delivered) sales never do, so
+     * the movement history showed them without a place. Fills ONLY the empty out_inventory of ML sale items dated
+     * before the stock load, by the same logistic type rule (Full → fulfillment warehouse, the rest → own). It never
+     * moves stock and never writes the stock-out markers: it is the place of the history, not a stock-out.
+     * Without the stock load (no loaded_at) nothing is a "before", so nothing is filled.
+     *
+     * @return array<string, mixed>
+     */
+    public function backfillOutInventory(People $company, bool $dryRun = true): array
+    {
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return ['success' => false, 'error' => 'no_inventory_mapping'];
+        }
+        $loadedAt = (string) ($this->getLastLoad($company)['loaded_at'] ?? '');
+        if ($loadedAt === '' || strtotime($loadedAt) === false) {
+            return ['success' => false, 'error' => 'no_stock_load'];
+        }
+        $before = date('Y-m-d H:i:s', (int) strtotime($loadedAt));
+
+        $rows = $this->connection()->fetchAllAssociative(
+            "SELECT op.id, JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$.MercadoLivreShipment.logistic_type')) AS logistic_type
+             FROM order_product op
+             INNER JOIN orders o ON o.id = op.order_id
+             WHERE o.provider_id = :company AND o.app = 'MercadoLivre' AND o.order_type = 'sale'
+               AND op.out_inventory_id IS NULL AND o.order_date < :before
+             ORDER BY op.id",
+            ['company' => (int) $company->getId(), 'before' => $before]
+        );
+
+        $plan = [];
+        $skipped = 0;
+        foreach ($rows as $row) {
+            $logisticType = $row['logistic_type'] ?? null;
+            if ($logisticType === null || $logisticType === '' || $logisticType === 'null') {
+                $skipped++;
+                continue;
+            }
+            $inventoryId = (int) $mapping[self::warehouseKind((string) $logisticType)];
+            if ($inventoryId > 0) {
+                $plan[$inventoryId][] = (int) $row['id'];
+            }
+        }
+
+        $summary = [
+            'success' => true,
+            'dry_run' => $dryRun,
+            'before' => $before,
+            'mapping' => $mapping,
+            'items' => array_sum(array_map('count', $plan)),
+            'by_inventory' => array_map('count', $plan),
+            'skipped_without_shipment' => $skipped,
+        ];
+        if ($dryRun || $plan === []) {
+            return $summary;
+        }
+
+        $file = $this->fileService->addFile(
+            $company,
+            (string) json_encode(['company_id' => (int) $company->getId(), 'filled_at' => date('Y-m-d H:i:s'), 'before' => $before, 'by_inventory' => $plan], JSON_UNESCAPED_SLASHES),
+            'import',
+            'ml-out-inventory-backfill-' . date('YmdHis') . '.json',
+            'text',
+            'json'
+        );
+
+        $connection = $this->connection();
+        $updated = 0;
+        $connection->beginTransaction();
+        try {
+            foreach ($plan as $inventoryId => $ids) {
+                foreach (array_chunk($ids, 500) as $chunk) {
+                    $updated += (int) $connection->executeStatement(
+                        'UPDATE order_product SET out_inventory_id = :inventory WHERE out_inventory_id IS NULL AND id IN (:ids)',
+                        ['inventory' => $inventoryId, 'ids' => $chunk],
+                        ['ids' => \Doctrine\DBAL\ArrayParameterType::INTEGER]
+                    );
+                }
+            }
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+
+        return $summary + ['updated' => $updated, 'backup_file_id' => $file->getId()];
+    }
+
+    /** Undoes backfillOutInventory from its backup file: empties again only the rows that still hold the filled warehouse. */
+    public function revertOutInventoryBackfill(People $company, int $fileId): array
+    {
+        $file = $this->entityManager->find(\ControleOnline\Entity\File::class, $fileId);
+        $backup = $file instanceof \ControleOnline\Entity\File ? json_decode((string) $file->getContent(true), true) : null;
+        if (!is_array($backup) || (int) ($backup['company_id'] ?? 0) !== (int) $company->getId() || !is_array($backup['by_inventory'] ?? null)) {
+            return ['success' => false, 'error' => 'backup_not_found'];
+        }
+
+        $connection = $this->connection();
+        $reverted = 0;
+        $connection->beginTransaction();
+        try {
+            foreach ($backup['by_inventory'] as $inventoryId => $ids) {
+                foreach (array_chunk(array_map('intval', (array) $ids), 500) as $chunk) {
+                    $reverted += (int) $connection->executeStatement(
+                        'UPDATE order_product SET out_inventory_id = NULL WHERE out_inventory_id = :inventory AND id IN (:ids)',
+                        ['inventory' => (int) $inventoryId, 'ids' => $chunk],
+                        ['ids' => \Doctrine\DBAL\ArrayParameterType::INTEGER]
+                    );
+                }
+            }
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+
+        return ['success' => true, 'reverted' => $reverted, 'file_id' => $fileId];
+    }
+
     /** Warehouse kind of an ML shipment: Full (fulfillment) or the own warehouse (Flex, agency, collection...). */
     public static function warehouseKind(?string $logisticType): string
     {
