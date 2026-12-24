@@ -1,25 +1,20 @@
 {
-  "version": "1.0.105",
+  "version": "1.0.106",
   "rc": 1,
-  "branch": "rc/1.0.105-rc.1",
-  "baseMaster": "01fad74a5a0b975b31c1081dea2b1841e291b093",
-  "baseTag": "v1.0.104",
+  "branch": "rc/1.0.106-rc.1",
+  "baseMaster": "38d9dee86e11f882ad0f0951f1215536308321f8",
+  "baseStaging": "0b129d959fcd1b6bd569331264d82be0d6eb0d37",
+  "baseTag": "v1.0.105",
   "tasks": [
-    230
+    500
   ],
-  "taskRepository": "ControleOnline/api-platform-mcp",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "6ff3ea95b7c9a872c6c0c2c00ef5a120a866abd4"
+    "ControleOnline/api-platform-integration": "57b7698698d29e30d1b8f070662597886642b1ac"
   },
-  "integration": [
-    {
-      "task": 230,
-      "source": "dev cherry-pick -x 2bfafb0",
-      "result": "6ff3ea95b7c9a872c6c0c2c00ef5a120a866abd4"
-    }
-  ],
+  "preserves": "v1.0.105 (master = staging rc/1.0.105-rc.1)",
   "validation": {
-    "rc1": "QA-fix de api-platform-mcp#230: MercadoLivreClient dividido abaixo de 500 linhas (2bfafb0, PR #497 em dev). Master + cherry-pick -x só do commit da task."
+    "rc1": "Sobre o master v1.0.105 + cherry-pick -x apenas da task-500 (PR #501): comando mercadolivre:orders:backfill-inventory (depósito das vendas ML anteriores à carga do estoque, sem mexer em saldo, com --dry-run/--revert). lint-and-unit verde."
   }
 }
