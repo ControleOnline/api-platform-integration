@@ -1,179 +1,25 @@
 {
-  "version": "1.0.103",
-  "rc": 19,
-  "branch": "rc/1.0.103-rc.19",
-  "baseMaster": "ec0d84922137080935cd370f982f66673ff5486c",
-  "baseTag": "v1.0.99",
+  "version": "1.0.105",
+  "rc": 1,
+  "branch": "rc/1.0.105-rc.1",
+  "baseMaster": "01fad74a5a0b975b31c1081dea2b1841e291b093",
+  "baseTag": "v1.0.104",
   "tasks": [
-    479
+    230
   ],
-  "taskRepository": "ControleOnline/api-platform-integration",
+  "taskRepository": "ControleOnline/api-platform-mcp",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "0a78690c58f66b39a478b91d0c88efbb2cad48c8"
+    "ControleOnline/api-platform-integration": "6ff3ea95b7c9a872c6c0c2c00ef5a120a866abd4"
   },
   "integration": [
     {
-      "task": 406,
-      "source": "task-406 @6fe4736 (cherry-pick -x; PR #439 em dev)",
-      "result": "adc4c00fd5c61edc18a22d0ca1894a2094148831"
-    },
-    {
-      "task": 406,
-      "source": "fix @e77c443 (cherry-pick -x; PR #441 em dev)",
-      "result": "9f77b1e704ccc153ad50173b29a37279930f7a12"
-    },
-    {
-      "task": 407,
-      "source": "task-407 @86dadc2 (cherry-pick -x; PR #443 em dev)",
-      "result": "677ee2df406eafb6f8dc6c378813d378230bbbe1"
-    },
-    {
-      "task": 413,
-      "source": "task-413 @adbeb95 (cherry-pick -x; PR #445 em dev)",
-      "result": "c971d3805785a1fd30313d86958f7568d86f37ab"
-    },
-    {
-      "task": "ControleOnline/app-community#1208",
-      "source": "task-1208 @e901317 (cherry-pick -x; PR #418 em dev)",
-      "result": "18d860ca4a33b35f12605bfdc2631cc2f0f6a400"
-    },
-    {
-      "task": "ControleOnline/app-community#1208",
-      "source": "task-1208 @08c3ced (cherry-pick -x; conflito aditivo em php-checks.yml resolvido mantendo os dois testes)",
-      "result": "2d14c41191be7a584ed50bacb1e434aa808558e2"
-    },
-    {
-      "task": 428,
-      "source": "task-428 @868c32a (cherry-pick -x; PR #448 em dev)",
-      "result": "05e1c9ec5dbf4599e17dadcd66bd066403fef0fc"
-    },
-    {
-      "task": 429,
-      "source": "task-429 @21b627f (cherry-pick -x; PR #450 em dev)",
-      "result": "2b73fd8853422557fb359b0520b741a044f5b51c"
-    },
-    {
-      "task": 429,
-      "source": "task-429 @a47c0e4 (cherry-pick -x; PR #450 em dev)",
-      "result": "396698ae3bc4c103c6d29d89ffb34bebabc8f412"
-    },
-    {
-      "task": 430,
-      "source": "task-430 @b8e8eac (cherry-pick -x; PR #452 em dev)",
-      "result": "ce8aa6293cba6908e88ad50a1991870bbc927fb4"
-    },
-    {
-      "task": 431,
-      "source": "task-431 @8a4f950 (cherry-pick -x; PR #456 em dev)",
-      "result": "0e69ce37db49514cb22519e970ccd406d17d3d09"
-    },
-    {
-      "task": 431,
-      "source": "task-431 @0703a68 (cherry-pick -x; PR #459 em dev)",
-      "result": "dc8308a97618d5f40a5ba61060e13d0aad3bd6d3"
-    },
-    {
-      "task": 59,
-      "source": "task-59 @e56256e (cherry-pick -x; PR #461 em dev, issue ControleOnline/ui-logistic#59)",
-      "result": "c10ed9c960b7366069e4acbe08f3a712bed7fcad"
-    },
-    {
-      "task": 432,
-      "source": "task-432 @ef79105 (cherry-pick -x; PR #463 em dev)",
-      "result": "79583daffdd09deb84deca4ec63d7a1f0a75399a"
-    },
-    {
-      "task": 433,
-      "source": "task-433 @17ccc9c (cherry-pick -x; PR #465 em dev)",
-      "result": "37fc706330dc91edb970da8e55d3e6e0c973f01e"
-    },
-    {
-      "task": 433,
-      "source": "task-433 @87b148d (cherry-pick -x; PR #465 em dev)",
-      "result": "bd0592acdb1cc4b8ff661fa1e9e8233ffef91d11"
-    },
-    {
-      "task": 434,
-      "source": "task-434 @5311af3 (cherry-pick -x; PR #467 em dev)",
-      "result": "6b1504ffcbc5ccd1f66445844adce3c56a574a6a"
-    },
-    {
-      "task": 434,
-      "source": "task-434 @2cf557b (cherry-pick -x; PR #467 em dev)",
-      "result": "10a3d0c4fef1c38c0f9664b67aaaf86e0d75b9d7"
-    },
-    {
-      "task": 435,
-      "source": "task-435 @3bdaebd (cherry-pick -x; PR #469 em dev)",
-      "result": "be0431edd84dae2454f2c8f21b2f9b55618f016f"
-    },
-    {
-      "task": 435,
-      "source": "task-435 @3d17e5d (cherry-pick -x; PR #469 em dev)",
-      "result": "0174bcc7e187a49c41e4b9b914aa24f1279a7d0a"
-    },
-    {
-      "task": 436,
-      "source": "task-436 @e200225 (cherry-pick -x; PR #471 em dev)",
-      "result": "4f0ec57898746e9b36a39b886ed96d4901ddcf92"
-    },
-    {
-      "task": 436,
-      "source": "task-436 @bf15ee3 (cherry-pick -x; PR #473 em dev)",
-      "result": "f07bac6cfafb78e03ec578f1b3dedef181e7df5b"
-    },
-    {
-      "task": 476,
-      "source": "task-476 @bfcb672 (cherry-pick -x; PR #477 em dev)",
-      "result": "1b1fef90503f5d8a2878a00af4b95be0c04371e7"
-    },
-    {
-      "task": 479,
-      "source": "task-479 @bbce2d9 (cherry-pick -x; PR #480 em dev)",
-      "result": "0a78690c58f66b39a478b91d0c88efbb2cad48c8"
+      "task": 230,
+      "source": "dev cherry-pick -x 2bfafb0",
+      "result": "6ff3ea95b7c9a872c6c0c2c00ef5a120a866abd4"
     }
   ],
   "validation": {
-    "rc1": "Full não é status do pedido do Mercado Livre; modalidade e depósito de origem no resumo do envio (api-platform-integration#406). Cherry-pick -x apenas do commit da task sobre o staging (preserva rc/1.0.102-rc.1); lint-and-unit verde no PR #439.",
-    "rc2": "Correção do teste MercadoLivreOrderStatusTest (pedido Full em in_warehouse = ready to ship) apontada pela suíte do api-community na rc.1 (22 -> 23 falhas). Só teste; sem mudança de código de produção.",
-    "rc3": "Financeiro completo do pedido Mercado Livre em invoices: motoboy, CMV e embalagem por item, lucro real por item/pedido, conferência por API e MCP (api-platform-integration#407). Staging (rc/1.0.103-rc.2) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #443.",
-    "rc4": "Concorrência do Mercado Livre (price_to_win e ofertas do catálogo; relatório de anúncios perdendo; rotina de leitura; API; migration de traduções da tela, api-platform-integration#413 e ui-products#55). Staging (rc/1.0.103-rc.3) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #445.",
-    "rc5": "Restaura o OAuthReturnUrlGuard (open redirect do callback OAuth Shopee + Amazon), apagado de staging/master pela sobrescrita 3625a7e; CI passa a rodar OAuthReturnUrlGuardTest (app-community#1208, QA e Security aceitos em 2026-12-21). Staging (rc/1.0.103-rc.4) + cherry-pick -x apenas dos commits da task.",
-    "rc6": "Elegibilidade de catálogo e opt-in do Mercado Livre (GET catalog_listing_eligibility e multiget, POST items/catalog_listings; API e provider MCP; api-platform-integration#428). Staging (rc/1.0.103-rc.5) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #448.",
-    "rc7": "Promoções do Mercado Livre (seller-promotions): listar promoções e campanhas, itens elegíveis, entrar/sair com antes/depois, campanha manual e preço de referência/credibilidade; API e provider MCP (api-platform-integration#429). Staging (rc/1.0.103-rc.6) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #450.",
-    "rc8": "Product Ads do Mercado Livre (anunciante, campanhas, anúncios, gasto/ROAS, pausar/ativar, orçamento com antes/depois) na API e provider MCP (api-platform-integration#430). Staging (rc/1.0.103-rc.7) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #452; MercadoLivreAdsApiTest 20/20. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430) e `preservedTasks` as já presentes no staging.",
-    "rc9": "Full do Mercado Livre (estoque, operações, reposição, relatório, idade estimada, custo com tarifas informadas e sync manual com antes/depois) na API e provider MCP (api-platform-integration#431). Staging (rc/1.0.103-rc.8) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #456; MercadoLivreFullApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
-    "rc10": "Correção da #431: a janela de datas das operações do Full passa a ser lida no fuso do relógio (o teste falhou na suíte completa do api-community com outro fuso padrão). Staging (rc/1.0.103-rc.9) + cherry-pick -x apenas do commit da correção; lint-and-unit verde no PR #459; MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz as desta cadeia (428, 429, 430, 431) e `preservedTasks` as já presentes no staging.",
-    "rc11": "API unificada de envios para fulfillment (ui-logistic#59): registro como transferência (orders type transfer + order_product in/out inventory, sem tabela nova), listagem por etapa, sugestão de reposição do ML e histórico de recebimentos do Full. Staging (rc/1.0.103-rc.10) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #461; FulfillmentShipmentTest 19/19 e MercadoLivreFullApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (59) e `preservedTasks` as já presentes no staging.",
-    "rc12": "Perguntas pré-venda e mensagens pós-venda do Mercado Livre (listar/responder perguntas, bloquear comprador, mensagens por pack com antes/depois) na API e provider MCP (api-platform-integration#432). Staging (rc/1.0.103-rc.11) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #463; MercadoLivreMessagingApiTest 15/15. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (432) e `preservedTasks` as já presentes no staging.",
-    "rc13": "Reclamações (claims) e devoluções do Mercado Livre na API (listar, detalhe, mensagens, evidências, resoluções, devolução; mensagem, mediação, reembolso, reembolso parcial, aceitar devolução, prova de envio e revisão da devolução com antes/depois) e provider MCP (api-platform-integration#433). Staging (rc/1.0.103-rc.12) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #465; MercadoLivreClaimsApiTest 16/16. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (433) e `preservedTasks` as já presentes no staging.",
-    "rc14": "Pedidos, packs, pagamentos, descontos, envios, etiquetas, feedback e cobrança do Mercado Livre na API (pedido sem dados do comprador; pagamentos; envio com destino só cidade/estado; etiqueta, nota de pack, feedback e resposta com antes/depois; períodos de cobrança, pagamentos/liberações e cobranças quitadas) e provider MCP (api-platform-integration#434). Staging (rc/1.0.103-rc.13) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #467; MercadoLivreSalesApiTest 17/17. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (434) e `preservedTasks` as já presentes no staging.",
-    "rc15": "Variações, fotos, atributos, qualidade, infrações/moderação, tipo de listagem, visitas e consulta em lote dos anúncios do Mercado Livre na API (antes/depois e log nas escritas; nunca remove a última foto/variação; confirm nos casos sensíveis) e provider MCP (api-platform-integration#435). Staging (rc/1.0.103-rc.14) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #469; MercadoLivreListingsApiTest 32/32. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (435) e `preservedTasks` as já presentes no staging.",
-    "rc16": "Notificações/webhooks do Mercado Livre: idempotência por _id/instante do evento (não descarta mais a segunda mudança do mesmo recurso), tópicos items_prices, payments, orders_feedback, questions, messages, post_purchase, promoções, Full, catálogo, flex e demais tratados no worker pela integração (sem tabela nova), caixa de entrada, retry de falhas e reprocesso de missed_feeds (api-platform-integration#436). Staging (rc/1.0.103-rc.15) + cherry-pick -x apenas dos commits da task; lint-and-unit verde no PR #471; MercadoLivreNotificationsTest 18/18. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
-    "rc17": "Correção do teste WebhookCaptureServiceTest da #436 (esperava a chave de idempotência antiga event_id = resource, que descartava a segunda mudança do mesmo recurso); sem mudança de código de produção. Staging (rc/1.0.103-rc.16) + cherry-pick -x apenas do commit do teste; lint-and-unit verde no PR #473; WebhookCaptureServiceTest 4/4 rodado localmente. O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (436) e `preservedTasks` as já presentes no staging.",
-    "rc18": "Etiquetas do Mercado Livre direto na impressora termica (ui-ppc#91, api-platform-integration#476): POST .../shipments/labels com target=device rasteriza cada pagina no servidor (Ghostscript) e enfileira um job ESC/POS GS v 0 + corte por etiqueta via PrintService::addRawToSpool (common >= 1.0.42, /print/raw); so marca impressa depois de enfileirar. Staging (rc/1.0.103-rc.17) + cherry-pick -x apenas do commit da task; lint-and-unit verde no PR #477; ThermalLabelEscPosTest 5/5 (rasterizador com gs real rodado). O gate limita o manifesto a 5 tasks: `tasks` traz a desta RC (476) e `preservedTasks` as ja presentes no staging.",
-    "rc19": "Impressao automatica da etiqueta de envio do ML no servidor (api-platform-integration#479): rotina mercadolivre_label_auto_print a cada 2 min imprime, na impressora do display com display-auto-print-product ligado, a etiqueta Flex/agencia (nunca fulfillment) pronta (ready_to_print), uma por envio com corte, idempotente pela marca printed_at; falha deixa nao impressa e registra log. Migration agenda a rotina. Staging (rc/1.0.103-rc.18) + cherry-pick -x apenas do commit da task; MercadoLivreLabelAutoPrintTest no CI. Sem mudanca de ui-ppc."
-  },
-  "preserves": "rc/1.0.103-rc.18 (staging: tasks 59, 406, 407, 413, 428, 429, 430, 431, 432, 433, 434, 435, 436, 476)",
-  "crossRepoTasks": [
-    "ControleOnline/app-community#1208",
-    "ControleOnline/ui-logistic#59"
-  ],
-  "preservedTasks": [
-    59,
-    406,
-    407,
-    413,
-    428,
-    429,
-    430,
-    431,
-    432,
-    433,
-    434,
-    435,
-    436,
-    476
-  ]
+    "rc1": "QA-fix de api-platform-mcp#230: MercadoLivreClient dividido abaixo de 500 linhas (2bfafb0, PR #497 em dev). Master + cherry-pick -x só do commit da task."
+  }
 }
