@@ -8,6 +8,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductBarcode;
 use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderShipmentStore;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\DisplayRoutingRules;
@@ -50,6 +51,7 @@ class MarketplacePickingService
         private readonly ProductBarcodeService $barcodes,
         private readonly PickingLedger $ledger,
         private readonly DisplayRoutingService $routing,
+        private readonly PickingProductLookup $productLookup,
     ) {}
 
     /**
@@ -76,7 +78,11 @@ class MarketplacePickingService
     }
 
     /**
-     * Resolves a scanned code: EAN/GTIN, the internal label P<id>, the SKU or a Mercado Livre label.
+     * Resolves a scanned code against the product catalogue first (ui-ppc#115, Kim 24/12): EAN/GTIN, the
+     * internal label P<id> or the SKU. A product with something left to pick opens its group; a product
+     * with nothing to pick comes back as a lookup (reason not_in_list, product with price and stock).
+     * A code that is no product answers unknown_code, and the display then tries it as a shipment label
+     * (packing). Labels are no longer turned into picking candidates here: a label is always packing.
      *
      * @return array{found: bool, reason?: string, group?: array, choices?: list<array>, product?: array, code: string}
      */
@@ -88,7 +94,7 @@ class MarketplacePickingService
         }
 
         $groups = $this->present(PickingRules::group($this->lines($provider, $displayId)));
-        [$candidates, $source] = $this->candidates($provider, $code);
+        [$candidates, $source] = $this->productLookup->candidates($provider, $code);
         if ($candidates === []) {
             return ['found' => false, 'reason' => 'unknown_code', 'code' => $code];
         }
@@ -104,20 +110,19 @@ class MarketplacePickingService
             }
         }
         $matches = array_values($matches);
+        $pending = array_values(array_filter($matches, static fn (array $group): bool => !$group['complete']));
 
-        if ($matches === []) {
-            $product = $this->entityManager->getRepository(Product::class)->find($candidates[0]['product_id']);
-
+        // Nothing left to pick (not in today's list, or every matching group already picked): a lookup.
+        if ($pending === []) {
             return [
                 'found' => false,
                 'reason' => 'not_in_list',
                 'code' => $code,
                 'source' => $source,
-                'product' => $product instanceof Product
-                    ? ['product_id' => (int) $product->getId(), 'name' => (string) $product->getProduct(), 'sku' => (string) $product->getSku()]
-                    : null,
+                'product' => $this->productLookup->lookup($provider, $candidates[0]['product_id'], $candidates[0]['variation_id']),
             ];
         }
+        $matches = $pending;
 
         if (count($matches) === 1) {
             return ['found' => true, 'code' => $code, 'source' => $source, 'group' => $matches[0]];
@@ -269,8 +274,8 @@ class MarketplacePickingService
                         'order_product_id' => (int) $orderProduct->getId(),
                         'original_product_id' => (int) $product->getId(),
                         'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
-                        'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
-                        'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                        'variation_id' => $this->mercadoLivreService->shipments()->getVariationId($orderProduct),
+                        'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                         'name' => (string) $product->getProduct(),
                         'sku' => (string) $product->getSku(),
                         'quantity' => (float) $orderProduct->getQuantity(),
@@ -391,69 +396,11 @@ class MarketplacePickingService
         ));
     }
 
-    /**
-     * What a code points at: (product, variation) candidates and where the match came from.
-     *
-     * @return array{0: list<array{product_id: int, variation_id: string}>, 1: string}
-     */
-    private function candidates(People $provider, string $code): array
-    {
-        $internal = PickingRules::parseInternalCode($code);
-        if ($internal !== null && $this->ownsProduct($provider, $internal['product_id'])) {
-            return [[['product_id' => $this->productMerge->canonicalProductId($internal['product_id']), 'variation_id' => $internal['variation_id']]], 'internal'];
-        }
-
-        $byBarcode = array_map(fn (array $row): array => [
-            'product_id' => $this->productMerge->canonicalProductId($row['product_id']),
-            'variation_id' => $row['variation_id'],
-        ], $this->barcodes->find($provider, $code));
-        if ($byBarcode !== []) {
-            return [$byBarcode, 'barcode'];
-        }
-
-        $bySku = $this->entityManager->getConnection()->fetchFirstColumn(
-            "SELECT id FROM product WHERE company_id = :company AND sku = :sku AND type = 'product'",
-            ['company' => (int) $provider->getId(), 'sku' => mb_substr($code, 0, 32)]
-        );
-        if ($bySku !== []) {
-            return [array_map(fn ($id): array => ['product_id' => $this->productMerge->canonicalProductId((int) $id), 'variation_id' => ''], $bySku), 'sku'];
-        }
-
-        if (MercadoLivreShipmentSummary::parseScanCode($code) !== null) {
-            $label = $this->shippingService->resolveScan($provider, $code);
-            if (!empty($label['found'])) {
-                $candidates = [];
-                foreach ($label['products'] ?? [] as $row) {
-                    if (empty($row['product_id'])) {
-                        continue;
-                    }
-                    $orderProduct = $this->entityManager->getRepository(OrderProduct::class)->find((int) $row['order_product_id']);
-                    $candidates[] = [
-                        'product_id' => $this->productMerge->canonicalProductId((int) $row['product_id']),
-                        'variation_id' => $orderProduct instanceof OrderProduct ? $this->mercadoLivreService->getOrderProductVariationId($orderProduct) : '',
-                    ];
-                }
-                if ($candidates !== []) {
-                    return [$candidates, 'label'];
-                }
-            }
-        }
-
-        return [[], ''];
-    }
-
-    private function ownsProduct(People $provider, int $productId): bool
-    {
-        $product = $this->entityManager->getRepository(Product::class)->find($productId);
-
-        return $product instanceof Product && $product->getCompany()?->getId() === $provider->getId();
-    }
-
     /** @param list<Order> $orders */
     private function allPacked(array $orders): bool
     {
         foreach ($orders as $order) {
-            if (empty(MercadoLivreService::readOrderShipment($order)['packed_at'])) {
+            if (empty(MercadoLivreOrderShipmentStore::read($order)['packed_at'])) {
                 return false;
             }
         }
