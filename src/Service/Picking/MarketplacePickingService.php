@@ -8,6 +8,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductBarcode;
 use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderShipmentStore;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\DisplayRoutingRules;
@@ -269,8 +270,8 @@ class MarketplacePickingService
                         'order_product_id' => (int) $orderProduct->getId(),
                         'original_product_id' => (int) $product->getId(),
                         'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
-                        'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
-                        'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                        'variation_id' => $this->mercadoLivreService->shipments()->getVariationId($orderProduct),
+                        'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                         'name' => (string) $product->getProduct(),
                         'sku' => (string) $product->getSku(),
                         'quantity' => (float) $orderProduct->getQuantity(),
@@ -430,7 +431,7 @@ class MarketplacePickingService
                     $orderProduct = $this->entityManager->getRepository(OrderProduct::class)->find((int) $row['order_product_id']);
                     $candidates[] = [
                         'product_id' => $this->productMerge->canonicalProductId((int) $row['product_id']),
-                        'variation_id' => $orderProduct instanceof OrderProduct ? $this->mercadoLivreService->getOrderProductVariationId($orderProduct) : '',
+                        'variation_id' => $orderProduct instanceof OrderProduct ? $this->mercadoLivreService->shipments()->getVariationId($orderProduct) : '',
                     ];
                 }
                 if ($candidates !== []) {
@@ -453,7 +454,7 @@ class MarketplacePickingService
     private function allPacked(array $orders): bool
     {
         foreach ($orders as $order) {
-            if (empty(MercadoLivreService::readOrderShipment($order)['packed_at'])) {
+            if (empty(MercadoLivreOrderShipmentStore::read($order)['packed_at'])) {
                 return false;
             }
         }

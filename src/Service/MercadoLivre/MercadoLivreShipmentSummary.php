@@ -209,4 +209,27 @@ final class MercadoLivreShipmentSummary
             $code
         );
     }
+
+    /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
+    public static function describeVariation(mixed $attributes): string
+    {
+        if (!is_array($attributes)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute)) {
+                continue;
+            }
+            $name = trim((string) ($attribute['name'] ?? $attribute['id'] ?? ''));
+            $value = trim((string) ($attribute['value_name'] ?? $attribute['value_id'] ?? ''));
+            if ($value !== '') {
+                $parts[] = $name !== '' ? $name . ': ' . $value : $value;
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
 }
