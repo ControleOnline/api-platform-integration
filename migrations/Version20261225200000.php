@@ -10,7 +10,8 @@ use Doctrine\Migrations\AbstractMigration;
 /**
  * pt-BR texts of the stock screens (ui-products#76): movement history, balances, purchase suggestions,
  * locations and the Movimentar / Editar saldo modals. Store `products`, type `stock`. `{name}` placeholders are
- * filled by the app. A text already revised by someone is kept.
+ * filled by the app. A text already revised by someone is kept. The translate column holds 255 characters, so long
+ * help texts come in parts (suggestionsHelp + suggestionsHelpMore, locationsHelp + locationsHelpMore).
  */
 final class Version20261225200000 extends AbstractMigration
 {
@@ -69,8 +70,10 @@ final class Version20261225200000 extends AbstractMigration
         ['products', 'stock', 'transfers', 'Transferências'],
         ['products', 'stock', 'movementsHelp', 'Cada linha é um item de pedido que entrou ou saiu de um local de estoque. O tipo vem do pedido (venda, compra, compra estimada, transferência ou perda). Com um local escolhido, + é entrada nele e − é saída dele.'],
         ['products', 'stock', 'balancesHelp', 'Saldo de cada produto neste local. Vendas = vendido e ainda não entregue; Pedidos = compras em aberto; Trânsito = transferências a caminho. No Full, "No Mercado Livre" é o saldo informado pelo marketplace. Valor que a API não informou aparece como "—".'],
-        ['products', 'stock', 'suggestionsHelp', 'Produtos para comprar pelas vendas do período, ordenados pelo lucro e agrupados por fornecedor. A quantidade cobre o máximo do estoque próprio e o próximo envio ao Full, menos o saldo e as compras em aberto. O pedido gerado fica como rascunho, um por fornecedor.'],
-        ['products', 'stock', 'locationsHelp', 'Locais onde o estoque fica guardado. O tipo define o uso: Vendas e Interno contam como estoque próprio, Consignação e Avariado ficam separados, e Full (marketplace) é o depósito do Mercado Livre, só informativo. "Padrão de entrada" e "Padrão de saída" não são tipos: marcam o local que algum produto usa como padrão.'],
+        ['products', 'stock', 'suggestionsHelp', 'Produtos para comprar pelas vendas do período, ordenados pelo lucro e agrupados por fornecedor.'],
+        ['products', 'stock', 'suggestionsHelpMore', 'A quantidade cobre o máximo do estoque próprio e o próximo envio ao Full, menos o saldo e as compras em aberto. O pedido gerado fica como rascunho, um por fornecedor.'],
+        ['products', 'stock', 'locationsHelp', 'Locais onde o estoque fica guardado. O tipo define o uso: Vendas e Interno contam como estoque próprio, Consignação e Avariado ficam separados, e Full (marketplace) é o depósito do Mercado Livre, só informativo.'],
+        ['products', 'stock', 'locationsHelpMore', '"Padrão de entrada" e "Padrão de saída" não são tipos: marcam o local que algum produto usa como padrão.'],
         ['products', 'stock', 'helpButton', 'Ajuda sobre esta tela'],
         ['products', 'stock', 'retry', 'Tentar novamente'],
         ['products', 'stock', 'technicalDetails', 'Detalhes técnicos'],
