@@ -122,4 +122,25 @@ class MercadoLivreShipmentSummaryTest extends TestCase
 
         self::assertSame(['id' => 18, 'name' => 'Full Mercado Livre', 'kind' => 'fulfillment'], $summary['warehouse']);
     }
+
+    public function testReceiverAndZipAreKeptForTheScanResult(): void
+    {
+        $summary = MercadoLivreShipmentSummary::fromRemote('1', [
+            'status' => 'ready_to_ship',
+            'receiver_address' => ['receiver_name' => ' Maria Souza ', 'zip_code' => '07010-000'],
+        ]);
+        self::assertSame('Maria Souza', $summary['receiver_name']);
+        self::assertSame('07010-000', $summary['zip_code']);
+
+        $newer = MercadoLivreShipmentSummary::fromRemote('1', [
+            'destination' => ['receiver_name' => 'João', 'shipping_address' => ['zip_code' => '01310100']],
+        ]);
+        self::assertSame('João', $newer['receiver_name']);
+        self::assertSame('01310100', $newer['zip_code']);
+
+        // A refresh without the address keeps what was stored.
+        $kept = MercadoLivreShipmentSummary::fromRemote('1', ['status' => 'shipped'], $summary);
+        self::assertSame('Maria Souza', $kept['receiver_name']);
+        self::assertSame('07010-000', $kept['zip_code']);
+    }
 }
