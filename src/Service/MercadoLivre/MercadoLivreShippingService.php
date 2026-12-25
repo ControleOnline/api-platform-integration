@@ -61,7 +61,7 @@ class MercadoLivreShippingService
                 continue;
             }
 
-            $shipment = MercadoLivreService::readOrderShipment($order);
+            $shipment = MercadoLivreOrderShipmentStore::read($order);
             $shipmentId = (string) ($shipment['id'] ?? '');
             if ($shipmentId === '' || in_array($shipment['status'] ?? '', self::FINAL_STATUSES, true)) {
                 continue;
@@ -73,7 +73,7 @@ class MercadoLivreShippingService
             }
 
             if ($refresh && ($shipment['logistic_type'] ?? '') !== 'fulfillment') {
-                $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
+                $shipment = $this->mercadoLivreService->shipments()->sync($order, $shipmentId, $provider) ?? $shipment;
             }
 
             $groups[$shipmentId] = ['order' => $order, 'orders' => [$order], 'shipment' => $shipment];
@@ -85,7 +85,7 @@ class MercadoLivreShippingService
         foreach ($groups as $group) {
             if ($refresh) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, $this->mergeShipment($sibling, $group['shipment']));
+                    $this->mercadoLivreService->shipments()->store($sibling, $this->mergeShipment($sibling, $group['shipment']));
                 }
             }
 
@@ -266,14 +266,14 @@ class MercadoLivreShippingService
         }
 
         $order = $parsed['type'] === 'invoice_key'
-            ? $this->mercadoLivreService->findOrderByInvoiceKey($parsed['value'])
-            : $this->mercadoLivreService->findOrderByShipmentId($parsed['value']);
+            ? $this->mercadoLivreService->shipments()->findOrderByInvoiceKey($parsed['value'])
+            : $this->mercadoLivreService->shipments()->findOrderByShipmentId($parsed['value']);
 
         if (!$order instanceof Order || $order->getProvider()?->getId() !== $provider->getId()) {
             return ['found' => false, 'reason' => 'not_found', 'code_type' => $parsed['type']];
         }
 
-        $shipment = MercadoLivreService::readOrderShipment($order);
+        $shipment = MercadoLivreOrderShipmentStore::read($order);
         if (!MercadoLivreShipmentSummary::usesLabel($shipment)) {
             return ['found' => false, 'reason' => 'not_a_label_shipment', 'order_id' => (int) $order->getId()];
         }
@@ -281,10 +281,10 @@ class MercadoLivreShippingService
         $orders = $this->mercadoLivreService->findShipmentOrders($order);
         $shipmentId = (string) ($shipment['id'] ?? '');
         if ($shipmentId !== '' && MercadoLivreShipmentSummary::isStale($shipment, self::SCAN_REFRESH_SECONDS)) {
-            $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
+            $shipment = $this->mercadoLivreService->shipments()->sync($order, $shipmentId, $provider) ?? $shipment;
             foreach ($orders as $sibling) {
                 if ($sibling !== $order) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, $this->mergeShipment($sibling, $shipment));
+                    $this->mercadoLivreService->shipments()->store($sibling, $this->mergeShipment($sibling, $shipment));
                 }
             }
             $this->entityManager->flush();
@@ -296,13 +296,15 @@ class MercadoLivreShippingService
         }
         $blockReason = MercadoLivreShipmentSummary::scanBlockReason($shipment, $cancelled);
         if ($blockReason !== null) {
-            return [
+            // The blocked result keeps the shipment details (order, mode, recipient, zip, products), so
+            // "Pacote já enviado" still shows what was scanned (ui-ppc#73).
+            return array_merge($this->describe($orders, $shipment), [
                 'found' => false,
                 'reason' => $blockReason,
                 'order_id' => (int) $orders[0]->getId(),
                 'order_ids' => $this->orderIds($orders),
                 'shipment_status' => (string) ($shipment['status'] ?? ''),
-            ];
+            ]);
         }
 
         return array_merge(['found' => true], $this->describe($orders, $shipment));
@@ -314,9 +316,9 @@ class MercadoLivreShippingService
         $now = date('Y-m-d H:i:s');
         $summary = [];
         foreach ($this->mercadoLivreService->findShipmentOrders($order) as $shipmentOrder) {
-            $shipment = MercadoLivreService::readOrderShipment($shipmentOrder);
+            $shipment = MercadoLivreOrderShipmentStore::read($shipmentOrder);
             $shipment['packed_at'] = $now;
-            $this->mercadoLivreService->storeOrderShipment($shipmentOrder, $shipment);
+            $this->mercadoLivreService->shipments()->store($shipmentOrder, $shipment);
             if ($shipmentOrder === $order) {
                 $summary = $shipment;
             }
@@ -366,7 +368,7 @@ class MercadoLivreShippingService
             $shipment = $this->mergeShipment($order, $entry['shipment']);
             $shipment['printed_at'] = $now;
             $shipment['printed_by'] = $printedBy?->getId();
-            $this->mercadoLivreService->storeOrderShipment($order, $shipment);
+            $this->mercadoLivreService->shipments()->store($order, $shipment);
         }
     }
 
@@ -393,7 +395,7 @@ class MercadoLivreShippingService
     /** The shared shipment summary with this order's own print and pack marks kept. */
     private function mergeShipment(Order $order, array $shipment): array
     {
-        $own = MercadoLivreService::readOrderShipment($order);
+        $own = MercadoLivreOrderShipmentStore::read($order);
         foreach (['printed_at', 'printed_by', 'packed_at'] as $key) {
             if (!empty($own[$key]) && empty($shipment[$key])) {
                 $shipment[$key] = $own[$key];
@@ -435,7 +437,7 @@ class MercadoLivreShippingService
         // Picking (separação) done before packing, api-platform-integration#274: the packing display shows "separado".
         $picked = $this->pickingLedger->pickedByOrderProduct($orderProductIds);
         foreach ($orders as $order) {
-            $packed = $packed && !empty(MercadoLivreService::readOrderShipment($order)['packed_at']);
+            $packed = $packed && !empty(MercadoLivreOrderShipmentStore::read($order)['packed_at']);
             foreach ($order->getOrderProducts() as $orderProduct) {
                 if (!$orderProduct instanceof OrderProduct) {
                     continue;
@@ -448,7 +450,7 @@ class MercadoLivreShippingService
                     'name' => $product ? (string) $product->getProduct() : '',
                     'sku' => $product ? (string) $product->getSku() : '',
                     'quantity' => (float) $orderProduct->getQuantity(),
-                    'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                    'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                     'picked_quantity' => min((float) $orderProduct->getQuantity(), $picked[(int) $orderProduct->getId()] ?? 0.0),
                 ];
             }
@@ -464,10 +466,20 @@ class MercadoLivreShippingService
             'mode' => MercadoLivreShipmentSummary::modeLabel($shipment),
             'logistic_type' => (string) ($shipment['logistic_type'] ?? ''),
             'handling_limit' => $shipment['handling_limit'] ?? null,
+            'receiver_name' => $shipment['receiver_name'] ?? $this->clientName($first),
+            'zip_code' => $shipment['zip_code'] ?? null,
             'printed' => $this->isPrinted($shipment),
             'packed' => $packed || !empty($shipment['packed_at']),
             'packed_at' => $shipment['packed_at'] ?? null,
             'products' => $products,
         ];
+    }
+
+    /** Buyer name of the order: the recipient while the shipment summary has none stored yet. */
+    private function clientName(Order $order): ?string
+    {
+        $name = trim((string) ($order->getClient()?->getName() ?? ''));
+
+        return $name !== '' ? $name : null;
     }
 }

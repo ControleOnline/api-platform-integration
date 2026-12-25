@@ -151,6 +151,33 @@ final class PickingRules
     }
 
     /**
+     * Stock of one product for the scan lookup (ui-ppc#115): one row per warehouse of the company and the
+     * Full (fulfillment) quantity apart, because Full stock is shipped by Mercado Livre, not picked here.
+     *
+     * @param list<array{inventory_id: int|string, name: string, type: string, available: float|string|null}> $rows
+     * @return array{warehouses: list<array{id: int, name: string, available: float}>, own: float, full: ?float}
+     */
+    public static function stockSummary(array $rows, callable $isFulfillment): array
+    {
+        $warehouses = [];
+        $own = 0.0;
+        $full = null;
+        foreach ($rows as $row) {
+            $available = round((float) ($row['available'] ?? 0), 3);
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($isFulfillment((string) ($row['type'] ?? ''), $name)) {
+                $full = ($full ?? 0.0) + $available;
+                continue;
+            }
+            $warehouses[] = ['id' => (int) ($row['inventory_id'] ?? 0), 'name' => $name, 'available' => $available];
+            $own += $available;
+        }
+        usort($warehouses, static fn (array $a, array $b): int => [$b['available'], $a['name']] <=> [$a['available'], $b['name']]);
+
+        return ['warehouses' => $warehouses, 'own' => round($own, 3), 'full' => $full === null ? null : round($full, 3)];
+    }
+
+    /**
      * What a scanner typed, ready to compare: trimmed and, for numeric codes (EAN/UPC/GTIN-14), without
      * the leading zeros Mercado Livre accepts as the same code (a 12-digit UPC equals its 13-digit EAN).
      */

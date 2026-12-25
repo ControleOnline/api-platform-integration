@@ -3,7 +3,6 @@
 namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
-use ControleOnline\Service\MercadoLivreService;
 use PHPUnit\Framework\TestCase;
 
 class MercadoLivreShipmentSummaryTest extends TestCase
@@ -100,12 +99,12 @@ class MercadoLivreShipmentSummaryTest extends TestCase
 
     public function testSoldVariationIsDescribedForThePackPanel(): void
     {
-        self::assertSame('Cor: Preto · Tamanho: M', MercadoLivreService::describeVariation([
+        self::assertSame('Cor: Preto · Tamanho: M', MercadoLivreShipmentSummary::describeVariation([
             ['id' => 'COLOR', 'name' => 'Cor', 'value_id' => '52049', 'value_name' => 'Preto'],
             ['id' => 'SIZE', 'name' => 'Tamanho', 'value_name' => 'M'],
             ['id' => 'EMPTY', 'name' => 'Vazio', 'value_name' => ''],
         ]));
-        self::assertSame('', MercadoLivreService::describeVariation(null));
+        self::assertSame('', MercadoLivreShipmentSummary::describeVariation(null));
     }
 
     public function testLogisticLabelNamesFullWithoutChangingModeLabel(): void
@@ -122,5 +121,26 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         $summary = MercadoLivreShipmentSummary::fromRemote('1', ['status' => 'shipped', 'logistic' => ['type' => 'fulfillment']], $current);
 
         self::assertSame(['id' => 18, 'name' => 'Full Mercado Livre', 'kind' => 'fulfillment'], $summary['warehouse']);
+    }
+
+    public function testReceiverAndZipAreKeptForTheScanResult(): void
+    {
+        $summary = MercadoLivreShipmentSummary::fromRemote('1', [
+            'status' => 'ready_to_ship',
+            'receiver_address' => ['receiver_name' => ' Maria Souza ', 'zip_code' => '07010-000'],
+        ]);
+        self::assertSame('Maria Souza', $summary['receiver_name']);
+        self::assertSame('07010-000', $summary['zip_code']);
+
+        $newer = MercadoLivreShipmentSummary::fromRemote('1', [
+            'destination' => ['receiver_name' => 'João', 'shipping_address' => ['zip_code' => '01310100']],
+        ]);
+        self::assertSame('João', $newer['receiver_name']);
+        self::assertSame('01310100', $newer['zip_code']);
+
+        // A refresh without the address keeps what was stored.
+        $kept = MercadoLivreShipmentSummary::fromRemote('1', ['status' => 'shipped'], $summary);
+        self::assertSame('Maria Souza', $kept['receiver_name']);
+        self::assertSame('07010-000', $kept['zip_code']);
     }
 }
