@@ -291,7 +291,7 @@ class MercadoLivreLabelCacheService
         if (!$order instanceof Order) {
             return null;
         }
-        $status = (string) (MercadoLivreService::readOrderShipment($order)['status'] ?? '');
+        $status = (string) (MercadoLivreOrderShipmentStore::read($order)['status'] ?? '');
 
         return in_array($status, self::FINAL_STATUSES, true);
     }
