@@ -76,7 +76,11 @@ class MarketplacePickingService
     }
 
     /**
-     * Resolves a scanned code: EAN/GTIN, the internal label P<id>, the SKU or a Mercado Livre label.
+     * Resolves a scanned code against the product catalogue first (ui-ppc#115, Kim 24/12): EAN/GTIN, the
+     * internal label P<id> or the SKU. A product with something left to pick opens its group; a product
+     * with nothing to pick comes back as a lookup (reason not_in_list, product with price and stock).
+     * A code that is no product answers unknown_code, and the display then tries it as a shipment label
+     * (packing). Labels are no longer turned into picking candidates here: a label is always packing.
      *
      * @return array{found: bool, reason?: string, group?: array, choices?: list<array>, product?: array, code: string}
      */
@@ -104,20 +108,19 @@ class MarketplacePickingService
             }
         }
         $matches = array_values($matches);
+        $pending = array_values(array_filter($matches, static fn (array $group): bool => !$group['complete']));
 
-        if ($matches === []) {
-            $product = $this->entityManager->getRepository(Product::class)->find($candidates[0]['product_id']);
-
+        // Nothing left to pick (not in today's list, or every matching group already picked): a lookup.
+        if ($pending === []) {
             return [
                 'found' => false,
                 'reason' => 'not_in_list',
                 'code' => $code,
                 'source' => $source,
-                'product' => $product instanceof Product
-                    ? ['product_id' => (int) $product->getId(), 'name' => (string) $product->getProduct(), 'sku' => (string) $product->getSku()]
-                    : null,
+                'product' => $this->lookup($provider, $candidates[0]['product_id'], $candidates[0]['variation_id']),
             ];
         }
+        $matches = $pending;
 
         if (count($matches) === 1) {
             return ['found' => true, 'code' => $code, 'source' => $source, 'group' => $matches[0]];
@@ -419,27 +422,50 @@ class MarketplacePickingService
             return [array_map(fn ($id): array => ['product_id' => $this->productMerge->canonicalProductId((int) $id), 'variation_id' => ''], $bySku), 'sku'];
         }
 
-        if (MercadoLivreShipmentSummary::parseScanCode($code) !== null) {
-            $label = $this->shippingService->resolveScan($provider, $code);
-            if (!empty($label['found'])) {
-                $candidates = [];
-                foreach ($label['products'] ?? [] as $row) {
-                    if (empty($row['product_id'])) {
-                        continue;
-                    }
-                    $orderProduct = $this->entityManager->getRepository(OrderProduct::class)->find((int) $row['order_product_id']);
-                    $candidates[] = [
-                        'product_id' => $this->productMerge->canonicalProductId((int) $row['product_id']),
-                        'variation_id' => $orderProduct instanceof OrderProduct ? $this->mercadoLivreService->getOrderProductVariationId($orderProduct) : '',
-                    ];
-                }
-                if ($candidates !== []) {
-                    return [$candidates, 'label'];
-                }
-            }
+        // A Mercado Livre label is not a product: unknown_code sends it to the label (packing) route of
+        // the display, ui-ppc#115.
+        return [[], ''];
+    }
+
+    /**
+     * Product lookup shown when a scanned product has nothing to pick (ui-ppc#115): name, SKU, price and
+     * the stock in each warehouse of the company, with the Full quantity apart.
+     *
+     * @return ?array{product_id: int, variation_id: string, name: string, sku: string, price: float, stock: array}
+     */
+    private function lookup(People $provider, int $productId, string $variationId = ''): ?array
+    {
+        $product = $this->entityManager->getRepository(Product::class)->find($productId);
+        if (!$product instanceof Product) {
+            return null;
         }
 
-        return [[], ''];
+        try {
+            $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+                'SELECT pi.inventory_id, i.inventory AS name, i.type, SUM(pi.available) AS available
+                   FROM product_inventory pi
+                   JOIN inventory i ON i.id = pi.inventory_id
+                  WHERE pi.product_id = :product AND i.people_id = :company
+                  GROUP BY pi.inventory_id, i.inventory, i.type',
+                ['product' => $productId, 'company' => (int) $provider->getId()]
+            );
+        } catch (\Doctrine\DBAL\Exception) {
+            // The lookup still helps without stock (e.g. a tenant without the inventory tables).
+            $rows = [];
+        }
+
+        return [
+            'product_id' => (int) $product->getId(),
+            'variation_id' => $variationId,
+            'name' => (string) $product->getProduct(),
+            'sku' => (string) $product->getSku(),
+            'price' => round((float) $product->getPrice(), 2),
+            'barcodes' => array_values(array_unique(array_column($this->barcodes->codesOf([$productId])[$productId] ?? [], 'code'))),
+            'stock' => PickingRules::stockSummary(
+                $rows,
+                static fn (string $type, string $name): bool => DisplayRoutingRules::isFulfillmentInventory($type, $name)
+            ),
+        ];
     }
 
     private function ownsProduct(People $provider, int $productId): bool
