@@ -1,20 +1,18 @@
 {
-  "version": "1.0.106",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.106-rc.1",
-  "baseMaster": "38d9dee86e11f882ad0f0951f1215536308321f8",
-  "baseStaging": "0b129d959fcd1b6bd569331264d82be0d6eb0d37",
-  "baseTag": "v1.0.105",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    500
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "57b7698698d29e30d1b8f070662597886642b1ac"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
-  "preserves": "v1.0.105 (master = staging rc/1.0.105-rc.1)",
   "validation": {
-    "rc1": "Sobre o master v1.0.105 + cherry-pick -x apenas da task-500 (PR #501): comando mercadolivre:orders:backfill-inventory (depósito das vendas ML anteriores à carga do estoque, sem mexer em saldo, com --dry-run/--revert). lint-and-unit verde."
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
   }
 }

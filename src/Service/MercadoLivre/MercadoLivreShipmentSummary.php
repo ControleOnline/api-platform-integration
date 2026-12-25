@@ -40,8 +40,25 @@ final class MercadoLivreShipmentSummary
             'packed_at' => $current['packed_at'] ?? null,
             'invoice_key' => $current['invoice_key'] ?? null,
             'warehouse' => $current['warehouse'] ?? null,
+            // Recipient and destination zip of the label, shown on the scan result (ui-ppc#73).
+            'receiver_name' => self::receiverField($remote, 'receiver_name') ?? ($current['receiver_name'] ?? null),
+            'zip_code' => self::receiverField($remote, 'zip_code') ?? ($current['zip_code'] ?? null),
             'synced_at' => $remote !== null ? date('Y-m-d H:i:s') : ($current['synced_at'] ?? null),
         ];
+    }
+
+    /** A field of the shipment's receiver address (shipments API v1 or the destination of the newer one). */
+    private static function receiverField(?array $remote, string $field): ?string
+    {
+        if ($remote === null) {
+            return null;
+        }
+        $value = $remote['receiver_address'][$field]
+            ?? $remote['destination']['shipping_address'][$field]
+            ?? ($field === 'receiver_name' ? ($remote['destination']['receiver_name'] ?? null) : null);
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return $value !== '' ? mb_substr($value, 0, 120) : null;
     }
 
     public static function usesLabel(array $summary): bool
@@ -209,4 +226,27 @@ final class MercadoLivreShipmentSummary
             $code
         );
     }
+
+    /** "Cor: Preto · Tamanho: M" from the order item's variation_attributes. */
+    public static function describeVariation(mixed $attributes): string
+    {
+        if (!is_array($attributes)) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute)) {
+                continue;
+            }
+            $name = trim((string) ($attribute['name'] ?? $attribute['id'] ?? ''));
+            $value = trim((string) ($attribute['value_name'] ?? $attribute['value_id'] ?? ''));
+            if ($value !== '') {
+                $parts[] = $name !== '' ? $name . ': ' . $value : $value;
+            }
+        }
+
+        return implode(' · ', $parts);
+    }
+
 }
