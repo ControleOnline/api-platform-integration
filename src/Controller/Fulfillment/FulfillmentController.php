@@ -28,6 +28,7 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
  *   logistics: {pickup_date, pickup_window, destination_center, origin, transport: marketplace_pickup|own_delivery, volumes}
  *   invoice (transfer NF-e): {number, series, key, protocol, issued_at, xml_file_id, pdf_file_id, entry_authorization, entry_authorization_file_id}
  * - POST  .../fulfillment/shipments/{id}/term {courier?: {name, cpf, plate}}      courier pickup term (contract model), new version;
+ * - GET   .../fulfillment/shipments/{id}/term                                last term (HTML) to print again;
  * - POST  .../fulfillment/shipments/{id}/term/signed {file_id}               signed term (photo/PDF) attached to the shipment;
  * - GET   .../fulfillment/scan?code=FULL-<id>-<n>-<total>                        box label scanned: shipment, "n de total" and NF-e;
  * - GET   .../fulfillment/suggestions?marketplace=mercadolivre&limit=&offset=   replenishment suggestion on our products;
@@ -115,6 +116,13 @@ class FulfillmentController extends AbstractController
         return $this->run($request, $payload, fn (People $c): array => $this->terms->generate($c, $id, $payload, $this->actor()), Response::HTTP_CREATED);
     }
 
+    #[Route('/marketplace/integrations/fulfillment/shipments/{id}/term', name: 'marketplace_integrations_fulfillment_shipment_term_show', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function termShow(int $id, Request $request): JsonResponse
+    {
+        return $this->run($request, [], fn (People $c): array => $this->terms->show($c, $id));
+    }
+
     #[Route('/marketplace/integrations/fulfillment/shipments/{id}/term/signed', name: 'marketplace_integrations_fulfillment_shipment_term_signed', methods: ['POST'], requirements: ['id' => '\d+'])]
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function termSigned(int $id, Request $request): JsonResponse
@@ -189,7 +197,7 @@ class FulfillmentController extends AbstractController
         }
         $error = $result['error'] ?? '';
         $status = match (true) {
-            $error === 'shipment_not_found' => Response::HTTP_NOT_FOUND,
+            $error === 'shipment_not_found', $error === 'term_not_generated' => Response::HTTP_NOT_FOUND,
             $error === 'mercadolivre_not_connected' => Response::HTTP_CONFLICT,
             in_array($error, self::BAD_REQUEST, true) => Response::HTTP_BAD_REQUEST,
             default => Response::HTTP_BAD_GATEWAY,

@@ -126,6 +126,23 @@ class FulfillmentTermService
         return ['success' => true, 'term' => $term, 'pdf_path' => '/contracts/' . $contract->getId() . '/pdf-file', 'html' => $html];
     }
 
+    /** Last generated term (HTML of the contract file) to show and print again without a new version. */
+    public function show(People $company, int $id): array
+    {
+        $detail = $this->shipments->detail($company, $id);
+        if (empty($detail['success'])) {
+            return $detail;
+        }
+        $term = $detail['shipment']['term'] ?? null;
+        $contract = !empty($term['contract_id']) ? $this->entityManager->getRepository(Contract::class)->find((int) $term['contract_id']) : null;
+        $file = $contract instanceof Contract ? $contract->getContractFile() : null;
+        if (!$file instanceof File || (int) $contract->getProvider()?->getId() !== (int) $company->getId()) {
+            return ['success' => false, 'error' => 'term_not_generated', 'message' => 'Nenhum termo gerado para este envio.'];
+        }
+
+        return ['success' => true, 'term' => $term, 'pdf_path' => '/contracts/' . $contract->getId() . '/pdf-file', 'html' => $file->getContent(true)];
+    }
+
     /** Signed term (photo or PDF already uploaded as a company file) attached to the shipment. */
     public function attachSigned(People $company, int $id, mixed $fileId): array
     {
