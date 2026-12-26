@@ -114,6 +114,45 @@ final class MercadoLivrePricingAutomationApi
         return ['success' => true, 'item_id' => $itemId, 'changed' => true, 'method' => $method, 'before' => $beforeSummary, 'after' => $afterSummary];
     }
 
+    /**
+     * Removes the listing automation (DELETE /pricing-automation/items/{id}/automation). PAUSED is a state Mercado
+     * Livre sets on its own (promotion, competitors, inactive item), so removing is the only manual stop action.
+     * A listing without automation is answered as unchanged and nothing is sent.
+     */
+    public function remove(People $provider, string $itemId): array
+    {
+        $itemId = trim($itemId);
+        if (!self::validItemId($itemId)) {
+            return self::invalid('invalid_item_id', 'item_id deve ser um id de anúncio, por exemplo MLB1234567890.');
+        }
+
+        $before = $this->fetchAutomation($provider, $itemId);
+        if ($before['error'] !== null) {
+            return ['item_id' => $itemId] + $before['error'];
+        }
+        $request = ['action' => 'delete'];
+        $beforeSummary = self::summary($before['data']);
+        if ($beforeSummary === null) {
+            $this->log('unchanged', $provider, $itemId, null, $request, null);
+
+            return ['success' => true, 'item_id' => $itemId, 'changed' => false, 'before' => null, 'after' => null];
+        }
+
+        $result = $this->client->sendPricingAutomation('DELETE', $itemId, '/automation', null, $provider);
+        if ($result['status'] < 200 || $result['status'] >= 300) {
+            $this->log('failed', $provider, $itemId, $beforeSummary, $request, null, $result['status']);
+
+            return ['item_id' => $itemId, 'before' => $beforeSummary]
+                + MercadoLivreListingService::sanitizeError($result['status'], $result['body'], 'delete_pricing_automation');
+        }
+
+        $after = $this->fetchAutomation($provider, $itemId);
+        $afterSummary = $after['error'] === null ? self::summary($after['data']) : null;
+        $this->log('removed', $provider, $itemId, $beforeSummary, $request, $afterSummary);
+
+        return ['success' => true, 'item_id' => $itemId, 'changed' => true, 'method' => 'DELETE', 'before' => $beforeSummary, 'after' => $afterSummary];
+    }
+
     public static function validItemId(string $itemId): bool
     {
         return preg_match(self::ITEM_ID_PATTERN, $itemId) === 1;
