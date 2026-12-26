@@ -30,4 +30,29 @@ class MercadoLivreOrderStatusTest extends TestCase
         yield 'payment pending' => ['payment_required', [], S::WAITING_PAYMENT];
         yield 'paid no shipment' => ['paid', [], S::PAID];
     }
+
+    /** A paid sale is a closed sale; not delivered waits (#349). */
+    public function testPaidSaleIsClosed(): void
+    {
+        self::assertSame('closed', S::PAID[0]);
+        self::assertSame('closed', S::READY_TO_SHIP[0]);
+        self::assertSame('closed', S::SHIPPED[0]);
+        self::assertSame('closed', S::DELIVERED[0]);
+        self::assertSame('pending', S::NOT_DELIVERED[0]);
+        self::assertSame('pending', S::WAITING_PAYMENT[0]);
+        self::assertSame('canceled', S::CANCELED[0]);
+        self::assertSame('canceled', S::RETURNED[0]);
+    }
+
+    /** Reconciliation keeps following a paid order until delivery (#349). */
+    public function testInProgressLabelsFollowTheOrderUntilDelivery(): void
+    {
+        foreach ([S::WAITING_PAYMENT, S::PAID, S::READY_TO_SHIP, S::SHIPPED, S::NOT_DELIVERED] as [, $label]) {
+            self::assertContains($label, S::IN_PROGRESS_LABELS);
+        }
+        foreach ([S::DELIVERED, S::CANCELED, S::RETURNED] as [, $label]) {
+            self::assertNotContains($label, S::IN_PROGRESS_LABELS);
+        }
+        self::assertStringContainsString("'ready to ship'", S::inProgressSql());
+    }
 }
