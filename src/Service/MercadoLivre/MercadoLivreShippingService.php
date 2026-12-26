@@ -296,13 +296,15 @@ class MercadoLivreShippingService
         }
         $blockReason = MercadoLivreShipmentSummary::scanBlockReason($shipment, $cancelled);
         if ($blockReason !== null) {
-            return [
+            // The blocked result keeps the shipment details (order, mode, recipient, zip, products), so
+            // "Pacote já enviado" still shows what was scanned (ui-ppc#73).
+            return array_merge($this->describe($orders, $shipment), [
                 'found' => false,
                 'reason' => $blockReason,
                 'order_id' => (int) $orders[0]->getId(),
                 'order_ids' => $this->orderIds($orders),
                 'shipment_status' => (string) ($shipment['status'] ?? ''),
-            ];
+            ]);
         }
 
         return array_merge(['found' => true], $this->describe($orders, $shipment));
@@ -464,10 +466,20 @@ class MercadoLivreShippingService
             'mode' => MercadoLivreShipmentSummary::modeLabel($shipment),
             'logistic_type' => (string) ($shipment['logistic_type'] ?? ''),
             'handling_limit' => $shipment['handling_limit'] ?? null,
+            'receiver_name' => $shipment['receiver_name'] ?? $this->clientName($first),
+            'zip_code' => $shipment['zip_code'] ?? null,
             'printed' => $this->isPrinted($shipment),
             'packed' => $packed || !empty($shipment['packed_at']),
             'packed_at' => $shipment['packed_at'] ?? null,
             'products' => $products,
         ];
+    }
+
+    /** Buyer name of the order: the recipient while the shipment summary has none stored yet. */
+    private function clientName(Order $order): ?string
+    {
+        $name = trim((string) ($order->getClient()?->getName() ?? ''));
+
+        return $name !== '' ? $name : null;
     }
 }

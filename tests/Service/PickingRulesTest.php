@@ -134,4 +134,28 @@ class PickingRulesTest extends TestCase
         self::assertFalse(PickingRules::isFullProduct('', ''));
         self::assertFalse(PickingRules::isFullProduct('  ', '  '));
     }
+
+    public function testStockSummaryKeepsFullApartAndSortsWarehousesByStock(): void
+    {
+        $isFull = static fn (string $type, string $name): bool => $type === 'fulfillment';
+        $summary = PickingRules::stockSummary([
+            ['inventory_id' => 3, 'name' => 'Galpão B', 'type' => 'stock', 'available' => '2'],
+            ['inventory_id' => 1, 'name' => 'Galpão A', 'type' => 'stock', 'available' => '10.5'],
+            ['inventory_id' => 9, 'name' => 'Full', 'type' => 'fulfillment', 'available' => '7'],
+        ], $isFull);
+
+        self::assertSame([
+            ['id' => 1, 'name' => 'Galpão A', 'available' => 10.5],
+            ['id' => 3, 'name' => 'Galpão B', 'available' => 2.0],
+        ], $summary['warehouses']);
+        self::assertSame(12.5, $summary['own']);
+        self::assertSame(7.0, $summary['full']);
+    }
+
+    public function testStockSummaryWithoutFullInventoryReportsNullFull(): void
+    {
+        $summary = PickingRules::stockSummary([], static fn (): bool => false);
+
+        self::assertSame(['warehouses' => [], 'own' => 0.0, 'full' => null], $summary);
+    }
 }

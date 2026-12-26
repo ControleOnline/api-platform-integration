@@ -1,20 +1,47 @@
 {
-  "version": "1.0.106",
+  "version": "1.0.107",
   "rc": 1,
-  "branch": "rc/1.0.106-rc.1",
-  "baseMaster": "38d9dee86e11f882ad0f0951f1215536308321f8",
-  "baseStaging": "0b129d959fcd1b6bd569331264d82be0d6eb0d37",
-  "baseTag": "v1.0.105",
+  "branch": "rc/1.0.107-rc.1",
+  "baseMaster": "6d6e31ee6f8b240dd9554396f8c8a068e6335bfc",
+  "baseStaging": "b3b4dacb59e417cb1b2590050ead6053cd387d4f",
+  "baseTag": "v1.0.106",
   "tasks": [
-    500
+    116
   ],
-  "taskRepository": "ControleOnline/api-platform-integration",
+  "taskRepository": "ControleOnline/ui-ppc",
+  "coveredIssues": [
+    "ui-ppc#115",
+    "ui-ppc#73",
+    "api-platform-integration#516 (ui-common#294)",
+    "api-platform-integration#518 (ui-common#290)",
+    "api-platform-integration#520 (ui-common#289)"
+  ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "57b7698698d29e30d1b8f070662597886642b1ac"
+    "ControleOnline/api-platform-integration": "2bea16dcdbcbe8c129459dea9dc2aee065be41bb"
   },
-  "preserves": "v1.0.105 (master = staging rc/1.0.105-rc.1)",
+  "sources": {
+    "task-116": "dd495feed175c24717508c7b78bb1389aab950cc"
+  },
+  "picked": [
+    "3e042c5 (ui-ppc#115)",
+    "81534bd (ui-ppc#73)",
+    "f9147c9 (#116)",
+    "5081594 (ui-ppc#116)",
+    "0a9114d (#516)",
+    "ca2129a (#518)",
+    "503ff46 (#520)",
+    "9723225 (#116)",
+    "dd495fe (#116)"
+  ],
+  "excluded": {
+    "cac7b23": "#147 refactor; integration#147 is agent:qa:rejected; #116 commits apply without it",
+    "ff6e75d/75635b2/844c22f/4dc4574": "ui-products#76/#77/#78 (#511/#514) not homologation-ready",
+    "16796f3": "#522 = ui-ppc#70, ships with its own RC",
+    "da21d0f": "chore references only"
+  },
+  "preserves": "v1.0.106 (master = staging rc/1.0.106-rc.1)",
   "validation": {
-    "rc1": "Sobre o master v1.0.105 + cherry-pick -x apenas da task-500 (PR #501): comando mercadolivre:orders:backfill-inventory (depósito das vendas ML anteriores à carga do estoque, sem mexer em saldo, com --dry-run/--revert). lint-and-unit verde."
+    "rc1": "origin/staging (== master v1.0.106 tree) + cherry-pick -x of the ui-ppc#116 package commits only. php -l ok on every touched file; MarketplacePickingService 445 lines. QA (8081477761), Security (8081693869) and Design/UX (8081982872) accepted on dev."
   }
 }
