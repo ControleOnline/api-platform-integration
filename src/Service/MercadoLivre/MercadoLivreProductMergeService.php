@@ -200,7 +200,7 @@ class MercadoLivreProductMergeService
         $stock = $this->countBy('SELECT product_id AS id, COUNT(*) AS n FROM product_inventory WHERE product_id IN (?) GROUP BY product_id', $ids);
         $people = $this->countBy('SELECT product_id AS id, COUNT(*) AS n FROM product_people WHERE product_id IN (?) GROUP BY product_id', $ids);
         $openOrders = $this->countBy("SELECT op.product_id AS id, COUNT(DISTINCT op.order_id) AS n FROM order_product op JOIN orders o ON o.id = op.order_id JOIN status s ON s.id = o.status_id
-                                       WHERE op.product_id IN (?) AND s.real_status IN ('open', 'pending') GROUP BY op.product_id", $ids);
+                                       WHERE op.product_id IN (?) AND (s.real_status IN ('open', 'pending') OR s.status IN (" . MercadoLivreOrderStatus::inProgressSql() . ")) GROUP BY op.product_id", $ids);
         $inventories = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             foreach ($this->connection()->fetchAllAssociative('SELECT product_id, inventory_id, available FROM product_inventory WHERE product_id IN (?)', [$chunk], [ArrayParameterType::INTEGER]) as $row) {

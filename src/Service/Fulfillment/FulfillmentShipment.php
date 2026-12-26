@@ -20,6 +20,14 @@ final class FulfillmentShipment
     public const INFO_KEY = 'Fulfillment';
     public const MAX_ITEMS = 200;
     public const MAX_QUANTITY = 1000000;
+    public const MAX_VOLUMES = 500;
+    public const VOLUME_PREFIX = 'FULL';
+
+    /** How the boxes reach the marketplace warehouse (api-platform-integration#534). */
+    public const TRANSPORTS = [
+        'marketplace_pickup' => 'Coleta do marketplace',
+        'own_delivery' => 'Envio próprio até o centro',
+    ];
 
     public const BUCKET_IN_PROGRESS = 'in_progress';
     public const BUCKET_PROCESSED = 'processed';
@@ -36,6 +44,7 @@ final class FulfillmentShipment
     public const STAGES = [
         'created' => ['Criado', 'open', self::BUCKET_IN_PROGRESS],
         'preparing' => ['Em preparação', 'pending', self::BUCKET_IN_PROGRESS],
+        'awaiting_pickup' => ['Aguardando coleta', 'pending', self::BUCKET_IN_PROGRESS],
         'in_transit' => ['Em trânsito', 'pending', self::BUCKET_IN_PROGRESS],
         'awaiting_receipt' => ['Aguardando recebimento', 'pending', self::BUCKET_IN_PROGRESS],
         'received' => ['Recebido', 'closed', self::BUCKET_PROCESSED],
@@ -44,8 +53,9 @@ final class FulfillmentShipment
     ];
 
     private const FLOW = [
-        'created' => ['preparing', 'in_transit', 'awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
-        'preparing' => ['in_transit', 'awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
+        'created' => ['preparing', 'awaiting_pickup', 'in_transit', 'awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
+        'preparing' => ['awaiting_pickup', 'in_transit', 'awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
+        'awaiting_pickup' => ['in_transit', 'awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
         'in_transit' => ['awaiting_receipt', 'received', 'received_with_divergence', 'canceled'],
         'awaiting_receipt' => ['received', 'received_with_divergence', 'canceled'],
         'received' => [],
@@ -213,6 +223,168 @@ final class FulfillmentShipment
         usort($out, static fn (array $a, array $b): int => strcmp($b['date'], $a['date']) ?: strcmp($a['key'], $b['key']));
 
         return $out;
+    }
+
+    /**
+     * Logistics of the shipment (api-platform-integration#534): pickup date and window, destination center, transport
+     * and number of boxes. Only the keys present are validated and returned; an empty value clears the key.
+     *
+     * @return array{ok: true, logistics: array<string, mixed>}|array{ok: false, error: string, message: string}
+     */
+    public static function normalizeLogistics(mixed $raw): array
+    {
+        if (!is_array($raw) || array_is_list($raw) && $raw !== []) {
+            return self::fail('invalid_logistics', 'logistics deve ser um objeto.');
+        }
+        $out = [];
+        foreach ($raw as $key => $value) {
+            $empty = $value === null || (is_string($value) && trim($value) === '');
+            switch ($key) {
+                case 'pickup_date':
+                    if (!$empty && !self::isDate($value)) {
+                        return self::fail('invalid_logistics', 'Data da coleta deve ser AAAA-MM-DD.');
+                    }
+                    $out[$key] = $empty ? null : $value;
+                    break;
+                case 'pickup_window':
+                case 'destination_center':
+                case 'origin':
+                    $out[$key] = $empty ? null : mb_substr(trim((string) (is_scalar($value) ? $value : '')), 0, 120);
+                    break;
+                case 'transport':
+                    if (!$empty && !isset(self::TRANSPORTS[$value])) {
+                        return self::fail('invalid_logistics', 'Transporte deve ser marketplace_pickup ou own_delivery.');
+                    }
+                    $out[$key] = $empty ? null : $value;
+                    break;
+                case 'volumes':
+                    $volumes = self::positiveInt($value);
+                    if (!$empty && ($volumes === null || $volumes > self::MAX_VOLUMES)) {
+                        return self::fail('invalid_logistics', 'Volumes deve ser um inteiro de 1 a ' . self::MAX_VOLUMES . '.');
+                    }
+                    $out[$key] = $empty ? null : $volumes;
+                    break;
+                default:
+                    return self::fail('invalid_logistics', 'Campo de logística desconhecido: ' . $key . '.');
+            }
+        }
+
+        return ['ok' => true, 'logistics' => $out];
+    }
+
+    /**
+     * Transfer NF-e linked to the shipment: number, series, access key (44 digits with a valid check digit), protocol,
+     * issue date, XML/PDF files and the marketplace entry authorization. The ERP links the note; it does not issue it here.
+     *
+     * @return array{ok: true, invoice: array<string, mixed>}|array{ok: false, error: string, message: string}
+     */
+    public static function normalizeInvoice(mixed $raw): array
+    {
+        if (!is_array($raw) || array_is_list($raw) && $raw !== []) {
+            return self::fail('invalid_invoice', 'invoice deve ser um objeto.');
+        }
+        $out = [];
+        foreach ($raw as $key => $value) {
+            $empty = $value === null || (is_string($value) && trim($value) === '');
+            $text = is_scalar($value) ? preg_replace('/\s+/', '', (string) $value) : '';
+            switch ($key) {
+                case 'number':
+                case 'series':
+                    if (!$empty && preg_match('/^\d{1,9}$/', $text) !== 1) {
+                        return self::fail('invalid_invoice', 'Número e série da NF-e são só dígitos.');
+                    }
+                    $out[$key] = $empty ? null : (ltrim($text, '0') ?: '0');
+                    break;
+                case 'key':
+                    if (!$empty && !self::validAccessKey($text)) {
+                        return self::fail('invalid_invoice', 'Chave da NF-e inválida (44 dígitos com dígito verificador).');
+                    }
+                    $out[$key] = $empty ? null : $text;
+                    break;
+                case 'protocol':
+                    if (!$empty && preg_match('/^\d{6,20}$/', $text) !== 1) {
+                        return self::fail('invalid_invoice', 'Protocolo da NF-e são de 6 a 20 dígitos.');
+                    }
+                    $out[$key] = $empty ? null : $text;
+                    break;
+                case 'issued_at':
+                    if (!$empty && !self::isDate($value)) {
+                        return self::fail('invalid_invoice', 'Data de emissão deve ser AAAA-MM-DD.');
+                    }
+                    $out[$key] = $empty ? null : $value;
+                    break;
+                case 'xml_file_id':
+                case 'pdf_file_id':
+                case 'entry_authorization_file_id':
+                    $id = self::positiveInt($value);
+                    if (!$empty && $id === null) {
+                        return self::fail('invalid_invoice', $key . ' deve ser o id de um arquivo.');
+                    }
+                    $out[$key] = $empty ? null : $id;
+                    break;
+                case 'entry_authorization':
+                    $out[$key] = $empty ? null : mb_substr(trim((string) (is_scalar($value) ? $value : '')), 0, 60);
+                    break;
+                default:
+                    return self::fail('invalid_invoice', 'Campo da NF-e desconhecido: ' . $key . '.');
+            }
+        }
+
+        return ['ok' => true, 'invoice' => $out];
+    }
+
+    /** NF-e access key: 44 digits, the last one is the mod-11 check digit (weights 2..9 from the right). */
+    public static function validAccessKey(string $key): bool
+    {
+        if (preg_match('/^\d{44}$/', $key) !== 1) {
+            return false;
+        }
+        $sum = 0;
+        $weight = 2;
+        for ($i = 42; $i >= 0; $i--) {
+            $sum += (int) $key[$i] * $weight;
+            $weight = $weight === 9 ? 2 : $weight + 1;
+        }
+        $dv = 11 - ($sum % 11);
+
+        return ($dv >= 10 ? 0 : $dv) === (int) $key[43];
+    }
+
+    /**
+     * Scannable box labels of a shipment: FULL-<shipment>-<n>-<total>, shown as "n de total".
+     *
+     * @return list<array{number: int, total: int, code: string, label: string}>
+     */
+    public static function volumeLabels(int $shipmentId, ?int $volumes): array
+    {
+        $total = $volumes !== null && $volumes > 0 ? min($volumes, self::MAX_VOLUMES) : 0;
+        $out = [];
+        for ($n = 1; $n <= $total; $n++) {
+            $out[] = ['number' => $n, 'total' => $total, 'code' => self::VOLUME_PREFIX . '-' . $shipmentId . '-' . $n . '-' . $total, 'label' => $n . ' de ' . $total];
+        }
+
+        return $out;
+    }
+
+    /** @return array{shipment_id: int, number: int, total: int}|null code of a box label (case and spaces ignored) */
+    public static function parseVolumeCode(mixed $code): ?array
+    {
+        $code = is_string($code) ? strtoupper(preg_replace('/\s+/', '', $code) ?? '') : '';
+        if (preg_match('/^' . self::VOLUME_PREFIX . '-([1-9]\d{0,9})-([1-9]\d{0,3})-([1-9]\d{0,3})$/', $code, $m) !== 1) {
+            return null;
+        }
+        [$id, $n, $total] = [(int) $m[1], (int) $m[2], (int) $m[3]];
+
+        return $n <= $total && $total <= self::MAX_VOLUMES ? ['shipment_id' => $id, 'number' => $n, 'total' => $total] : null;
+    }
+
+    private static function isDate(mixed $v): bool
+    {
+        if (!is_string($v) || preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) !== 1) {
+            return false;
+        }
+
+        return checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
     }
 
     private static function positiveInt(mixed $v): ?int
