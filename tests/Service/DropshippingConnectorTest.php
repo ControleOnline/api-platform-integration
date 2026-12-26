@@ -130,4 +130,28 @@ class DropshippingConnectorTest extends TestCase
         self::assertNull(DropshippingRouting::source([]));
         self::assertNull(DropshippingRouting::source([['inventory_id' => 9, 'type' => 'dropshipping', 'supplier_id' => null]]));
     }
+
+    /**
+     * Preset for the only public spec found among the candidates (DSLite, used by Hayamax; documenter.getpostman.com/view/5316990/RWaRNkaA):
+     * "Token" header without scheme, stock at /CrossDocking/PrecoEstoque/{fornecedorid}, field names from its sample response.
+     */
+    public function testDsliteStyleMappingNeedsNoCodeOnlyConfig(): void
+    {
+        $transport = $this->transport([['status' => 200, 'body' => ['fornecedorid' => 3, 'produtos' => [
+            ['produtoid' => '555', 'estoque' => 12, 'preco_dropshipping' => '19.9'],
+            ['produtoid' => '556', 'estoque' => 0, 'preco_dropshipping' => '5'],
+        ]]]]]);
+        $connector = new GenericRestSupplierConnector(
+            new SupplierConfig('dslite', 'https://api.dslite.com.br/v1', 'tok', 'Token', '', [
+                'stock' => ['path' => '/CrossDocking/PrecoEstoque/3', 'list' => 'produtos', 'sku' => 'produtoid', 'quantity' => 'estoque', 'cost' => 'preco_dropshipping'],
+            ]),
+            $transport
+        );
+        $stock = $connector->fetchStock();
+
+        self::assertSame(12.0, $stock['555']->quantity);
+        self::assertSame(19.9, $stock['555']->cost);
+        self::assertSame('tok', $transport->calls[0]['headers']['Token']);
+        self::assertSame('https://api.dslite.com.br/v1/CrossDocking/PrecoEstoque/3', $transport->calls[0]['url']);
+    }
 }
