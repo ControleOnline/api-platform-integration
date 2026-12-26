@@ -2,21 +2,21 @@
   "version": "1.0.112",
   "rc": 1,
   "branch": "rc/1.0.112-rc.1",
-  "baseMaster": "392cdcae2565efb8a48fac8be56392aa585da098",
-  "baseStaging": "a617e2f3b0b2d2be4e05b7e6107cb0f6f05d9090",
+  "baseMaster": "69cce946e1a3c2953329c190b4ab5e01071083e2",
+  "baseStaging": "21d52e869a51f151ac95d47ec756d27e2f6c9549",
   "tasks": [
-    533
+    147
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "f094f212cd0cadc5368bfabd1e686daf60ace8ef"
+    "ControleOnline/api-platform-integration": "5f1b492e5d727045256b7c830bc85ab50e915ff0"
   },
   "composition": {
-    "task-533": [
-      "f094f21"
+    "task-147": [
+      "cac7b23 (correção da recusa do QA: teste no CI e MercadoLivreOrderShipmentStore)"
     ]
   },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 5 Jagun\u00e7os/ML); agents-brain-community#649",
+  "policy": "agents-brain-community#649 / ordem Luiz 26/12 18:22 (bloco 2 Jagunços/ML)",
   "force_deploy": true
 }
