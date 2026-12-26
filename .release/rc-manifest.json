@@ -1,38 +1,29 @@
 {
-  "version": "1.0.108",
+  "version": "1.0.109",
   "rc": 1,
-  "branch": "rc/1.0.108-rc.1",
+  "branch": "rc/1.0.109-rc.1",
   "baseMaster": "6d6e31ee6f8b240dd9554396f8c8a068e6335bfc",
-  "baseStaging": "c239ea7cf345626e1f3f95b82f30ec20d56bd891",
-  "baseTag": "v1.0.107-rc.1",
+  "baseTag": "v1.0.106",
+  "baseStaging": "07ab2ffa8247d86146d77bf17afd6b1ad32bb2ff",
   "tasks": [
-    522
+    529
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
-  "coveredIssues": [
-    "ui-ppc#70"
+  "relatedTasks": [
+    "ControleOnline/app-community#2191"
   ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "cb39d0ebfab45ed78d54dd5b65251ba47bb9911f"
+    "ControleOnline/api-platform-integration": "659ef9eabe2fd05c6b8186d45a052f0d99c21f2d"
   },
   "sources": {
-    "task-522": "16796f35"
-  },
-  "picked": [
-    "16796f35 (#522, ui-ppc#70)"
-  ],
-  "excluded": {
-    "cac7b23": "#147 refactor; integration#147 is agent:qa:rejected; #116 commits apply without it",
-    "ff6e75d/75635b2/844c22f/4dc4574": "ui-products#76/#77/#78 (#511/#514) not homologation-ready",
-    "16796f3": "#522 = ui-ppc#70, ships with its own RC",
-    "da21d0f": "chore references only"
-  },
-  "preserves": "v1.0.106 (master = staging rc/1.0.106-rc.1)",
-  "validation": {
-    "rc1": "Base = staging (rc/1.0.107-rc.1) + cherry-pick -x 16796f35 (migration Version20261225910000, pt-BR display/form texts, PR #523). Clean pick."
+    "pr-530": "88b6272b"
   },
   "preservedTasks": [
+    522,
     116
-  ]
+  ],
+  "validation": {
+    "rc1": "Staging (rc/1.0.108-rc.1) + cherry-pick -x of 593a1801 (PR #530, app-community#2191): migration Version20261226070000 fixes pt-BR notifications texts out of Title Case. File blob-identical to origin/dev. force_deploy: not used."
+  }
 }
