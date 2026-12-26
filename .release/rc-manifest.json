@@ -1,38 +1,26 @@
 {
-  "version": "1.0.107",
+  "version": "1.0.108",
   "rc": 1,
-  "branch": "rc/1.0.107-rc.1",
+  "branch": "rc/1.0.108-rc.1",
   "baseMaster": "6d6e31ee6f8b240dd9554396f8c8a068e6335bfc",
-  "baseStaging": "b3b4dacb59e417cb1b2590050ead6053cd387d4f",
-  "baseTag": "v1.0.106",
+  "baseStaging": "c239ea7cf345626e1f3f95b82f30ec20d56bd891",
+  "baseTag": "v1.0.107-rc.1",
   "tasks": [
-    116
+    522
   ],
-  "taskRepository": "ControleOnline/ui-ppc",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "coveredIssues": [
-    "ui-ppc#115",
-    "ui-ppc#73",
-    "api-platform-integration#516 (ui-common#294)",
-    "api-platform-integration#518 (ui-common#290)",
-    "api-platform-integration#520 (ui-common#289)"
+    "ui-ppc#70"
   ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "2bea16dcdbcbe8c129459dea9dc2aee065be41bb"
+    "ControleOnline/api-platform-integration": "cb39d0ebfab45ed78d54dd5b65251ba47bb9911f"
   },
   "sources": {
-    "task-116": "dd495feed175c24717508c7b78bb1389aab950cc"
+    "task-522": "16796f35"
   },
   "picked": [
-    "3e042c5 (ui-ppc#115)",
-    "81534bd (ui-ppc#73)",
-    "f9147c9 (#116)",
-    "5081594 (ui-ppc#116)",
-    "0a9114d (#516)",
-    "ca2129a (#518)",
-    "503ff46 (#520)",
-    "9723225 (#116)",
-    "dd495fe (#116)"
+    "16796f35 (#522, ui-ppc#70)"
   ],
   "excluded": {
     "cac7b23": "#147 refactor; integration#147 is agent:qa:rejected; #116 commits apply without it",
@@ -42,6 +30,9 @@
   },
   "preserves": "v1.0.106 (master = staging rc/1.0.106-rc.1)",
   "validation": {
-    "rc1": "origin/staging (== master v1.0.106 tree) + cherry-pick -x of the ui-ppc#116 package commits only. php -l ok on every touched file; MarketplacePickingService 445 lines. QA (8081477761), Security (8081693869) and Design/UX (8081982872) accepted on dev."
-  }
+    "rc1": "Base = staging (rc/1.0.107-rc.1) + cherry-pick -x 16796f35 (migration Version20261225910000, pt-BR display/form texts, PR #523). Clean pick."
+  },
+  "preservedTasks": [
+    116
+  ]
 }
