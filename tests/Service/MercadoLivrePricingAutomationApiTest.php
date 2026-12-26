@@ -158,4 +158,58 @@ final class MercadoLivrePricingAutomationApiTest extends TestCase
         self::assertSame('no_rule_available', $this->api->setRange($this->provider, 'MLB1', 50.0)['error']);
         self::assertCount(2, $calls);
     }
+
+    public function testRemoveDeletesExistingAutomationAndReportsBeforeAfter(): void
+    {
+        $calls = [];
+        $this->script([
+            ['status' => 200, 'body' => ['item_rule' => ['rule_id' => 'INT'], 'min_price' => 100, 'max_price' => 200, 'status' => 'ACTIVE']],
+            ['status' => 200, 'body' => []],
+            ['status' => 404, 'body' => []],
+        ], $calls);
+
+        $result = $this->api->remove($this->provider, 'MLB1');
+
+        self::assertTrue($result['success']);
+        self::assertTrue($result['changed']);
+        self::assertSame('DELETE', $result['method']);
+        self::assertSame(100.0, $result['before']['min_price']);
+        self::assertNull($result['after']);
+        self::assertSame(['DELETE', '/automation', null], $calls[1]);
+    }
+
+    public function testRemoveWithoutAutomationSendsNothing(): void
+    {
+        $calls = [];
+        $this->script([['status' => 404, 'body' => []]], $calls);
+
+        $result = $this->api->remove($this->provider, 'MLB1');
+
+        self::assertTrue($result['success']);
+        self::assertFalse($result['changed']);
+        self::assertCount(1, $calls);
+    }
+
+    public function testRemoveInvalidItemIdNeverCallsMercadoLivre(): void
+    {
+        $this->client->expects(self::never())->method('sendPricingAutomation');
+
+        self::assertSame('invalid_item_id', $this->api->remove($this->provider, 'MLB1/../x')['error']);
+    }
+
+    public function testRemoveErrorIsSanitizedAndReportsBefore(): void
+    {
+        $calls = [];
+        $this->script([
+            ['status' => 200, 'body' => ['item_rule' => ['rule_id' => 'INT'], 'min_price' => 100, 'max_price' => 200]],
+            ['status' => 403, 'body' => ['message' => 'forbidden', 'error' => 'forbidden', 'access_token' => 'SECRET']],
+        ], $calls);
+
+        $result = $this->api->remove($this->provider, 'MLB1');
+
+        self::assertFalse($result['success']);
+        self::assertSame(403, $result['http_status']);
+        self::assertSame(100.0, $result['before']['min_price']);
+        self::assertStringNotContainsString('SECRET', json_encode($result));
+    }
 }

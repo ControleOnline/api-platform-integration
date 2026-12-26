@@ -1,29 +1,22 @@
 {
-  "version": "1.0.109",
+  "version": "1.0.112",
   "rc": 1,
-  "branch": "rc/1.0.109-rc.1",
-  "baseMaster": "6d6e31ee6f8b240dd9554396f8c8a068e6335bfc",
-  "baseTag": "v1.0.106",
-  "baseStaging": "07ab2ffa8247d86146d77bf17afd6b1ad32bb2ff",
+  "branch": "rc/1.0.112-rc.1",
+  "baseMaster": "392cdcae2565efb8a48fac8be56392aa585da098",
+  "baseStaging": "a617e2f3b0b2d2be4e05b7e6107cb0f6f05d9090",
   "tasks": [
-    529
+    533
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
-  "relatedTasks": [
-    "ControleOnline/app-community#2191"
-  ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "659ef9eabe2fd05c6b8186d45a052f0d99c21f2d"
+    "ControleOnline/api-platform-integration": "f094f212cd0cadc5368bfabd1e686daf60ace8ef"
   },
-  "sources": {
-    "pr-530": "88b6272b"
+  "composition": {
+    "task-533": [
+      "f094f21"
+    ]
   },
-  "preservedTasks": [
-    522,
-    116
-  ],
-  "validation": {
-    "rc1": "Staging (rc/1.0.108-rc.1) + cherry-pick -x of 593a1801 (PR #530, app-community#2191): migration Version20261226070000 fixes pt-BR notifications texts out of Title Case. File blob-identical to origin/dev. force_deploy: not used."
-  }
+  "policy": "ordem Luiz 26/12 18:22 (bloco 5 Jagun\u00e7os/ML); agents-brain-community#649",
+  "force_deploy": true
 }

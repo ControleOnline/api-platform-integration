@@ -568,6 +568,12 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return $this->pricingAutomationApi()->setRange($provider, $itemId, $minimum, $maximum, $ruleId);
     }
 
+    /** Removes the pricing automation of a listing, logging before/after (#427). */
+    public function mcpRemovePricingAutomation(People $provider, string $itemId): array
+    {
+        return $this->pricingAutomationApi()->remove($provider, $itemId);
+    }
+
     private function pricingAutomationApi(): MercadoLivre\MercadoLivrePricingAutomationApi
     {
         return $this->pricingAutomationApi ??= new MercadoLivre\MercadoLivrePricingAutomationApi($this->mercadoLivreClient, self::$logger);
