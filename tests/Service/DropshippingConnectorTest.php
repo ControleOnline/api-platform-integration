@@ -140,7 +140,7 @@ class DropshippingConnectorTest extends TestCase
         $transport = $this->transport([['status' => 200, 'body' => ['fornecedorid' => 3, 'produtos' => [
             ['produtoid' => '555', 'estoque' => 12, 'preco_dropshipping' => '19.9'],
             ['produtoid' => '556', 'estoque' => 0, 'preco_dropshipping' => '5'],
-        ]]]]]);
+        ]]]]);
         $connector = new GenericRestSupplierConnector(
             new SupplierConfig('dslite', 'https://api.dslite.com.br/v1', 'tok', 'Token', '', [
                 'stock' => ['path' => '/CrossDocking/PrecoEstoque/3', 'list' => 'produtos', 'sku' => 'produtoid', 'quantity' => 'estoque', 'cost' => 'preco_dropshipping'],
