@@ -1,31 +1,28 @@
 {
-  "version": "1.0.114",
+  "version": "1.0.115",
   "rc": 1,
-  "branch": "rc/1.0.114-rc.1",
-  "baseMaster": "69cce946e1a3c2953329c190b4ab5e01071083e2",
+  "branch": "rc/1.0.115-rc.1",
+  "baseMaster": "181a1eec59e44795903ea1f15a9fffc238baf30a",
+  "baseStaging": "21d52e869a51f151ac95d47ec756d27e2f6c9549",
   "tasks": [
-    349,
-    422
+    534,
+    145
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
-  "relatedTasks": [
-    "ControleOnline/api-platform-products#72"
-  ],
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "5b733ddc4c6ff8e02d2f44bc7ac0cfece15b1455"
+    "ControleOnline/api-platform-integration": "cf649cf57da91f4ae6b34653bb45465d5254cd78"
   },
+  "preserves": "master v1.0.114 (bloco 4: #349, #422, products#72) + rc/1.0.113-rc.1 do bloco 2 (#147, cherry-pick -x 3d46b69), para nenhuma versão sobrescrever a outra",
   "composition": {
-    "task-349": [
-      "2b07a8e"
+    "task-534": [
+      "b1643e2"
     ],
-    "task-72": [
-      "8fd4c1e"
-    ],
-    "task-422": [
-      "a47f6a4"
+    "task-145": [
+      "49855c2",
+      "9827637"
     ]
   },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 4 Jagunços/ML); agents-brain-community#649",
+  "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
   "force_deploy": true
 }

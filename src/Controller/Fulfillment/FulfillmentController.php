@@ -5,6 +5,7 @@ namespace ControleOnline\Controller\Fulfillment;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Fulfillment\FulfillmentShipment;
 use ControleOnline\Service\Fulfillment\FulfillmentShipmentService;
+use ControleOnline\Service\Fulfillment\FulfillmentTermService;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\RequestPayloadService;
@@ -23,7 +24,13 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
  * - GET   .../fulfillment/shipments?marketplace=&bucket=in_progress|processed&date_from=&date_to=&limit=&offset=
  * - POST  .../fulfillment/shipments {marketplace, items:[{product_id, quantity, out_inventory_id?}], note?, external_code?}
  * - GET   .../fulfillment/shipments/{id}                                         shipment with the data of the printed documents;
- * - PATCH .../fulfillment/shipments/{id} {stage?, external_code?, note?, received?:[{product_id, quantity}]}
+ * - PATCH .../fulfillment/shipments/{id} {stage?, external_code?, note?, received?:[{product_id, quantity}], logistics?, invoice?}
+ *   logistics: {pickup_date, pickup_window, destination_center, origin, transport: marketplace_pickup|own_delivery, volumes}
+ *   invoice (transfer NF-e): {number, series, key, protocol, issued_at, xml_file_id, pdf_file_id, entry_authorization, entry_authorization_file_id}
+ * - POST  .../fulfillment/shipments/{id}/term {courier?: {name, cpf, plate}}      courier pickup term (contract model), new version;
+ * - GET   .../fulfillment/shipments/{id}/term                                last term (HTML) to print again;
+ * - POST  .../fulfillment/shipments/{id}/term/signed {file_id}               signed term (photo/PDF) attached to the shipment;
+ * - GET   .../fulfillment/scan?code=FULL-<id>-<n>-<total>                        box label scanned: shipment, "n de total" and NF-e;
  * - GET   .../fulfillment/suggestions?marketplace=mercadolivre&limit=&offset=   replenishment suggestion on our products;
  * - GET   .../fulfillment/history?marketplace=mercadolivre&date_from=&date_to=&offset=   receipts Mercado Livre already did.
  */
@@ -32,7 +39,7 @@ class FulfillmentController extends AbstractController
     private const BAD_REQUEST = [
         'invalid_marketplace', 'marketplace_coming_soon', 'items_required', 'too_many_items', 'invalid_item', 'duplicated_item', 'product_not_found',
         'invalid_inventory', 'invalid_stage', 'invalid_transition', 'invalid_received', 'invalid_dates', 'period_too_old', 'period_too_long', 'invalid_date',
-        'seller_not_configured', 'invalid_country',
+        'seller_not_configured', 'invalid_country', 'invalid_logistics', 'invalid_invoice', 'invalid_volume_code', 'volume_outdated', 'invalid_courier', 'term_missing_invoice', 'term_not_generated', 'term_too_many_versions',
     ];
 
     public function __construct(
@@ -42,6 +49,7 @@ class FulfillmentController extends AbstractController
         private readonly RequestPayloadService $requestPayloadService,
         private readonly MercadoLivreService $mercadoLivreService,
         private readonly FulfillmentShipmentService $shipments,
+        private readonly FulfillmentTermService $terms,
     ) {
     }
 
@@ -97,6 +105,40 @@ class FulfillmentController extends AbstractController
         $payload = $this->payload($request);
 
         return $this->run($request, $payload, fn (People $c): array => $this->shipments->update($c, $id, $payload));
+    }
+
+    #[Route('/marketplace/integrations/fulfillment/shipments/{id}/term', name: 'marketplace_integrations_fulfillment_shipment_term', methods: ['POST'], requirements: ['id' => '\d+'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function term(int $id, Request $request): JsonResponse
+    {
+        $payload = $this->payload($request);
+
+        return $this->run($request, $payload, fn (People $c): array => $this->terms->generate($c, $id, $payload, $this->actor()), Response::HTTP_CREATED);
+    }
+
+    #[Route('/marketplace/integrations/fulfillment/shipments/{id}/term', name: 'marketplace_integrations_fulfillment_shipment_term_show', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function termShow(int $id, Request $request): JsonResponse
+    {
+        return $this->run($request, [], fn (People $c): array => $this->terms->show($c, $id));
+    }
+
+    #[Route('/marketplace/integrations/fulfillment/shipments/{id}/term/signed', name: 'marketplace_integrations_fulfillment_shipment_term_signed', methods: ['POST'], requirements: ['id' => '\d+'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function termSigned(int $id, Request $request): JsonResponse
+    {
+        $payload = $this->payload($request);
+
+        return $this->run($request, $payload, fn (People $c): array => $this->terms->attachSigned($c, $id, $payload['file_id'] ?? null));
+    }
+
+    #[Route('/marketplace/integrations/fulfillment/scan', name: 'marketplace_integrations_fulfillment_scan', methods: ['GET'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function scan(Request $request): JsonResponse
+    {
+        $code = $request->query->get('code');
+
+        return $this->run($request, [], fn (People $c): array => $this->shipments->scan($c, $code));
     }
 
     #[Route('/marketplace/integrations/fulfillment/suggestions', name: 'marketplace_integrations_fulfillment_suggestions', methods: ['GET'])]
@@ -155,7 +197,7 @@ class FulfillmentController extends AbstractController
         }
         $error = $result['error'] ?? '';
         $status = match (true) {
-            $error === 'shipment_not_found' => Response::HTTP_NOT_FOUND,
+            $error === 'shipment_not_found', $error === 'term_not_generated' => Response::HTTP_NOT_FOUND,
             $error === 'mercadolivre_not_connected' => Response::HTTP_CONFLICT,
             in_array($error, self::BAD_REQUEST, true) => Response::HTTP_BAD_REQUEST,
             default => Response::HTTP_BAD_GATEWAY,
