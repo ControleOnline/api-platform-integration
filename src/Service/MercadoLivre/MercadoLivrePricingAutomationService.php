@@ -64,12 +64,94 @@ class MercadoLivrePricingAutomationService
                     $this->snapshotPrices = [$itemId => (float) $range['floor_price']];
                 }
             }
+            // Competition/catalog policy (api-platform-products#72): may move the minimum, never below the ERP minimum
+            // while the cost is only an estimate. The floor of pushProduct still applies afterwards.
+            $policy = $this->policyDecision($company, $productId, $range['minimum']);
+            if ($policy !== null && ($policy['action'] ?? '') === 'set_minimum' && ($policy['mode'] ?? '') === 'apply') {
+                $range['minimum'] = (float) $policy['new_minimum'];
+                $range['maximum'] = max($range['maximum'], $range['minimum']);
+            }
             $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $range['floor'], $dryRun, $range['floor_price']);
+            if ($policy !== null) {
+                $result['policy'] = $policy;
+                if (!$dryRun) {
+                    $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_policy',
+                        json_encode($policy + ['result' => $result['status']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'text', 'mercadolivre');
+                }
+            }
             $summary[$result['status']] = ($summary[$result['status']] ?? 0) + 1;
+            if ($policy !== null) {
+                $key = 'policy_' . ($policy['action'] === 'set_minimum' ? $policy['mode'] . '_' . ($policy['rule'] ?? 'none') : ($policy['reason'] ?? 'none'));
+                $summary['policy'][$key] = ($summary['policy'][$key] ?? 0) + 1;
+            }
             $summary['results'][] = $result;
         }
 
         return $summary;
+    }
+
+    private ?MercadoLivreCompetitionStore $competitionStore = null;
+    /** @var array{0: mixed, 1: mixed}|null company config and product overrides of the price automation (#72) */
+    private ?array $policySettings = null;
+
+    /**
+     * Decision of the competition/catalog policy for one product (api-platform-products#72), as the registry line
+     * (MercadoLivreAutoPricingPolicy::record). Null when the products package does not have the policy or the
+     * listing was never read (no competition reading = nothing to decide).
+     *
+     * Facts: the ERP minimum is the current minimum (and the floor, since the cost is only an estimate: the policy
+     * never lowers below it). The raise of a listing outside the catalog is only applied when the company saved
+     * its own outsideCatalog rule in the screen; with the default it stays a suggestion.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function policyDecision(People $company, int $productId, float $erpMinimum): ?array
+    {
+        $policyClass = 'ControleOnline\\Service\\AutoManage\\MercadoLivreAutoPricingPolicy';
+        $settingsClass = 'ControleOnline\\Service\\AutoManage\\MercadoLivreAutoPricingSettings';
+        if (!class_exists($policyClass) || !class_exists($settingsClass)) {
+            return null;
+        }
+        $this->competitionStore ??= new MercadoLivreCompetitionStore($this->entityManager, $this->extraDataService);
+        $reading = $this->competitionStore->find($productId);
+        if (!is_array($reading) || ($reading['status'] ?? '') === '') {
+            return null;
+        }
+
+        $this->policySettings ??= [
+            $this->configService->getConfig($company, $settingsClass::CONFIG_KEY),
+            $this->configService->getConfig($company, $settingsClass::OVERRIDES_KEY),
+        ];
+        $settings = $settingsClass::resolve($this->policySettings[0], $this->policySettings[1], $productId);
+        $catalog = ($reading['no_data_reason'] ?? null) !== 'not_in_catalog';
+        $decision = $policyClass::decide($settings, [
+            'catalog' => $catalog,
+            'current_price' => is_numeric($reading['our_price'] ?? null) ? (float) $reading['our_price'] : null,
+            'current_minimum' => $erpMinimum,
+            'competition' => [
+                'status' => $reading['status'] ?? null,
+                'price_to_win' => $reading['price_to_win'] ?? null,
+                'best_competitor_price' => is_array($reading['best_competitor'] ?? null) ? ($reading['best_competitor']['price'] ?? null) : null,
+            ],
+            'total_cost' => null,
+            'cost_proven' => false,
+            'in_full' => false,
+            'full_age_days' => null,
+        ]);
+        if (($decision['rule'] ?? null) === 'outside_catalog' && !self::companyHasOutsideCatalogRule($this->policySettings[0])) {
+            $decision['mode'] = 'suggest';
+        }
+        $record = $policyClass::record($decision, (string) ($reading['item_id'] ?? ''), new \DateTimeImmutable());
+
+        return $record + ['read_at' => $reading['read_at'] ?? null];
+    }
+
+    /** True when the company config of the price automation has its own outsideCatalog.abovePct (#72). */
+    public static function companyHasOutsideCatalogRule(mixed $companyValue): bool
+    {
+        $value = is_string($companyValue) ? json_decode($companyValue, true) : $companyValue;
+
+        return is_array($value) && is_array($value['outsideCatalog'] ?? null) && is_numeric($value['outsideCatalog']['abovePct'] ?? null);
     }
 
     /** @return array<int, array{minimum: float, maximum: float, floor: bool}> one range per product (highest floor wins) */
