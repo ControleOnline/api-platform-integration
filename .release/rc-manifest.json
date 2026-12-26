@@ -1,22 +1,22 @@
 {
-  "version": "1.0.111",
+  "version": "1.0.112",
   "rc": 1,
-  "branch": "rc/1.0.111-rc.1",
-  "baseMaster": "b00507cdba93cdaafe485551c3103582c1314d12",
+  "branch": "rc/1.0.112-rc.1",
+  "baseMaster": "392cdcae2565efb8a48fac8be56392aa585da098",
   "baseStaging": "a617e2f3b0b2d2be4e05b7e6107cb0f6f05d9090",
   "tasks": [
-    475
+    533
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "653aedd247bc5a79c2c850c6a483f8740b7da8a7"
+    "ControleOnline/api-platform-integration": "f094f212cd0cadc5368bfabd1e686daf60ace8ef"
   },
   "composition": {
-    "task-475": [
-      "db64568"
+    "task-533": [
+      "f094f21"
     ]
   },
-  "policy": "agents-brain-community#649 / ordem Luiz 26/12 18:22 (bloco 2 Jagunços/ML)",
+  "policy": "ordem Luiz 26/12 18:22 (bloco 5 Jagun\u00e7os/ML); agents-brain-community#649",
   "force_deploy": true
 }
