@@ -1,23 +1,18 @@
 {
-  "version": "1.0.110",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.110-rc.1",
-  "baseMaster": "6d6e31ee6f8b240dd9554396f8c8a068e6335bfc",
-  "baseStaging": "a617e2f3b0b2d2be4e05b7e6107cb0f6f05d9090",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    427
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "1375fb077760ce43a10944224b0d6725f55421f6"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
-  "composition": {
-    "task-427": [
-      "f883b5017818c74d484931c17e11945770c9d4f1"
-    ]
-  },
-  "preservedFromStaging": "rc/1.0.109-rc.1 (#529, #522, #116, app-community#2191)",
-  "policy": "agents-brain-community#649 / CON-1546",
-  "force_deploy": true
+  "validation": {
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
+  }
 }
