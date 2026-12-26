@@ -264,6 +264,10 @@ class MarketplacePickingService
                     }
                     $outInventory = $orderProduct->getOutInventory()
                         ?? (method_exists($product, 'getDefaultOutInventory') ? $product->getDefaultOutInventory() : null);
+                    // Supplier-shipped sale (dropshipping, #533): never picked here.
+                    if ($outInventory && \ControleOnline\Library\Dropshipping\DropshippingRouting::isDropshippingInventory($outInventory->getType())) {
+                        continue;
+                    }
                     $lines[] = [
                         'inventory' => $outInventory ? [
                             'id' => (int) $outInventory->getId(),
