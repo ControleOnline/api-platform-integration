@@ -3,6 +3,7 @@
 namespace ControleOnline\Service\MercadoLivre;
 
 use ControleOnline\Entity\Inventory;
+use ControleOnline\Service\Dropshipping\DropshippingSupplierService;
 use ControleOnline\Entity\Module;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderProduct;
@@ -48,6 +49,7 @@ class MercadoLivreStockService
         private readonly ConfigService $configService,
         private readonly ExtraDataService $extraDataService,
         private readonly FileService $fileService,
+        private readonly DropshippingSupplierService $dropshipping,
     ) {}
 
     /** Warehouses of the company, the current link and the last load, for the integration screen. */
@@ -227,8 +229,14 @@ class MercadoLivreStockService
         if (!$company instanceof People) {
             return;
         }
+        // Dropshipping items (api-platform-integration#533): marked with the supplier warehouse and left out of the
+        // own/Full stock move below; the supplier stock is only changed by the supplier sync.
+        $dropshipped = $this->dropshipping->markOrder($order);
         $mapping = $this->getMapping($company);
         if ($mapping === null) {
+            if ($dropshipped !== []) {
+                $this->entityManager->flush();
+            }
             return;
         }
 
@@ -250,6 +258,9 @@ class MercadoLivreStockService
                 continue;
             }
             $id = (int) $orderProduct->getId();
+            if (isset($dropshipped[$id])) {
+                continue;
+            }
             $out = (int) ($this->extraValue($id, self::FIELD_OUT) ?? 0);
 
             if ($out === 0 && (int) ($orderProduct->getOutInventory()?->getId() ?? 0) !== $inventoryId) {
