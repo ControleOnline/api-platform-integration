@@ -18,9 +18,9 @@ final class PickingRules
      * True when the product's Mercado Livre listing is Full (fulfillment), api-platform-integration#381:
      * the listing's shipping.logistic_type is "fulfillment" or the product carries a Full inventory_id.
      *
-     * The shipment's logistic type is not enough: a Full listing can still produce an agency (xd_drop_off)
-     * or Flex (self_service) shipment, and Full stock is not picked by the store (Mercado Livre's warehouse
-     * ships it), so such items never belong in the picking list.
+     * A Full listing can still produce an agency (xd_drop_off) or Flex (self_service) shipment, which the
+     * store does pick: the picking list decides by the shipment, not by this mark
+     * (api-platform-integration#475). Kept for stock/listing reports.
      */
     public static function isFullProduct(?string $logisticType, ?string $inventoryId): bool
     {
@@ -29,6 +29,31 @@ final class PickingRules
         }
 
         return trim((string) $inventoryId) !== '';
+    }
+
+    /**
+     * Warehouse of a line of a NON-fulfillment shipment (agency, Flex, collection), for the
+     * warehouse x display x integration matrix, api-platform-integration#475.
+     *
+     * Such a shipment leaves from the store, so a fulfillment (Full) out inventory recorded on the item
+     * is a stale mark (e.g. the product's default warehouse is Full because its listing is Full) and must
+     * not hide the line: it falls back to "warehouse unknown", which the matrix treats as any store
+     * warehouse. Any other warehouse is kept as is, so the per-warehouse configuration still applies.
+     *
+     * @param ?array{id?: ?int, type?: ?string, name?: ?string} $outInventory
+     * @param callable(string, string): bool $isFulfillmentInventory (type, name) => is a Full warehouse
+     * @return ?array{id?: ?int, type?: ?string, name?: ?string}
+     */
+    public static function shipmentLineInventory(?array $outInventory, callable $isFulfillmentInventory): ?array
+    {
+        if ($outInventory === null) {
+            return null;
+        }
+        if ($isFulfillmentInventory((string) ($outInventory['type'] ?? ''), (string) ($outInventory['name'] ?? ''))) {
+            return null;
+        }
+
+        return $outInventory;
     }
 
     /** "12:" (whole product) or "12:v:<marketplace variation id>" or "12:t:<hash of the variation text>". */
