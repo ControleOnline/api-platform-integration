@@ -65,6 +65,10 @@ class FulfillmentShipmentService
         }
         $inInventory = $this->fullInventory($company);
 
+        $extras = $this->extras($company, $payload, ['logistics' => [], 'invoice' => []]);
+        if (!$extras['ok']) {
+            return self::invalid($extras['error'], $extras['message']);
+        }
         $externalCode = $this->text($payload['external_code'] ?? null, 64);
         $note = $this->text($payload['note'] ?? null, 500);
         $now = new \DateTime();
@@ -91,6 +95,8 @@ class FulfillmentShipmentService
                 'created_by' => $actor?->getId(),
                 'history' => [['stage' => 'created', 'at' => $now->format('Y-m-d H:i:s')]],
                 'received' => null,
+                'logistics' => $extras['logistics'],
+                'invoice' => $extras['invoice'],
             ]);
             $this->entityManager->persist($order);
             $this->entityManager->flush();
@@ -151,6 +157,15 @@ class FulfillmentShipmentService
             $sent[(int) $line->getProduct()->getId()] = (int) $line->getQuantity();
         }
 
+        $extras = $this->extras($company, $payload, [
+            'logistics' => is_array($info['logistics'] ?? null) ? $info['logistics'] : [],
+            'invoice' => is_array($info['invoice'] ?? null) ? $info['invoice'] : [],
+        ]);
+        if (!$extras['ok']) {
+            return self::invalid($extras['error'], $extras['message']);
+        }
+        $info['logistics'] = $extras['logistics'];
+        $info['invoice'] = $extras['invoice'];
         if (array_key_exists('external_code', $payload)) {
             $order->setExternalCode($this->text($payload['external_code'], 64));
         }
@@ -310,6 +325,74 @@ class FulfillmentShipmentService
         ];
     }
 
+    /**
+     * Box label scanned at the display/packing station (FULL-<shipment>-<n>-<total>): the shipment of that box, which
+     * box it is ("1 de 2") and the transfer NF-e to print with it (api-platform-integration#534).
+     *
+     * @return array<string, mixed>
+     */
+    public function scan(People $company, mixed $code): array
+    {
+        $parsed = FulfillmentShipment::parseVolumeCode($code);
+        if ($parsed === null) {
+            return self::invalid('invalid_volume_code', 'Etiqueta de volume inválida (esperado FULL-<envio>-<volume>-<total>).');
+        }
+        $detail = $this->detail($company, $parsed['shipment_id']);
+        if (empty($detail['success'])) {
+            return $detail;
+        }
+        $shipment = $detail['shipment'];
+        $declared = (int) ($shipment['logistics']['volumes'] ?? 0);
+        if ($declared !== $parsed['total']) {
+            return ['success' => false, 'error' => 'volume_outdated', 'message' => 'Etiqueta de ' . $parsed['total'] . ' volumes, mas o envio tem ' . $declared . ': reimprima as etiquetas.', 'shipment' => $shipment];
+        }
+
+        return [
+            'success' => true,
+            'volume' => ['number' => $parsed['number'], 'total' => $parsed['total'], 'label' => $parsed['number'] . ' de ' . $parsed['total']],
+            'shipment' => $shipment,
+        ];
+    }
+
+    /**
+     * Validated logistics and transfer NF-e of a payload merged over the current ones (a null value clears a key).
+     * Linked files must belong to the company.
+     *
+     * @param array<string, mixed> $payload
+     * @param array{logistics: array<string, mixed>, invoice: array<string, mixed>} $current
+     * @return array{ok: true, logistics: array<string, mixed>, invoice: array<string, mixed>}|array{ok: false, error: string, message: string}
+     */
+    private function extras(People $company, array $payload, array $current): array
+    {
+        $out = $current;
+        foreach (['logistics' => 'normalizeLogistics', 'invoice' => 'normalizeInvoice'] as $key => $normalizer) {
+            if (!array_key_exists($key, $payload)) {
+                continue;
+            }
+            $result = FulfillmentShipment::$normalizer($payload[$key]);
+            if (!$result['ok']) {
+                return $result;
+            }
+            foreach ($result[$key] as $field => $value) {
+                if ($value === null) {
+                    unset($out[$key][$field]);
+                    continue;
+                }
+                if (str_ends_with((string) $field, '_file_id') && !$this->companyFile((int) $value, $company)) {
+                    return ['ok' => false, 'error' => 'invalid_invoice', 'message' => 'Arquivo ' . $value . ' não pertence à empresa.'];
+                }
+                $out[$key][$field] = $value;
+            }
+        }
+
+        return ['ok' => true] + $out;
+    }
+
+    private function companyFile(int $fileId, People $company): bool
+    {
+        return (int) $this->db()->fetchOne('SELECT people_id FROM files WHERE id = ?', [$fileId]) === (int) $company->getId();
+    }
+
     private function findOrder(People $company, int $id): ?Order
     {
         $order = $this->entityManager->getRepository(Order::class)->find($id);
@@ -347,6 +430,8 @@ class FulfillmentShipmentService
         }
         unset($line);
         $marketplace = FulfillmentShipment::marketplace($info['marketplace'] ?? null) ?? 'mercadolivre';
+        $logistics = is_array($info['logistics'] ?? null) ? $info['logistics'] : [];
+        $invoice = is_array($info['invoice'] ?? null) ? $info['invoice'] : [];
 
         return [
             'id' => (int) $row['id'],
@@ -363,6 +448,10 @@ class FulfillmentShipmentService
             'received_units' => $received === null ? null : $receivedUnits,
             'destination' => $lines[0]['in_inventory_name'] ?? null,
             'history' => $info['history'] ?? [],
+            'logistics' => $logistics,
+            'transport_label' => isset($logistics['transport']) ? (FulfillmentShipment::TRANSPORTS[$logistics['transport']] ?? null) : null,
+            'invoice' => $invoice,
+            'volume_labels' => FulfillmentShipment::volumeLabels((int) $row['id'], isset($logistics['volumes']) ? (int) $logistics['volumes'] : null),
             'items' => $lines,
         ];
     }
