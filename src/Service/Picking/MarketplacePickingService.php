@@ -14,7 +14,6 @@ use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\DisplayRoutingRules;
 use ControleOnline\Service\DisplayRoutingService;
 use ControleOnline\Service\MercadoLivreService;
-use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -29,15 +28,15 @@ use Doctrine\ORM\EntityManagerInterface;
  * Warehouse x display x integration matrix, api-platform-queue#24 /
  * api-platform-integration#386 (Luiz 19/12/2026 11:55/11:56): an item only
  * appears when the matrix allows its warehouse and channel on this display.
- * The warehouse of a line is the order item's out inventory; an item whose
- * product/listing is Full (api-platform-integration#381: listing
- * logistic_type "fulfillment" or a Full inventory_id in extra_data) belongs
- * to the company's fulfillment warehouse, whatever the shipment type (a Full
- * listing can still produce an agency/Flex shipment). With no configuration
- * the matrix default keeps Full out and everything else in, exactly as #381;
- * enabling the Full warehouse (or disabling another) is now a setting, not
- * code. A pure fulfillment shipment stays out upstream: Mercado Livre picks
- * it in its own warehouse, there is nothing to separate in the store.
+ * The warehouse of a line is the order item's out inventory (or the
+ * product's default out inventory). Full is decided by the SHIPMENT, never by
+ * the product (api-platform-integration#475): a product whose listing is Full
+ * can also sell through agency/Flex, and that shipment leaves from the store,
+ * so it must be picked. A pure fulfillment shipment stays out upstream:
+ * Mercado Livre picks it in its own warehouse, there is nothing to separate in
+ * the store. With no configuration the matrix default keeps the Full
+ * warehouse out and everything else in; enabling or disabling a warehouse or
+ * channel per display is a setting, not code.
  */
 class MarketplacePickingService
 {
@@ -290,9 +289,7 @@ class MarketplacePickingService
         }
 
         // Warehouse x display x integration matrix (#386): the configuration
-        // decides, with the #381 behaviour as the unconfigured default.
-        $full = $this->fullProductIds(array_merge(array_column($lines, 'original_product_id'), array_column($lines, 'product_id')));
-        $fulfillmentInventory = $full !== [] ? $this->fulfillmentInventory($provider) : null;
+        // decides, with "Full warehouse out" as the unconfigured default.
         try {
             $routingRows = $this->routing->rows($provider);
         } catch (\Throwable) {
@@ -301,12 +298,11 @@ class MarketplacePickingService
         }
         $kept = [];
         foreach ($lines as $line) {
-            $original = (int) $line['original_product_id'];
             unset($line['original_product_id']);
-            $isFull = isset($full[$original]) || isset($full[(int) $line['product_id']]);
-            $inventory = $isFull
-                ? ($fulfillmentInventory ?? ['id' => null, 'type' => 'fulfillment', 'name' => 'Full'])
-                : ($line['inventory'] ?? null);
+            $inventory = PickingRules::shipmentLineInventory(
+                $line['inventory'] ?? null,
+                static fn (string $type, string $name): bool => DisplayRoutingRules::isFulfillmentInventory($type, $name)
+            );
             unset($line['inventory']);
             if (!DisplayRoutingRules::isEnabled($routingRows, $displayId, $inventory, 'mercadolivre')) {
                 continue;
@@ -322,69 +318,6 @@ class MarketplacePickingService
         unset($line);
 
         return $lines;
-    }
-
-    /**
-     * The company's fulfillment warehouse (depósito Full), when it has one.
-     *
-     * @return ?array{id: int, type: string, name: string}
-     */
-    private function fulfillmentInventory(People $provider): ?array
-    {
-        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
-            'SELECT id, type, inventory FROM inventory WHERE people_id = :company',
-            ['company' => (int) $provider->getId()]
-        );
-        foreach ($rows as $row) {
-            if (DisplayRoutingRules::isFulfillmentInventory((string) $row['type'], (string) $row['inventory'])) {
-                return ['id' => (int) $row['id'], 'type' => (string) $row['type'], 'name' => (string) $row['inventory']];
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Products whose Mercado Livre listing is Full (#381), read in one query from extra_data (context
-     * MercadoLivre, fields logistic_type and inventory_id; the latest row of each field wins).
-     *
-     * @param list<int> $productIds
-     * @return array<int, true> product id => true
-     */
-    private function fullProductIds(array $productIds): array
-    {
-        $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds), static fn (int $id): bool => $id > 0)));
-        if ($productIds === []) {
-            return [];
-        }
-
-        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
-            "SELECT de.entity_id, ef.field_name, de.data_value
-               FROM extra_data de
-               JOIN extra_fields ef ON ef.id = de.extra_fields_id
-              WHERE de.entity_name = 'Product'
-                AND ef.context = :context
-                AND ef.field_name IN ('logistic_type', 'inventory_id')
-                AND de.entity_id IN (:ids)
-              ORDER BY de.id ASC",
-            ['context' => 'MercadoLivre', 'ids' => array_map('strval', $productIds)],
-            ['ids' => ArrayParameterType::STRING]
-        );
-
-        $marks = [];
-        foreach ($rows as $row) {
-            // Ascending ids: a later row of the same field overrides an older one.
-            $marks[(int) $row['entity_id']][(string) $row['field_name']] = (string) $row['data_value'];
-        }
-
-        $full = [];
-        foreach ($marks as $productId => $fields) {
-            if (PickingRules::isFullProduct($fields['logistic_type'] ?? null, $fields['inventory_id'] ?? null)) {
-                $full[$productId] = true;
-            }
-        }
-
-        return $full;
     }
 
     /** @return list<array> lines of one group */
