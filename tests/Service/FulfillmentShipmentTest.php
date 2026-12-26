@@ -28,7 +28,7 @@ final class FulfillmentShipmentTest extends TestCase
 
     public function testBucketsSplitInProgressFromProcessed(): void
     {
-        self::assertSame(['created', 'preparing', 'in_transit', 'awaiting_receipt'], F::stagesOf(F::BUCKET_IN_PROGRESS));
+        self::assertSame(['created', 'preparing', 'awaiting_pickup', 'in_transit', 'awaiting_receipt'], F::stagesOf(F::BUCKET_IN_PROGRESS));
         self::assertSame(['received', 'received_with_divergence', 'canceled'], F::stagesOf(F::BUCKET_PROCESSED));
         self::assertSame('processed', F::bucket('received'));
         self::assertSame('in_progress', F::bucket('in_transit'));
@@ -137,5 +137,51 @@ final class FulfillmentShipmentTest extends TestCase
     {
         self::assertSame([], F::groupInbound([]));
         self::assertSame([], F::groupInbound([['inventory_id' => 'A', 'product_id' => 1, 'sku' => null, 'title' => null, 'operations' => [['type' => 'withdrawal_shipping', 'available_delta' => -1]]]]));
+    }
+
+    public function testAwaitingPickupSitsBetweenPreparingAndTransit(): void
+    {
+        self::assertTrue(F::canMove('preparing', 'awaiting_pickup'));
+        self::assertTrue(F::canMove('awaiting_pickup', 'in_transit'));
+        self::assertFalse(F::canMove('in_transit', 'awaiting_pickup'));
+        self::assertSame('in_progress', F::bucket('awaiting_pickup'));
+    }
+
+    public function testLogisticsOfTheRealShipment85049851(): void
+    {
+        $r = F::normalizeLogistics(['pickup_date' => '2026-12-29', 'destination_center' => 'Centro logístico Perus', 'origin' => 'Guarulhos', 'transport' => 'marketplace_pickup', 'volumes' => 2]);
+        self::assertTrue($r['ok']);
+        self::assertSame(2, $r['logistics']['volumes']);
+        self::assertSame('Centro logístico Perus', $r['logistics']['destination_center']);
+        self::assertNull(F::normalizeLogistics(['pickup_date' => ''])['logistics']['pickup_date']);
+        self::assertSame('invalid_logistics', F::normalizeLogistics(['pickup_date' => '2026-02-30'])['error']);
+        self::assertSame('invalid_logistics', F::normalizeLogistics(['transport' => 'drone'])['error']);
+        self::assertSame('invalid_logistics', F::normalizeLogistics(['volumes' => 0])['error']);
+        self::assertSame('invalid_logistics', F::normalizeLogistics(['color' => 'red'])['error']);
+    }
+
+    public function testTransferInvoiceNeedsAValidAccessKey(): void
+    {
+        $r = F::normalizeInvoice(['number' => '000123', 'series' => '1', 'key' => '35261212345678000199550010000001231000000019', 'protocol' => '135260000000001', 'issued_at' => '2026-12-28']);
+        self::assertTrue($r['ok']);
+        self::assertSame('123', $r['invoice']['number']);
+        self::assertSame('35261212345678000199550010000001231000000019', $r['invoice']['key']);
+        self::assertTrue(F::validAccessKey('35261212345678000199550010000001231000000019'));
+        self::assertFalse(F::validAccessKey('35261212345678000199550010000001231000000010'));
+        self::assertSame('invalid_invoice', F::normalizeInvoice(['key' => '35261212345678000199550010000001231000000010'])['error']);
+        self::assertSame('invalid_invoice', F::normalizeInvoice(['number' => '12a'])['error']);
+        self::assertSame('invalid_invoice', F::normalizeInvoice(['xml_file_id' => 'abc'])['error']);
+    }
+
+    public function testBoxLabelsAreScannableAndSayWhichBoxTheyAre(): void
+    {
+        $labels = F::volumeLabels(85049, 2);
+        self::assertSame(['FULL-85049-1-2', 'FULL-85049-2-2'], array_column($labels, 'code'));
+        self::assertSame('2 de 2', $labels[1]['label']);
+        self::assertSame([], F::volumeLabels(85049, null));
+        self::assertSame(['shipment_id' => 85049, 'number' => 1, 'total' => 2], F::parseVolumeCode(' full-85049-1-2 '));
+        self::assertNull(F::parseVolumeCode('FULL-85049-3-2'));
+        self::assertNull(F::parseVolumeCode('85049851'));
+        self::assertNull(F::parseVolumeCode(null));
     }
 }
