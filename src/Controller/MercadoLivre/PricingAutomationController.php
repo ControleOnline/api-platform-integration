@@ -18,7 +18,7 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
 /**
  * Pricing automation (minimum/maximum price) of a Mercado Livre listing (api-platform-integration#427).
  * GET reads the automation and the available rules; PUT sets min_price/max_price (creates the automation when
- * the listing has none) and answers with before/after.
+ * the listing has none) and DELETE removes the automation; both writes answer with before/after.
  */
 class PricingAutomationController extends AbstractController
 {
@@ -56,10 +56,28 @@ class PricingAutomationController extends AbstractController
         if (!is_numeric($payload['min_price'] ?? null)) {
             return new JsonResponse(['success' => false, 'error' => 'invalid_min_price', 'message' => 'min_price é obrigatório.'], Response::HTTP_BAD_REQUEST);
         }
-        $max = is_numeric($payload['max_price'] ?? null) ? (float) $payload['max_price'] : null;
+        // Absent/null max_price keeps the current maximum; any other non-numeric value is a client error.
+        $rawMax = $payload['max_price'] ?? null;
+        if ($rawMax !== null && !is_numeric($rawMax)) {
+            return new JsonResponse(['success' => false, 'error' => 'invalid_max_price', 'message' => 'max_price deve ser numérico.'], Response::HTTP_BAD_REQUEST);
+        }
+        $max = $rawMax === null ? null : (float) $rawMax;
         $rule = isset($payload['rule_id']) && is_string($payload['rule_id']) ? $payload['rule_id'] : null;
 
         $result = $this->mercadoLivreService->mcpSetPricingAutomation($company, strtoupper($itemId), (float) $payload['min_price'], $max, $rule);
+
+        return new JsonResponse($result, $this->status($result));
+    }
+
+    #[Route('/marketplace/integrations/mercadolivre/items/{itemId}/pricing-automation', name: 'marketplace_integrations_mercadolivre_item_pricing_automation_remove', methods: ['DELETE'], requirements: ['itemId' => '[A-Za-z]{3}\d+'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function remove(string $itemId, Request $request): JsonResponse
+    {
+        $company = $this->resolveCompany($request, []);
+        if (!$company instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+        $result = $this->mercadoLivreService->mcpRemovePricingAutomation($company, strtoupper($itemId));
 
         return new JsonResponse($result, $this->status($result));
     }
