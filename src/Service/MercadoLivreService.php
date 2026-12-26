@@ -2193,7 +2193,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             // timestamp kept in other_informations.
             $openIds = array_map('intval', $this->entityManager->getConnection()->fetchFirstColumn(
                 "SELECT o.id FROM orders o JOIN status s ON s.id = o.status_id
-                  WHERE o.provider_id = :provider AND o.app = :app AND s.real_status IN ('open', 'pending')
+                  WHERE o.provider_id = :provider AND o.app = :app
+                    AND (s.real_status IN ('open', 'pending') OR s.status IN (" . MercadoLivreOrderStatus::inProgressSql() . "))
                     AND o.order_date >= :since
                   ORDER BY COALESCE(JSON_UNQUOTE(JSON_EXTRACT(o.other_informations, '$." . self::APP_CONTEXT . ".last_synced_at')), '') ASC, o.id ASC
                   LIMIT " . max(1, $openLimit + count($seen)),
