@@ -12,11 +12,26 @@ namespace ControleOnline\Service\MercadoLivre;
 final class MercadoLivreOrderStatus
 {
     public const WAITING_PAYMENT = ['pending', 'waiting payment'];
-    public const PAID = ['open', 'paid'];
-    public const READY_TO_SHIP = ['open', 'ready to ship'];
-    public const SHIPPED = ['open', 'shipped'];
+    // A paid sale is a closed sale (#349): dashboards and reports read real_status "closed" as "sold". The ML stage
+    // (paid, ready to ship, shipped, not delivered) stays in the label; flows that follow an order until delivery
+    // use IN_PROGRESS_LABELS instead of real_status open/pending.
+    public const PAID = ['closed', 'paid'];
+    public const READY_TO_SHIP = ['closed', 'ready to ship'];
+    public const SHIPPED = ['closed', 'shipped'];
     public const DELIVERED = ['closed', 'delivered'];
-    public const NOT_DELIVERED = ['open', 'not delivered'];
+    public const NOT_DELIVERED = ['pending', 'not delivered'];
+
+    /** Labels of an ML order still moving (not delivered, cancelled nor returned), including the legacy Full ones. */
+    public const IN_PROGRESS_LABELS = ['waiting payment', 'paid', 'ready to ship', 'shipped', 'not delivered', 'full', 'shipped by full'];
+
+    /** Labels of a sold order whose items already left (or leave now) the warehouse. */
+    public const SOLD_LABELS = ['paid', 'ready to ship', 'shipped', 'delivered', 'not delivered', 'full', 'shipped by full'];
+
+    /** SQL list of IN_PROGRESS_LABELS, for the reconciliation queries. */
+    public static function inProgressSql(): string
+    {
+        return "'" . implode("', '", self::IN_PROGRESS_LABELS) . "'";
+    }
     public const RETURNED = ['canceled', 'returned'];
     public const CANCELED = ['canceled', 'canceled'];
 

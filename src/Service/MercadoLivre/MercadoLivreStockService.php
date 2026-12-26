@@ -3,6 +3,7 @@
 namespace ControleOnline\Service\MercadoLivre;
 
 use ControleOnline\Entity\Inventory;
+use ControleOnline\Service\Dropshipping\DropshippingSupplierService;
 use ControleOnline\Entity\Module;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderProduct;
@@ -48,6 +49,7 @@ class MercadoLivreStockService
         private readonly ConfigService $configService,
         private readonly ExtraDataService $extraDataService,
         private readonly FileService $fileService,
+        private readonly DropshippingSupplierService $dropshipping,
     ) {}
 
     /** Warehouses of the company, the current link and the last load, for the integration screen. */
@@ -227,8 +229,14 @@ class MercadoLivreStockService
         if (!$company instanceof People) {
             return;
         }
+        // Dropshipping items (api-platform-integration#533): marked with the supplier warehouse and left out of the
+        // own/Full stock move below; the supplier stock is only changed by the supplier sync.
+        $dropshipped = $this->dropshipping->markOrder($order);
         $mapping = $this->getMapping($company);
         if ($mapping === null) {
+            if ($dropshipped !== []) {
+                $this->entityManager->flush();
+            }
             return;
         }
 
@@ -237,6 +245,10 @@ class MercadoLivreStockService
         $loadedAt = strtotime((string) ($this->getLastLoad($company)['loaded_at'] ?? '')) ?: null;
         $orderDate = $order->getOrderDate() instanceof \DateTimeInterface ? $order->getOrderDate()->getTimestamp() : null;
         $realStatus = strtolower((string) $order->getStatus()?->getRealStatus());
+        // "Not delivered" is pending since #349, but its items already left the warehouse.
+        if (in_array(strtolower((string) $order->getStatus()?->getStatus()), MercadoLivreOrderStatus::SOLD_LABELS, true) && $realStatus !== 'canceled') {
+            $realStatus = 'closed';
+        }
         $counts = $loadedAt !== null && $orderDate !== null && $orderDate >= $loadedAt;
 
         $this->recordWarehouse($order, $shipment, $type, $inventoryId);
@@ -246,6 +258,9 @@ class MercadoLivreStockService
                 continue;
             }
             $id = (int) $orderProduct->getId();
+            if (isset($dropshipped[$id])) {
+                continue;
+            }
             $out = (int) ($this->extraValue($id, self::FIELD_OUT) ?? 0);
 
             if ($out === 0 && (int) ($orderProduct->getOutInventory()?->getId() ?? 0) !== $inventoryId) {
