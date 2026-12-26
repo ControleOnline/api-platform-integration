@@ -51,6 +51,27 @@ final class MercadoLivreListingService
         return ['success' => true, 'category_id' => $categoryId, 'attributes' => $attributes];
     }
 
+    /**
+     * True when the title, description or an attribute value says the product is a replica ("réplica", "replica",
+     * "réplicas"), the owner's rule: never publish one (api-platform-integration#422).
+     *
+     * @param array<string, mixed> $item
+     */
+    public static function isReplica(array $item): bool
+    {
+        $texts = [(string) ($item['title'] ?? '')];
+        if (is_array($item['description'] ?? null)) {
+            $texts[] = (string) ($item['description']['plain_text'] ?? '');
+        }
+        foreach ((array) ($item['attributes'] ?? []) as $attribute) {
+            if (is_array($attribute)) {
+                $texts[] = (string) ($attribute['value_name'] ?? '');
+            }
+        }
+
+        return (bool) preg_match('/\br[eé]plicas?\b/iu', implode(' ', $texts));
+    }
+
     /** @param array<string, mixed> $item */
     public function createItem(People $provider, string $sellerId, array $item, bool $validateOnly, bool $pauseAfterCreate): array
     {
@@ -62,6 +83,16 @@ final class MercadoLivreListingService
 
             return ['validate_only' => true, 'valid' => false, 'published' => false]
                 + self::sanitizeError($result['status'], $result['body'], 'validate_item');
+        }
+
+        // Owner rule (api-platform-integration#422): a replica product is never published.
+        if (self::isReplica($item)) {
+            return [
+                'success' => false,
+                'published' => false,
+                'error' => 'replica_not_allowed',
+                'message' => 'Produto réplica não é publicado no Mercado Livre.',
+            ];
         }
 
         $skus = self::extractSkus($item);
