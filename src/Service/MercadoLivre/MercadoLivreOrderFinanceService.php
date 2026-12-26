@@ -865,7 +865,7 @@ class MercadoLivreOrderFinanceService
 
     private static function readShipmentLogisticType(Order $order): ?string
     {
-        $summary = MercadoLivreOrderShipmentStore::read($order);
+        $summary = MercadoLivreService::readOrderShipment($order);
 
         return isset($summary['logistic_type']) ? (string) $summary['logistic_type'] : null;
     }

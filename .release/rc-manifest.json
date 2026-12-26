@@ -1,9 +1,9 @@
 {
-  "version": "1.0.115",
+  "version": "1.0.116",
   "rc": 1,
-  "branch": "rc/1.0.115-rc.1",
-  "baseMaster": "181a1eec59e44795903ea1f15a9fffc238baf30a",
-  "baseStaging": "21d52e869a51f151ac95d47ec756d27e2f6c9549",
+  "branch": "rc/1.0.116-rc.1",
+  "baseMaster": "37d2eb2c5f79ec127cf670f9f9b9bf7c32de5e60",
+  "baseStaging": "bf4271b10fee7602421c21bd2bd99ef18e0251d9",
   "tasks": [
     534,
     145
@@ -11,9 +11,9 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "cf649cf57da91f4ae6b34653bb45465d5254cd78"
+    "ControleOnline/api-platform-integration": "e5bfc7b78b33116cb06cc9bf3b1c832750a5525e"
   },
-  "preserves": "master v1.0.114 (bloco 4: #349, #422, products#72) + rc/1.0.113-rc.1 do bloco 2 (#147, cherry-pick -x 3d46b69), para nenhuma versão sobrescrever a outra",
+  "preserves": "master v1.0.115 sem o cherry-pick do #147 (bloco 2): MercadoLivreOrderShipmentStore quebra o boot do container (Closure $sellerIdResolver não autowirável, baseline-checks do api-community#1047). Mantém 1.0.112 (bloco 5) e 1.0.114 (bloco 4).",
   "composition": {
     "task-534": [
       "b1643e2"
@@ -23,6 +23,9 @@
       "9827637"
     ]
   },
+  "reverted": [
+    "911fa5b (cherry-pick de 3d46b69, #147)"
+  ],
   "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
   "force_deploy": true
 }
