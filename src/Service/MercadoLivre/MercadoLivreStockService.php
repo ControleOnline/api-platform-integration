@@ -245,6 +245,10 @@ class MercadoLivreStockService
         $loadedAt = strtotime((string) ($this->getLastLoad($company)['loaded_at'] ?? '')) ?: null;
         $orderDate = $order->getOrderDate() instanceof \DateTimeInterface ? $order->getOrderDate()->getTimestamp() : null;
         $realStatus = strtolower((string) $order->getStatus()?->getRealStatus());
+        // "Not delivered" is pending since #349, but its items already left the warehouse.
+        if (in_array(strtolower((string) $order->getStatus()?->getStatus()), MercadoLivreOrderStatus::SOLD_LABELS, true) && $realStatus !== 'canceled') {
+            $realStatus = 'closed';
+        }
         $counts = $loadedAt !== null && $orderDate !== null && $orderDate >= $loadedAt;
 
         $this->recordWarehouse($order, $shipment, $type, $inventoryId);
