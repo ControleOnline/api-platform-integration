@@ -128,6 +128,18 @@ class PickingRulesTest extends TestCase
         }
     }
 
+    /** api-platform-integration#475: an agency/Flex line is never hidden by a Full mark on the item. */
+    public function testNonFullShipmentLineIgnoresFullWarehouseMark(): void
+    {
+        $isFull = static fn (string $type, string $name): bool => $type === 'fulfillment' || stripos($name, 'full') !== false;
+
+        self::assertNull(PickingRules::shipmentLineInventory(['id' => 20, 'type' => 'fulfillment', 'name' => 'Full Mercado Livre'], $isFull));
+        self::assertNull(PickingRules::shipmentLineInventory(['id' => 20, 'type' => 'stock', 'name' => 'Full Mercado Livre'], $isFull));
+        self::assertNull(PickingRules::shipmentLineInventory(null, $isFull));
+        $store = ['id' => 3, 'type' => 'stock', 'name' => 'Galpão Brás'];
+        self::assertSame($store, PickingRules::shipmentLineInventory($store, $isFull));
+    }
+
     public function testMissingDataIsNotFull(): void
     {
         self::assertFalse(PickingRules::isFullProduct(null, null));
