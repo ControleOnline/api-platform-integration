@@ -90,7 +90,7 @@ jobs:
       - name: OAuth state tenant binding controllers (app-community#2090, api-platform-integration#403)
         run: |
           set -e
-          composer require --dev --no-interaction --no-progress symfony/framework-bundle:^7.4 symfony/security-core:^7.4 >/dev/null
+          composer require --dev --no-interaction --no-progress -W symfony/framework-bundle symfony/security-core >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Shopee/OAuthControllerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Amazon/OAuthControllerTest.php
       - name: Mercado Livre client merge (MySQL)
