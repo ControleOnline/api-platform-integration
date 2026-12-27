@@ -1,33 +1,33 @@
 {
-  "version": "1.0.119",
+  "version": "1.0.121",
   "rc": 1,
-  "branch": "rc/1.0.119-rc.1",
-  "baseStaging": "53245fb85d71326f9c2b2107c8b0c1bd8db6d5fc",
-  "baseMaster": "d935e168b5cadb3fbfb74e127403f15b3f7203b2",
+  "branch": "rc/1.0.121-rc.1",
+  "baseStaging": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
+  "baseMaster": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
   "tasks": [
-    564
+    571
   ],
   "coveredIssues": [
-    "ControleOnline/app-community#2141"
+    "ControleOnline/app-community#2182"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "6bfb9797c3128166985e2693d46e1a630938018e"
+    "ControleOnline/api-platform-integration": "964ccbbeb3d0d1f8e9fe0aaa1fcbe9fa3f65ff2b"
   },
   "sources": {
-    "task-564": [
-      "335b4d4",
-      "75f3740",
-      "75ea1e9",
-      "5bf1ef5",
-      "967b2c6"
+    "task-571": [
+      "bfb02ef"
     ]
   },
+  "excluded": {
+    "37c6fea": "services.yaml exclude for MercadoLivreOrderShipmentStore (#147); that class only exists on dev, not needed on master/staging"
+  },
   "preservedTasks": [
+    564,
     2090
   ],
-  "validation": "Base = staging 53245fb (rc/1.0.118-rc.1, preserves app-community#2090) + cherry-pick -x of the 5 #564 commits, clean. Migrations Version20261227090000/100000/110000, controller, services and test blob-identical to accepted dev tip 751870f.",
-  "policy": "agents-brain-community#534 (Working + gates complete -> homologation); gates QA+Security+Design/UX accepted on app-community#2141",
+  "validation": "Base = staging 8dbecd9 (rc/1.0.119-rc.1, tree == master) + cherry-pick -x of bfb02ef, clean. TicketPushService, SendTicketPushMessage, TicketPushMessageHandler and both tests blob-identical to dev and task-571 tip; FirebaseCloudMessagingService identical to dev.",
+  "policy": "agents-brain-community#534 (Working + gates complete -> homologation); gates QA+Security+Design/UX accepted on app-community#2182",
   "force_deploy": true
 }
