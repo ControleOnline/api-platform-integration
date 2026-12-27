@@ -1,33 +1,18 @@
 {
-  "version": "1.0.121",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.121-rc.1",
-  "baseStaging": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
-  "baseMaster": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    571
-  ],
-  "coveredIssues": [
-    "ControleOnline/app-community#2182"
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "964ccbbeb3d0d1f8e9fe0aaa1fcbe9fa3f65ff2b"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
-  "sources": {
-    "task-571": [
-      "bfb02ef"
-    ]
-  },
-  "excluded": {
-    "37c6fea": "services.yaml exclude for MercadoLivreOrderShipmentStore (#147); that class only exists on dev, not needed on master/staging"
-  },
-  "preservedTasks": [
-    564,
-    2090
-  ],
-  "validation": "Base = staging 8dbecd9 (rc/1.0.119-rc.1, tree == master) + cherry-pick -x of bfb02ef, clean. TicketPushService, SendTicketPushMessage, TicketPushMessageHandler and both tests blob-identical to dev and task-571 tip; FirebaseCloudMessagingService identical to dev.",
-  "policy": "agents-brain-community#534 (Working + gates complete -> homologation); gates QA+Security+Design/UX accepted on app-community#2182",
-  "force_deploy": true
+  "validation": {
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
+  }
 }
