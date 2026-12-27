@@ -17,6 +17,12 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
+// Framework-less CI: load stand-ins only when controleonline/common is not installed.
+if (!class_exists(People::class)) {
+    require_once __DIR__ . '/../../Support/PeopleStub.php';
+}
+require_once __DIR__ . '/../../Support/ControllerServiceStubs.php';
+
 /** The OAuth state must carry the authenticated tenant, never a client-chosen app_domain. */
 final class OAuthControllerTest extends TestCase
 {

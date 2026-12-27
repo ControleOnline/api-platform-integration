@@ -11,6 +11,8 @@ use ControleOnline\Service\TicketPushService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\Cache\CacheItemInterface;
+use Psr\Cache\CacheItemPoolInterface;
 
 /** Request pushes reach the phone (android) and the browser (web) of the person (app-community#1766). */
 final class TicketPushServiceTest extends TestCase
@@ -199,6 +201,97 @@ final class TicketPushServiceTest extends TestCase
         self::assertFalse(TicketPushService::isGoneToken('HTTP 400 INVALID_ARGUMENT'));
     }
 
+    /**
+     * app-community#2182: on one device row the CRM already has a phoneId and the Gestor not yet
+     * (seen in prod); it is still one phone, so the request reaches only one app.
+     */
+    public function testEntriesOfTheSameDeviceRowAreOnePhoneEvenWithoutPhoneId(): void
+    {
+        $rows = [
+            $this->row(1, [
+                'crm' => ['android' => $this->entry('crm-7', 7, self::PHONE)],
+                'manager' => ['android' => $this->entry('gestor-7', 7)],
+            ]),
+            // Another phone row that shares the phoneId joins the same phone.
+            $this->row(2, ['ppc' => ['android' => $this->entry('ppc-7', 7, self::PHONE)]]),
+            // Another person on the same row is a recipient of her own.
+            $this->row(1, ['crm' => ['android' => $this->entry('crm-8', 8)]]),
+        ];
+
+        [$service, $sent] = $this->service($rows);
+        self::assertSame(2, $service->send([7, 8], 'Novo chamado', '#134', 134, 'ticket', 'support'));
+        self::assertSame(['gestor-7', 'crm-8'], $sent->tokens);
+
+        [$service, $sent] = $this->service($rows);
+        self::assertSame(1, $service->send([7], 'Novo chamado', '#135', 135, 'ticket', 'relationship'));
+        self::assertSame(['crm-7'], $sent->tokens);
+    }
+
+    /** app-community#2182: a retry/redelivery of the same queued warning is not shown again. */
+    public function testTheSameDeliveryKeyIsShownOncePerPhone(): void
+    {
+        $rows = [
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7, self::PHONE)]]),
+            $this->row(2, ['crm' => ['android' => $this->entry('crm-7', 7, self::PHONE)]]),
+            $this->row(3, ['crm' => ['web' => $this->entry('browser-7', 7)]]),
+        ];
+        $cache = new InMemoryCachePool();
+
+        [$service, $sent] = $this->service($rows, [], null, $cache);
+        self::assertSame(2, $service->send([7], 'Novo chamado', '#134', 134, 'ticket', 'support', 'push-1'));
+        self::assertSame(['gestor-7', 'browser-7'], $sent->tokens);
+
+        // Messenger redelivers the same message an hour later: nothing is shown again.
+        [$service, $sent] = $this->service($rows, [], null, $cache);
+        self::assertSame(0, $service->send([7], 'Novo chamado', '#134', 134, 'ticket', 'support', 'push-1'));
+        self::assertSame([], $sent->tokens);
+
+        // A new warning (new key) is delivered; no key keeps the old behaviour.
+        [$service, $sent] = $this->service($rows, [], null, $cache);
+        self::assertSame(2, $service->send([7], 'Maria · #134', 'Oi', 134, 'ticket', 'support', 'push-2'));
+        self::assertSame(2, $service->send([7], 'Chamado sem resposta', 'Oi', 134, 'ticketEscalation', 'support'));
+        self::assertSame(2, $service->send([7], 'Chamado sem resposta', 'Oi', 134, 'ticketEscalation', 'support'));
+    }
+
+    public function testAFailedPhoneIsTriedAgainOnRetryWhileTheDeliveredOneIsSkipped(): void
+    {
+        $rows = [
+            $this->row(1, ['manager' => ['android' => $this->entry('gestor-7', 7)]]),
+            $this->row(2, ['manager' => ['android' => $this->entry('gestor-9', 9)]]),
+        ];
+        $cache = new InMemoryCachePool();
+
+        [$service, $sent] = $this->service($rows, ['gestor-9' => 'HTTP 503 UNAVAILABLE'], null, $cache);
+        self::assertSame(1, $service->send([7, 9], 'Novo chamado', '#1', 1, 'ticket', 'support', 'push-1'));
+
+        [$service, $sent] = $this->service($rows, [], null, $cache);
+        self::assertSame(1, $service->send([7, 9], 'Novo chamado', '#1', 1, 'ticket', 'support', 'push-1'));
+        self::assertSame(['gestor-9'], $sent->tokens);
+    }
+
+    /** app-community#2182: the phone replaces the notification of the request instead of stacking. */
+    public function testAndroidPushCarriesTheTagOfTheRequest(): void
+    {
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchAllAssociative')->willReturn([
+            $this->row(1, ['manager' => ['android' => $this->entry('phone-1', 7)]]),
+            $this->row(2, ['crm' => ['web' => $this->entry('browser-1', 7)]]),
+        ]);
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getConnection')->willReturn($connection);
+        $android = [];
+        $fcm = $this->createStub(FirebaseCloudMessagingService::class);
+        $fcm->method('sendNotificationToToken')->willReturnCallback(function (...$args) use (&$android) {
+            $android[$args[0]] = $args[4];
+
+            return [];
+        });
+
+        (new TicketPushService($em, $fcm))->send([7], 'Nova mensagem', 'Oi', 134);
+
+        self::assertSame(['phone-1' => ['tag' => 'conversation-134'], 'browser-1' => []], $android);
+    }
+
     private function row(int $id, array $pushTokens): array
     {
         return ['id' => $id, 'device' => 'device-' . $id, 'metadata' => json_encode(['pushTokens' => $pushTokens])];
@@ -213,7 +306,7 @@ final class TicketPushServiceTest extends TestCase
      * @param array<string, string> $failures token => FCM error
      * @return array{0: TicketPushService, 1: \stdClass}
      */
-    private function service(array $rows, array $failures = [], ?DevicePushTokenService $pushTokens = null): array
+    private function service(array $rows, array $failures = [], ?DevicePushTokenService $pushTokens = null, ?CacheItemPoolInterface $cache = null): array
     {
         $connection = $this->createStub(Connection::class);
         $connection->method('fetchAllAssociative')->willReturn($rows);
@@ -231,6 +324,105 @@ final class TicketPushServiceTest extends TestCase
             return [];
         });
 
-        return [new TicketPushService($em, $fcm, null, null, $pushTokens), $sent];
+        return [new TicketPushService($em, $fcm, null, null, $pushTokens, $cache), $sent];
+    }
+}
+
+/** Minimal PSR-6 pool kept in memory: stands in for cache.app across "worker runs". */
+final class InMemoryCachePool implements CacheItemPoolInterface
+{
+    /** @var array<string, CacheItemInterface> */
+    private array $items = [];
+
+    public function getItem(string $key): CacheItemInterface
+    {
+        return $this->items[$key] ?? new InMemoryCacheItem($key);
+    }
+
+    public function getItems(array $keys = []): iterable
+    {
+        return array_map(fn (string $key) => $this->getItem($key), $keys);
+    }
+
+    public function hasItem(string $key): bool
+    {
+        return isset($this->items[$key]);
+    }
+
+    public function clear(): bool
+    {
+        $this->items = [];
+
+        return true;
+    }
+
+    public function deleteItem(string $key): bool
+    {
+        unset($this->items[$key]);
+
+        return true;
+    }
+
+    public function deleteItems(array $keys): bool
+    {
+        foreach ($keys as $key) {
+            unset($this->items[$key]);
+        }
+
+        return true;
+    }
+
+    public function save(CacheItemInterface $item): bool
+    {
+        $this->items[$item->getKey()] = new InMemoryCacheItem($item->getKey(), $item->get(), true);
+
+        return true;
+    }
+
+    public function saveDeferred(CacheItemInterface $item): bool
+    {
+        return $this->save($item);
+    }
+
+    public function commit(): bool
+    {
+        return true;
+    }
+}
+
+final class InMemoryCacheItem implements CacheItemInterface
+{
+    public function __construct(private string $key, private mixed $value = null, private bool $hit = false) {}
+
+    public function getKey(): string
+    {
+        return $this->key;
+    }
+
+    public function get(): mixed
+    {
+        return $this->value;
+    }
+
+    public function isHit(): bool
+    {
+        return $this->hit;
+    }
+
+    public function set(mixed $value): static
+    {
+        $this->value = $value;
+
+        return $this;
+    }
+
+    public function expiresAt(?\DateTimeInterface $expiration): static
+    {
+        return $this;
+    }
+
+    public function expiresAfter(\DateInterval|int|null $time): static
+    {
+        return $this;
     }
 }
