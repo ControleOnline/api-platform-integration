@@ -19,6 +19,13 @@ class SendTicketPushMessage
      */
     public string $taskType = '';
 
+    /**
+     * Unique id of this warning (app-community#2182): a Messenger retry or a redelivery of the same
+     * message (a worker that died before the ack is redelivered after an hour) must not show the
+     * warning again. '' for messages queued before this field existed (the handler derives one).
+     */
+    public string $pushId = '';
+
     /** @param list<int> $peopleIds */
     public function __construct(
         public array $peopleIds,
@@ -27,8 +34,10 @@ class SendTicketPushMessage
         public int $taskId,
         string $type = 'ticket',
         string $taskType = '',
+        string $pushId = '',
     ) {
         $this->type = $type;
         $this->taskType = $taskType;
+        $this->pushId = $pushId !== '' ? $pushId : bin2hex(random_bytes(16));
     }
 }
