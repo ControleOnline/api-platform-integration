@@ -1,25 +1,33 @@
 {
-  "version": "1.0.118",
+  "version": "1.0.119",
   "rc": 1,
-  "branch": "rc/1.0.118-rc.1",
+  "branch": "rc/1.0.119-rc.1",
+  "baseStaging": "53245fb85d71326f9c2b2107c8b0c1bd8db6d5fc",
   "baseMaster": "d935e168b5cadb3fbfb74e127403f15b3f7203b2",
-  "baseStaging": "11b66c9d42e19facdd6d7923a1e624a1499272dc",
   "tasks": [
-    2090
+    564
   ],
-  "taskRepository": "ControleOnline/app-community",
+  "coveredIssues": [
+    "ControleOnline/app-community#2141"
+  ],
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d83b418a9b3b04cdc2d92b5432fb04fd5c914945"
+    "ControleOnline/api-platform-integration": "6bfb9797c3128166985e2693d46e1a630938018e"
   },
-  "preserves": "master v1.0.117 (staging tree == master tree)",
-  "composition": {
-    "task-2090": [
-      "b663f03",
-      "12e2cfe",
-      "9b2526c"
+  "sources": {
+    "task-564": [
+      "335b4d4",
+      "75f3740",
+      "75ea1e9",
+      "5bf1ef5",
+      "967b2c6"
     ]
   },
-  "policy": "agents-brain-community#534 (Working + gates complete -> homologation)",
+  "preservedTasks": [
+    2090
+  ],
+  "validation": "Base = staging 53245fb (rc/1.0.118-rc.1, preserves app-community#2090) + cherry-pick -x of the 5 #564 commits, clean. Migrations Version20261227090000/100000/110000, controller, services and test blob-identical to accepted dev tip 751870f.",
+  "policy": "agents-brain-community#534 (Working + gates complete -> homologation); gates QA+Security+Design/UX accepted on app-community#2141",
   "force_deploy": true
 }
