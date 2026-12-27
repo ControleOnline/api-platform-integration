@@ -451,6 +451,7 @@ class FulfillmentShipmentService
             'logistics' => $logistics,
             'transport_label' => isset($logistics['transport']) ? (FulfillmentShipment::TRANSPORTS[$logistics['transport']] ?? null) : null,
             'invoice' => $invoice,
+            'term' => is_array($info['term'] ?? null) ? $info['term'] : null,
             'volume_labels' => FulfillmentShipment::volumeLabels((int) $row['id'], isset($logistics['volumes']) ? (int) $logistics['volumes'] : null),
             'items' => $lines,
         ];
