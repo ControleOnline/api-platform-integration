@@ -16,6 +16,7 @@ use Doctrine\ORM\EntityManagerInterface;
 class ProductAssistantSettingsService
 {
     private const AI_TYPE = 'support';
+    private const LEGACY_AI_NAMES = ['Assistente de Suporte IA', 'Assistente Comercial IA'];
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -48,7 +49,14 @@ class ProductAssistantSettingsService
         $people = $peopleId ? $this->entityManager->getRepository(People::class)->find($peopleId) : null;
 
         if ($people instanceof People) {
-            return ['name' => (string) $people->getName(), 'people_id' => (int) $people->getId()];
+            // AI people still carrying the old generic names show the company's name, as TicketAttendanceService
+            // does when it next touches them (app-community#1771).
+            $name = trim((string) $people->getName());
+            if ($name === '' || in_array($name, self::LEGACY_AI_NAMES, true)) {
+                $name = TicketAttendanceService::companyName($company);
+            }
+
+            return ['name' => $name, 'people_id' => (int) $people->getId()];
         }
 
         return ['name' => TicketAttendanceService::companyName($company), 'people_id' => null];
