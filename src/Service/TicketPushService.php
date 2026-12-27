@@ -4,6 +4,7 @@ namespace ControleOnline\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
 use GuzzleHttp\Exception\RequestException;
+use Psr\Cache\CacheItemPoolInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -13,8 +14,13 @@ use Psr\Log\LoggerInterface;
  *
  * One app per phone (api-platform-integration#420): android entries of the same person that carry
  * the same phoneId are the same phone (Gestor and CRM side by side), so only one of them gets the
- * push, picked by the task type (APP_ORDER). Entries without phoneId (older apps) and web entries
- * are sent as before.
+ * push, picked by the task type (APP_ORDER). Android entries stored on the same device row are the
+ * same phone too, even when one app has no phoneId yet (app-community#2182). Other entries without
+ * phoneId (older apps) and web entries are sent as before.
+ *
+ * A queued warning is shown once (app-community#2182): each phone/browser that got it is remembered
+ * by the delivery key of the message, so a retry or redelivery skips it. Android pushes carry the
+ * tag of the request, so a new message of the same request replaces its notification.
  */
 class TicketPushService
 {
@@ -32,23 +38,28 @@ class TicketPushService
     ];
     private const DEFAULT_APP_ORDER = ['manager', 'crm'];
 
+    /** How long a delivered warning is remembered; Messenger redelivers a stuck message every hour. */
+    private const DELIVERED_TTL = 172800;
+
     public function __construct(
         private EntityManagerInterface $manager,
         private FirebaseCloudMessagingService $fcm,
         private ?LoggerInterface $logger = null,
         private ?NotificationRecipientPreferencesService $preferences = null,
         private ?DevicePushTokenService $pushTokens = null,
+        private ?CacheItemPoolInterface $deliveries = null,
     ) {}
 
     /**
      * Only to recipients whose saved preferences keep this type on push
      * (api-platform-integration#375): "ticket" for new request/answer,
      * "ticketEscalation" for the AI resume escalation. $taskType (relationship, support...) picks
-     * the app on a phone with more than one (APP_ORDER).
+     * the app on a phone with more than one (APP_ORDER). $deliveryKey is the same on every retry of
+     * one queued warning: a phone or browser that already got it is skipped ('' = no memory).
      *
      * @param list<int> $peopleIds
      */
-    public function send(array $peopleIds, string $title, string $body, int $taskId, string $type = 'ticket', string $taskType = ''): int
+    public function send(array $peopleIds, string $title, string $body, int $taskId, string $type = 'ticket', string $taskType = '', string $deliveryKey = ''): int
     {
         if ($this->preferences !== null) {
             $before = array_values(array_unique(array_filter(array_map('intval', $peopleIds))));
@@ -65,13 +76,24 @@ class TicketPushService
             return 0;
         }
         $data = ['route' => 'TicketConversation', 'taskId' => (string) $taskId];
-        $web = ['link' => self::ticketUrl($taskId), 'tag' => 'conversation-' . $taskId];
+        $tag = 'conversation-' . $taskId;
+        $web = ['link' => self::ticketUrl($taskId), 'tag' => $tag];
         $sent = 0;
         foreach (self::deliveryGroups($this->tokenEntries($peopleIds), $taskType) as $group) {
+            $memory = $this->deliveredItem($deliveryKey, $group);
+            if ($memory?->isHit()) {
+                $this->logger?->info('Ticket push already delivered to this phone/browser; retry skipped.', [
+                    'taskId' => $taskId,
+                    'peopleId' => $group[0]['peopleId'],
+                    'apps' => array_column($group, 'app'),
+                ]);
+                continue;
+            }
             foreach ($group as $index => $entry) {
-                $result = $this->deliver([$entry['token'] => $entry['platform']], $title, $body, $data, $web)[0];
+                $result = $this->deliver([$entry['token'] => $entry['platform']], $title, $body, $data, $web, ['tag' => $tag])[0];
                 if ($result['ok']) {
                     $sent++;
+                    $this->rememberDelivered($memory);
                     if (count($group) > 1) {
                         $this->logger?->info('Ticket push sent to one app of the phone.', [
                             'taskId' => $taskId,
@@ -109,27 +131,55 @@ class TicketPushService
 
     /**
      * Delivery attempts: each group is tried in order until one entry is delivered. Android entries
-     * of the same person and phoneId form one group, ordered by appOrder (unlisted apps last, newest
-     * first); every other entry (web, or android without phoneId) is a group of its own, as before.
-     * A token is sent once even if it shows up in more than one entry.
+     * of the same person that share a phoneId or a device row form one group (app-community#2182:
+     * the Gestor may still have no phoneId while the CRM on the same row has one), ordered by
+     * appOrder (unlisted apps last, newest first); every other entry (web, or android alone on its
+     * row without phoneId) is a group of its own, as before. A token is sent once even if it shows
+     * up in more than one entry.
      *
      * @param list<array{deviceId: int, device: string, app: string, platform: string, token: string, peopleId: int, updatedAt: string, phoneId: string}> $entries
      * @return list<non-empty-list<array{deviceId: int, device: string, app: string, platform: string, token: string, peopleId: int, updatedAt: string, phoneId: string}>>
      */
     public static function deliveryGroups(array $entries, string $taskType): array
     {
-        $groups = [];
-        $seen = [];
+        $unique = [];
         foreach ($entries as $entry) {
-            if (isset($seen[$entry['token']])) {
-                continue;
+            if (!isset($unique[$entry['token']])) {
+                $unique[$entry['token']] = $entry + ['phoneId' => ''];
             }
-            $seen[$entry['token']] = true;
-            $phoneId = (string) ($entry['phoneId'] ?? '');
-            $key = $entry['platform'] === 'android' && $phoneId !== ''
-                ? 'phone:' . $entry['peopleId'] . ':' . $phoneId
-                : 'token:' . $entry['token'];
-            $groups[$key][] = $entry + ['phoneId' => $phoneId];
+        }
+        $unique = array_values($unique);
+
+        // Union-find over the phone keys: entries linked by a phoneId or by a device row are one phone.
+        $parent = [];
+        $find = static function (string $key) use (&$parent): string {
+            while ($parent[$key] !== $key) {
+                $key = $parent[$key] = $parent[$parent[$key]];
+            }
+
+            return $key;
+        };
+        $rootOf = [];
+        foreach ($unique as $index => $entry) {
+            $keys = ['token:' . $entry['token']];
+            if ($entry['platform'] === 'android') {
+                $phoneId = (string) $entry['phoneId'];
+                if ($phoneId !== '') {
+                    $keys[] = 'phone:' . $entry['peopleId'] . ':' . $phoneId;
+                }
+                if ((int) $entry['deviceId'] > 0) {
+                    $keys[] = 'row:' . $entry['peopleId'] . ':' . (int) $entry['deviceId'];
+                }
+            }
+            foreach ($keys as $key) {
+                $parent[$key] ??= $key;
+                $parent[$find($key)] = $find($keys[0]);
+            }
+            $rootOf[$index] = $keys[0];
+        }
+        $groups = [];
+        foreach ($unique as $index => $entry) {
+            $groups[$find($rootOf[$index])][] = $entry;
         }
         $order = array_flip(self::appOrder($taskType));
         foreach ($groups as &$group) {
@@ -141,6 +191,59 @@ class TicketPushService
         return array_values($groups);
     }
 
+    /**
+     * Cache entry that remembers this warning reached this phone/browser (app-community#2182), or
+     * null without a key or a cache. A cache failure never blocks the push.
+     *
+     * @param non-empty-list<array{deviceId: int, platform: string, token: string, peopleId: int}> $group
+     */
+    private function deliveredItem(string $deliveryKey, array $group): ?\Psr\Cache\CacheItemInterface
+    {
+        if ($deliveryKey === '' || $this->deliveries === null) {
+            return null;
+        }
+        try {
+            return $this->deliveries->getItem(self::deliveredCacheKey($deliveryKey, $group));
+        } catch (\Throwable $e) {
+            $this->logger?->warning('Ticket push delivery memory unavailable.', ['error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
+
+    private function rememberDelivered(?\Psr\Cache\CacheItemInterface $memory): void
+    {
+        if ($memory === null) {
+            return;
+        }
+        try {
+            $this->deliveries?->save($memory->set(true)->expiresAfter(self::DELIVERED_TTL));
+        } catch (\Throwable $e) {
+            $this->logger?->warning('Unable to remember a delivered ticket push.', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * PSR-6 safe key (no reserved characters) for one warning on one phone/browser. A phone is named
+     * by its person and device rows, not its tokens, so a token dropped between retries (dead token,
+     * next app tried) does not make the same phone look new.
+     *
+     * @param non-empty-list<array{deviceId: int, platform: string, token: string, peopleId: int}> $group
+     */
+    public static function deliveredCacheKey(string $deliveryKey, array $group): string
+    {
+        $names = array_map(
+            static fn (array $entry): string => $entry['platform'] === 'android' && (int) $entry['deviceId'] > 0
+                ? 'p' . (int) $entry['peopleId'] . ':d' . (int) $entry['deviceId']
+                : 't' . $entry['token'],
+            $group,
+        );
+        $names = array_values(array_unique($names));
+        sort($names);
+
+        return 'ticket_push_' . hash('sha256', $deliveryKey . '|' . implode('|', $names));
+    }
+
     /** FCM says the token will never work again (app uninstalled, data cleared, token rotated). */
     public static function isGoneToken(string $error): bool
     {
@@ -148,21 +251,30 @@ class TicketPushService
     }
 
     /**
-     * One FCM call per token; never throws. The web options (link, tag) only go to browser tokens.
+     * One FCM call per token; never throws. The web options (link, tag) only go to browser tokens,
+     * the android options (tag) only to phone tokens.
      *
      * @param array<string, string> $tokens token => platform (android|web)
      * @param array<string, string> $data
      * @param array{link?: ?string, tag?: ?string} $web
+     * @param array{tag?: ?string} $android
      * @return list<array{tokenHash: string, platform: string, ok: bool, response: string, error: string}>
      */
-    public function deliver(array $tokens, string $title, string $body, array $data, array $web = []): array
+    public function deliver(array $tokens, string $title, string $body, array $data, array $web = [], array $android = []): array
     {
         $results = [];
         foreach ($tokens as $token => $platform) {
             $token = (string) $token;
             $result = ['tokenHash' => self::tokenHash($token), 'platform' => $platform, 'ok' => false, 'response' => '', 'error' => ''];
             try {
-                $response = $this->fcm->sendNotificationToToken($token, $title, $body, $data, [], $platform === 'web' ? array_filter($web) : []);
+                $response = $this->fcm->sendNotificationToToken(
+                    $token,
+                    $title,
+                    $body,
+                    $data,
+                    $platform === 'android' ? array_filter($android) : [],
+                    $platform === 'web' ? array_filter($web) : [],
+                );
                 $result['ok'] = true;
                 $result['response'] = (string) ($response['name'] ?? json_encode($response));
             } catch (\Throwable $e) {
