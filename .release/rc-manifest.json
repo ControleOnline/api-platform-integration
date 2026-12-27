@@ -1,33 +1,30 @@
 {
-  "version": "1.0.121",
+  "version": "1.0.122",
   "rc": 1,
-  "branch": "rc/1.0.121-rc.1",
-  "baseStaging": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
-  "baseMaster": "8dbecd97597cb161cdd823dd64e3977891ee7d88",
+  "branch": "rc/1.0.122-rc.1",
+  "baseStaging": "1ab4e302e9c4c148e5311b4013e8cb08ced76f0d",
+  "baseMaster": "159979f54a40f7650ddd908bb520149415033f33",
   "tasks": [
-    571
+    578
   ],
   "coveredIssues": [
-    "ControleOnline/app-community#2182"
+    "ControleOnline/ui-common#334"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "964ccbbeb3d0d1f8e9fe0aaa1fcbe9fa3f65ff2b"
+    "ControleOnline/api-platform-integration": "68f9810"
   },
   "sources": {
-    "task-571": [
-      "bfb02ef"
+    "task-578": [
+      "68f9810 (PR #579)"
     ]
   },
-  "excluded": {
-    "37c6fea": "services.yaml exclude for MercadoLivreOrderShipmentStore (#147); that class only exists on dev, not needed on master/staging"
-  },
   "preservedTasks": [
+    571,
     564,
     2090
   ],
-  "validation": "Base = staging 8dbecd9 (rc/1.0.119-rc.1, tree == master) + cherry-pick -x of bfb02ef, clean. TicketPushService, SendTicketPushMessage, TicketPushMessageHandler and both tests blob-identical to dev and task-571 tip; FirebaseCloudMessagingService identical to dev.",
-  "policy": "agents-brain-community#534 (Working + gates complete -> homologation); gates QA+Security+Design/UX accepted on app-community#2182",
+  "validation": "Base = staging 1ab4e30 (rc/1.0.121-rc.1, tree == master v1.0.121) + cherry-pick -x of 68f9810, clean. Only migrations/Version20261227183000.php (pt-BR common/screen_error upsert); php -l ok.",
   "force_deploy": true
 }
