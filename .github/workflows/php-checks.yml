@@ -79,10 +79,10 @@ jobs:
           set -e
           composer require --dev --no-interaction --no-progress doctrine/orm:^3.2 >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MarketplaceClientLinkServiceTest.php
-      - name: Device push token, recipient preferences and one app per phone (SQLite, api-platform-integration#375 #420)
+      - name: Device push token, recipient preferences and one app per phone (SQLite, api-platform-integration#375 #420, app-community#2182)
         run: |
           set -e
-          composer require --dev --no-interaction --no-progress symfony/service-contracts:^3 >/dev/null
+          composer require --dev --no-interaction --no-progress symfony/service-contracts:^3 psr/cache:^3 >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/DevicePushTokenServiceTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/NotificationRecipientPreferencesServiceTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Message/SendTicketPushMessageTest.php
