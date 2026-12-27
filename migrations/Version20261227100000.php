@@ -64,7 +64,7 @@ final class Version20261227100000 extends AbstractMigration
         ['message', 'offline', 'Sem conexão'],
         ['message', 'offlineHint', 'Verifique a internet e tente de novo.'],
         ['message', 'loadError', 'Não foi possível consultar o produto.'],
-        ['message', 'hidden', 'Assistente oculto. Para voltar, abra Menu › Assistente.'],
+        ['message', 'hidden', 'Assistente oculto até você abrir o app de novo.'],
         ['message', 'dragToClose', 'Solte aqui para ocultar'],
         ['message', 'saved', 'Configuração salva'],
         ['message', 'saveError', 'Não foi possível salvar a configuração.'],
