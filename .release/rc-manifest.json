@@ -1,23 +1,18 @@
 {
-  "version": "1.0.117",
+  "version": "1.0.96",
   "rc": 1,
-  "branch": "rc/1.0.117-rc.1",
-  "baseMaster": "69fec8f17d14d9242580713503799f84fe855804",
-  "baseStaging": "3a13fe505b319ed72e6d4f619e6de5dcfa878eb2",
+  "branch": "rc/1.0.96-rc.1",
+  "baseMaster": "1f48b9af3fd682f4f40292048846b8b29f926d53",
+  "baseTag": "v1.0.95",
   "tasks": [
-    534
+    399
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "961829dfb95209d1dd229c3a41c226526bb30a77"
+    "ControleOnline/api-platform-integration": "758728a8383d1f8a80c221a6d4b02ae46ebfeaf4"
   },
-  "preserves": "master v1.0.116 (bloco 3; contém 1.0.112 bloco 5 e 1.0.114 bloco 4)",
-  "composition": {
-    "task-534": [
-      "05e78d1"
-    ]
-  },
-  "policy": "ordem Luiz 26/12 18:22 (bloco 3 Jagunços/ML); agents-brain-community#649",
-  "force_deploy": true
+  "validation": {
+    "rc1": "Clips Mercado Livre (#399): MercadoLivreClient/ListingService getItemClips + uploadItemClip (GET /marketplace/items/{id}/clips, POST .../clips/upload multipart file+site_id), validacao extensao+magic bytes, anuncio ativo, erro ML sanitizado + hint tela do vendedor em 403; wrappers MCP. PR #400 mergeado em dev, lint-and-unit + source-policy verdes, MercadoLivreListingServiceTest 17/17. Par obrigatorio com api-platform-mcp 1.0.83 (interface nova)."
+  }
 }
