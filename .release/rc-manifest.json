@@ -1,25 +1,29 @@
 {
-  "version": "1.0.123",
+  "version": "1.0.124",
   "rc": 1,
-  "branch": "rc/1.0.123-rc.1",
-  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
+  "branch": "rc/1.0.124-rc.1",
+  "baseMaster": "985d4e7fe6a749dcfe5432b6dc025d5833b98f20",
+  "baseStaging": "d386873439876c47e7775d56fbd8b8a71e7e1b12",
   "tasks": [
-    586
+    584
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#586"
+    "ControleOnline/api-platform-integration#584",
+    "ControleOnline/app-community#2330"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
+    "ControleOnline/api-platform-integration": "985d4e7fe6a749dcfe5432b6dc025d5833b98f20"
   },
   "sources": {
-    "task-586": [
-      "839b5ab",
-      "0b635a6"
+    "task-584": [
+      "58947e3",
+      "4835ce5",
+      "4a7f28c",
+      "4c1e966"
     ]
   },
-  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
+  "validation": "master 1.0.123 + cherry-pick -x dos 4 commits da task-584 (PRs #585, #588, #591). Conflito resolvido sem mudar comportamento: master nao tem o refactor #147 (shipments() store), entao a RC usa storeOrderShipment/readOrderShipment do master (read identico a MercadoLivreOrderShipmentStore::read do dev) e o php-checks so ganha a linha do MercadoLivreShipmentOrdersTest. QA, Security e Design/UX aceitos em app-community#2330.",
   "force_deploy": true
 }
