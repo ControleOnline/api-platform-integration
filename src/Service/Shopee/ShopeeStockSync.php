@@ -6,11 +6,11 @@ namespace ControleOnline\Service\Shopee;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
-use ControleOnline\Entity\ProductInventory;
+use ControleOnline\Service\ExtraDataService;
 use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * Pushes the local available stock of the company products to its Shopee shop.
+ * Pushes the ERP stock of the source warehouse (never Full, see ShopeeStockPolicy) to its Shopee shop.
  * Local products are matched by SKU against item_sku (no variations) or
  * model_sku (variations). Unchanged quantities are skipped to save API quota.
  */
@@ -23,11 +23,13 @@ class ShopeeStockSync
         private readonly ShopeeProductOperations $products,
         private readonly ShopeeConnectionStore $store,
         private readonly ShopeeWriteAudit $audit,
+        private readonly ShopeeStockPolicy $policy,
+        private readonly ExtraDataService $extraData,
     ) {
     }
 
     /** @param list<string> $skus optional subset; empty = every product with SKU */
-    public function syncStock(People $company, array $skus = [], int $limit = 500): array
+    public function syncStock(People $company, array $skus = [], int $limit = 500, bool $dryRun = false): array
     {
         $limit = max(1, min(self::MAX_PRODUCTS, $limit));
         $quantities = $this->localQuantities($company, $skus, $limit);
@@ -57,6 +59,12 @@ class ShopeeStockSync
         }
         $updated = 0;
         $failures = [];
+        if ($dryRun) {
+            return [
+                'success' => true, 'dry_run' => true, 'would_update' => array_sum(array_map('count', $byItem)), 'unchanged' => $unchanged,
+                'unmatched_skus' => array_slice($unmatched, 0, 200), 'scanned_items' => $catalog['scanned'] ?? 0,
+            ];
+        }
         foreach ($byItem as $itemId => $stocks) {
             $result = $this->products->updateStockList($company, (int) $itemId, $stocks, 'sync_stock');
             if (!empty($result['success'])) {
@@ -82,7 +90,7 @@ class ShopeeStockSync
         return $response;
     }
 
-    /** @return array<string, int> sku => available quantity summed across the product inventories */
+    /** @return array<string, int> sku => available quantity in the source warehouse (products without a row there are skipped) */
     private function localQuantities(People $company, array $skus, int $limit): array
     {
         $criteria = ['company' => $company];
@@ -91,15 +99,14 @@ class ShopeeStockSync
             $criteria['sku'] = $skus;
         }
         $quantities = [];
-        $inventoryRepository = $this->entityManager->getRepository(ProductInventory::class);
         foreach ($this->entityManager->getRepository(Product::class)->findBy($criteria, ['id' => 'ASC']) as $product) {
             $sku = trim((string) $product->getSku());
             if ($sku === '' || isset($quantities[$sku])) {
                 continue;
             }
-            $available = 0;
-            foreach ($inventoryRepository->findBy(['product' => $product]) as $row) {
-                $available += max(0, (int) $row->getAvailable());
+            $available = $this->policy->available($company, (int) $product->getId());
+            if ($available === null) {
+                continue;
             }
             $quantities[$sku] = $available;
             if (count($quantities) >= $limit) {
@@ -108,5 +115,41 @@ class ShopeeStockSync
         }
 
         return $quantities;
+    }
+
+    /**
+     * Sends the source-warehouse stock of the given ERP products to the Shopee items linked to them by the publisher
+     * (extra data Shopee/Product item_id). Used right after a sale on another channel; the periodic sync by SKU covers
+     * the products that are not linked.
+     *
+     * @param list<int> $productIds
+     * @return array{success: bool, pushed: int, skipped: int, unlinked: list<int>, failures: list<array<string, mixed>>}
+     */
+    public function pushProducts(People $company, array $productIds): array
+    {
+        $pushed = 0;
+        $skipped = 0;
+        $unlinked = [];
+        $failures = [];
+        foreach (array_unique(array_map('intval', $productIds)) as $productId) {
+            $itemId = (int) ($this->extraData->getExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'Product', $productId, ShopeePublisher::LINK_FIELD) ?? 0);
+            $available = $this->policy->available($company, $productId);
+            if ($available === null) {
+                $skipped++;
+                continue;
+            }
+            if ($itemId <= 0) {
+                $unlinked[] = $productId;
+                continue;
+            }
+            $result = $this->products->updateStockList($company, $itemId, [0 => $available], 'push_stock');
+            if (!empty($result['success'])) {
+                $pushed++;
+            } else {
+                $failures[] = ['product_id' => $productId, 'item_id' => $itemId, 'error' => $result['error'] ?? 'request_failed'];
+            }
+        }
+
+        return ['success' => $failures === [], 'pushed' => $pushed, 'skipped' => $skipped, 'unlinked' => $unlinked, 'failures' => $failures];
     }
 }

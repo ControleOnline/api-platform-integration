@@ -39,6 +39,20 @@ class ShopeeConnectionStore
         return $this->refreshToken($company) !== '' && $this->shopId($company) > 0;
     }
 
+    /** @return list<People> companies of the current tenant with a connected shop */
+    public function connectedCompanies(): array
+    {
+        $companies = [];
+        foreach ($this->entityManager->getRepository(Config::class)->findBy(['configKey' => self::SHOP_ID]) as $config) {
+            $people = $config instanceof Config ? $config->getPeople() : null;
+            if ($people instanceof People && $this->isConnected($people)) {
+                $companies[(int) $people->getId()] = $people;
+            }
+        }
+
+        return array_values($companies);
+    }
+
     public function shopId(People $company): int
     {
         return (int) $this->read($company, self::SHOP_ID);
@@ -70,6 +84,18 @@ class ShopeeConnectionStore
     public function storeShopId(People $company, int $shopId): void
     {
         $this->write($company, self::SHOP_ID, (string) $shopId);
+    }
+
+    /** Stores the Shopee app credentials (partner id/key) as private configs of the company. */
+    public function storePartnerCredentials(People $company, string $partnerId, string $partnerKey): void
+    {
+        $this->write($company, self::PARTNER_ID, $partnerId);
+        $this->write($company, self::PARTNER_KEY, $partnerKey);
+    }
+
+    public function hasPartnerCredentials(People $company): bool
+    {
+        return $this->appCredential($company, self::PARTNER_ID) !== '' && $this->appCredential($company, self::PARTNER_KEY) !== '';
     }
 
     public function clearConnection(People $company): void
