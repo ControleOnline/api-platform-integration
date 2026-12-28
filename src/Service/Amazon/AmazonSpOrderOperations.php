@@ -6,6 +6,7 @@ namespace ControleOnline\Service\Amazon;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\AmazonSpService;
+use ControleOnline\Service\Marketplace\MarketplaceStockBroadcaster;
 
 /**
  * Seller orders (Orders API v0). Only non-restricted fields are returned:
@@ -21,6 +22,8 @@ class AmazonSpOrderOperations
     public function __construct(
         private readonly AmazonSpService $amazonSpService,
         private readonly AmazonSpOrderImporter $importer,
+        private readonly ?AmazonSpFeedOperations $feeds = null,
+        private readonly ?MarketplaceStockBroadcaster $broadcaster = null,
     ) {
     }
 
@@ -75,12 +78,17 @@ class AmazonSpOrderOperations
         }
         $counts = ['imported' => 0, 'skipped' => 0, 'failed' => 0];
         $rows = [];
+        $moved = [];
         foreach ($list['orders'] as $order) {
             $orderId = (string) ($order['amazon_order_id'] ?? '');
             $existing = $orderId !== '' ? $this->importer->findImported($company, $orderId) : null;
             if ($orderId === '' || $existing !== null) {
                 $counts['skipped']++;
                 $rows[] = ['remote_id' => $orderId, 'local_id' => $existing?->getId(), 'status' => 'already_imported'];
+                if ($existing !== null) {
+                    // Status change on Amazon (for example a cancellation) puts the stock back, once.
+                    $moved = array_merge($moved, $this->importer->refresh($company, $existing, $order));
+                }
                 continue;
             }
             $items = $this->fetchOrderItems($company, $orderId);
@@ -90,6 +98,9 @@ class AmazonSpOrderOperations
                 $local = null;
             }
             $counts[$local !== null ? 'imported' : 'failed']++;
+            if ($local !== null) {
+                $moved = array_merge($moved, $this->importer->movedProducts($local));
+            }
             $rows[] = ['remote_id' => $orderId, 'local_id' => $local?->getId(), 'status' => $local !== null ? 'imported' : 'import_failed'];
         }
         $this->amazonSpService->store()->storeState($company, [
@@ -97,7 +108,31 @@ class AmazonSpOrderOperations
             'last_orders_import_count' => $counts['imported'],
         ]);
 
-        return ['success' => $counts['failed'] === 0] + $counts + ['orders' => $rows];
+        $moved = array_values(array_unique($moved));
+
+        return ['success' => $counts['failed'] === 0] + $counts + ['orders' => $rows] + $this->pushStock($company, $moved);
+    }
+
+    /**
+     * ERP is the single stock source: after a sale (or cancellation) the quantity of the affected products goes
+     * back to Amazon and to the other channels.
+     *
+     * @param list<int> $productIds
+     */
+    private function pushStock(People $company, array $productIds): array
+    {
+        if ($productIds === []) {
+            return [];
+        }
+        $out = ['stock_moved_products' => count($productIds), 'stock_push' => []];
+        if ($this->feeds !== null) {
+            $out['stock_push']['amazon'] = $this->feeds->pushProducts($company, $productIds);
+        }
+        if ($this->broadcaster !== null) {
+            $out['stock_push'] += $this->broadcaster->broadcast($company, $productIds, ['amazon']);
+        }
+
+        return $out;
     }
 
     /** @return list<array<string, mixed>>|null */
