@@ -69,7 +69,7 @@ final class MercadoLivreListingServiceTest extends TestCase
     public function testCreateThenPauseReportsFinalStatus(): void
     {
         $this->client->method('findSellerItemIdsBySku')->with('123', 'IA-5255-PRETO')->willReturn([]);
-        $this->client->expects(self::once())->method('createItem')->with($this->item())
+        $this->client->expects(self::once())->method('createItem')->with($this->payload())
             ->willReturn(['status' => 201, 'body' => ['id' => 'MLB999', 'status' => 'active', 'permalink' => 'https://produto.mercadolivre.com.br/MLB-999']]);
         $this->client->expects(self::once())->method('updateItemStatus')->with('MLB999', 'paused')->willReturn(['id' => 'MLB999', 'status' => 'paused']);
 
@@ -298,6 +298,44 @@ final class MercadoLivreListingServiceTest extends TestCase
             'listing_type_id' => 'gold_special',
             'condition' => 'new',
             'seller_custom_field' => 'IA-5255-PRETO',
+            'ncm' => '8517.62.77',
         ];
+    }
+
+    /** What reaches Mercado Livre: the same item without the ERP-only NCM key. */
+    private function payload(): array
+    {
+        $item = $this->item();
+        unset($item['ncm']);
+
+        return $item;
+    }
+
+    public function testPublishingWithoutNcmIsRefusedBeforeAnyRequest(): void
+    {
+        $this->client->expects(self::never())->method('validateItem');
+        $this->client->expects(self::never())->method('createItem');
+        $this->client->expects(self::never())->method('findSellerItemIdsBySku');
+        $item = $this->payload();
+
+        self::assertSame('ncm_required', $this->service->createItem($this->provider, '123', $item, false, true)['error']);
+        self::assertSame('ncm_required', $this->service->createItem($this->provider, '123', $item, true, true)['error']);
+        $item['ncm'] = '1234';
+        self::assertSame('ncm_required', $this->service->createItem($this->provider, '123', $item, false, true)['error']);
+    }
+
+    public function testNcmIsRegisteredAsFiscalDataAndNeverSentInTheItemBody(): void
+    {
+        $this->client->method('findSellerItemIdsBySku')->willReturn([]);
+        $this->client->expects(self::once())->method('createItem')->with($this->payload())
+            ->willReturn(['status' => 201, 'body' => ['id' => 'MLB9', 'status' => 'active']]);
+        $this->client->expects(self::once())->method('requestRaw')
+            ->with('POST', '/items/fiscal_information', self::stringContains('"ncm":"85176277"'), 'application/json', $this->provider)
+            ->willReturn(['status' => 201, 'body' => []]);
+
+        $result = $this->service->createItem($this->provider, '123', $this->item(), false, false);
+
+        self::assertTrue($result['ncm_registered']);
+        self::assertSame('85176277', $result['ncm']);
     }
 }
