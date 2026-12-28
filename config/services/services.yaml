@@ -7,6 +7,8 @@ services:
     _instanceof:
         ControleOnline\Service\Imports\ImportProcessorInterface:
             tags: ['app.import_processor']
+        ControleOnline\Service\Marketplace\MarketplaceStockChannelInterface:
+            tags: ['app.marketplace_stock_channel']
     ControleOnline\:
         resource: '../../src/*'
         exclude:
