@@ -1,34 +1,34 @@
 {
-  "version": "1.0.127",
+  "version": "1.0.128",
   "rc": 1,
-  "branch": "rc/1.0.127-rc.1",
-  "baseMaster": "a740d77319cb2876f60dd3d4ccd06c1c46923d82",
+  "branch": "rc/1.0.128-rc.1",
+  "baseMaster": "9a978ce7ce6a0f2968b84c2bdcbeb52b0cc5e3f8",
   "tasks": [
-    352,
-    613,
-    22
+    611,
+    620,
+    455
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#352",
-    "ControleOnline/api-platform-integration#613",
-    "ControleOnline/ui-ppc#22"
+    "ControleOnline/api-platform-integration#611",
+    "ControleOnline/api-platform-integration#620",
+    "ControleOnline/api-platform-integration#455"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "a740d77319cb2876f60dd3d4ccd06c1c46923d82"
+    "ControleOnline/api-platform-integration": "9a978ce7ce6a0f2968b84c2bdcbeb52b0cc5e3f8"
   },
   "sources": {
-    "#612": [
-      "27c871573f7c0dbc28be1df140a8f9ed24ec487a"
+    "#616": [
+      "4def2c54abd85e057dce3d85d05ead53bd4cfdb9"
     ],
-    "#614": [
-      "d1b7a663385307e22f554f577654eddee49dd9ab"
+    "#621": [
+      "699de8df1773c4558a82de19a18637effaf03858"
     ],
-    "#615": [
-      "64753e021ee68b6db6d4a257b767df09934c26b3"
+    "#623": [
+      "e36d79543d97fde8d3504dd25ce97e7b196a9a6a"
     ]
   },
-  "validation": "master 1.0.126 + cherry-pick -x -m 1 dos merges de #612 (channel/worked_today), #614 (Amazon: estoque do galpão, pedidos, publicação dry-run) e #615 (Shopee: publicação dry-run, estoque do galpão, sync). Nada é ligado sozinho: rotinas e stock-master continuam desligados.",
+  "validation": "master 1.0.127 + cherry-pick -x -m 1 de #616 (NCM: comandos em dry-run, NCM obrigatório na publicação ML), #621 (credenciais Shopee/Amazon da plataforma, status e depósito do canal) e #623 (OAUTH_REDIRECT_BASE/OAUTH_FORWARD_BASE, relay no host auth). Sem env nova nada muda de comportamento. Dono pediu publicar logo (28/12 19:17).",
   "force_deploy": true
 }

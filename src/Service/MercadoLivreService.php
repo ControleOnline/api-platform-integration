@@ -3332,7 +3332,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
     private function buildOAuthCallbackUrl(string $apiBaseUrl, string $appDomain): string
     {
-        return rtrim($apiBaseUrl, '/') . '/oauth/mercadolivre/return';
+        return OAuthRedirectBase::resolve($apiBaseUrl) . '/oauth/mercadolivre/return';
     }
 
     private function resolveOAuthRedirectUri(string $apiBaseUrl, string $appDomain): string
