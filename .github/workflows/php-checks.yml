@@ -92,6 +92,7 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/TicketPushServiceTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/PrintSpoolPushTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MergeForcedGroupsTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/MessageHandler/PrintMercadoLivreLabelsMessageHandlerTest.php
       - name: OAuth state tenant binding controllers (app-community#2090, api-platform-integration#403)
         run: |
           set -e
