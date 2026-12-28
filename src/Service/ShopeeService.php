@@ -149,6 +149,17 @@ class ShopeeService
         return $result;
     }
 
+    /** Image upload to the Shopee media space with the app credentials of the company. */
+    public function uploadImage(People $provider, string $content, string $filename): array
+    {
+        return $this->shopeeClient->uploadImage(
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_ID),
+            $this->store->appCredential($provider, ShopeeConnectionStore::PARTNER_KEY),
+            $content,
+            $filename
+        );
+    }
+
     public function store(): ShopeeConnectionStore
     {
         return $this->store;

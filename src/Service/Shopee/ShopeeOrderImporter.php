@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\Shopee;
 
+use ControleOnline\Entity\Inventory;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderProduct;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\Status;
 use ControleOnline\Service\ExtraDataService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreStockService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\StatusService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,6 +31,8 @@ class ShopeeOrderImporter
         private readonly PeopleService $peopleService,
         private readonly StatusService $statusService,
         private readonly ExtraDataService $extraDataService,
+        private readonly ShopeeStockPolicy $stockPolicy,
+        private readonly ShopeeConnectionStore $store,
     ) {
     }
 
@@ -41,6 +45,96 @@ class ShopeeOrderImporter
         ]);
 
         return $order instanceof Order ? $order : null;
+    }
+
+    public const FIELD_OUT = 'stock_out_inventory';
+    public const FIELD_RESTORED = 'stock_restored';
+
+    /**
+     * Imports a new order or refreshes the status of one already imported, then moves its stock (idempotent).
+     *
+     * @param array<string, mixed> $order summarized by ShopeeOrderOperations
+     * @return array{order: Order, created: bool, products: list<int>} products = ERP products whose stock moved now
+     */
+    public function sync(People $company, array $order): array
+    {
+        $existing = $this->findImported($company, (string) $order['order_sn']);
+        if ($existing === null) {
+            $local = $this->import($company, $order);
+            $created = true;
+        } else {
+            $local = $existing;
+            $created = false;
+            $local->setStatus($this->resolveStatus((string) ($order['status'] ?? '')));
+            $local->setAlterDate(new \DateTimeImmutable());
+            $local->addOtherInformations(ShopeeConnectionStore::APP_CONTEXT, [
+                'id' => (string) $order['order_sn'],
+                'status' => $order['status'] ?? null,
+                'shipping_carrier' => $order['shipping_carrier'] ?? null,
+                'last_synced_at' => date('Y-m-d H:i:s'),
+            ]);
+            $this->entityManager->flush();
+        }
+
+        return ['order' => $local, 'created' => $created, 'products' => $this->applyStock($company, $local, (string) ($order['status'] ?? ''))];
+    }
+
+    /**
+     * Takes the sold quantity out of the source warehouse once (when the order is ready to ship or later) and puts it
+     * back once when Shopee confirms the cancellation. Returns after a return/refund are a physical decision, never
+     * automatic. Orders created before the shop was connected do not move stock.
+     *
+     * @return list<int> ERP product ids whose stock changed
+     */
+    private function applyStock(People $company, Order $order, string $remoteStatus): array
+    {
+        $inventoryId = (int) $this->stockPolicy->sourceInventoryId($company);
+        if ($inventoryId <= 0) {
+            return [];
+        }
+        $connectedAt = strtotime((string) ($this->store->state($company)['connected_at'] ?? '')) ?: null;
+        $orderDate = $order->getOrderDate() instanceof \DateTimeInterface ? $order->getOrderDate()->getTimestamp() : null;
+        if ($connectedAt !== null && ($orderDate === null || $orderDate < $connectedAt - 86400)) {
+            return [];
+        }
+        $realStatus = strtolower((string) $order->getStatus()?->getRealStatus());
+        // IN_CANCEL is only a request; the stock comes back when the cancellation is confirmed.
+        if ($remoteStatus === 'IN_CANCEL') {
+            $realStatus = 'open';
+        }
+        $moved = [];
+        foreach ($order->getOrderProducts() as $orderProduct) {
+            if (!$orderProduct instanceof OrderProduct || !$orderProduct->getId() || $orderProduct->getProduct() === null) {
+                continue;
+            }
+            $id = (int) $orderProduct->getId();
+            $out = (int) ($this->extraDataService->getExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_OUT) ?? 0);
+            $restored = $out !== 0 && $this->extraDataService->getExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_RESTORED) !== null;
+            $move = MercadoLivreStockService::decideMove($realStatus, $inventoryId, $out, $restored);
+            $productId = (int) $orderProduct->getProduct()->getId();
+            $quantity = (float) $orderProduct->getQuantity();
+            if ($move === 'out') {
+                $this->moveStock($inventoryId, $productId, -$quantity);
+                $this->extraDataService->upsertExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_OUT, (string) $inventoryId, 'text', 'shopee');
+                $moved[] = $productId;
+            } elseif ($move === 'restore') {
+                $this->moveStock($out, $productId, $quantity);
+                $this->extraDataService->upsertExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_RESTORED, date('c'), 'text', 'shopee');
+                $moved[] = $productId;
+            }
+        }
+
+        return $moved;
+    }
+
+    private function moveStock(int $inventoryId, int $productId, float $delta): void
+    {
+        $this->entityManager->getConnection()->executeStatement(
+            'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
+             VALUES (:inventory, :product, :delta, 0, 0, 0, 0, 0)
+             ON DUPLICATE KEY UPDATE available = available + VALUES(available)',
+            ['inventory' => $inventoryId, 'product' => $productId, 'delta' => $delta]
+        );
     }
 
     /** @param array<string, mixed> $order summarized by ShopeeOrderOperations */
@@ -69,13 +163,13 @@ class ShopeeOrderImporter
             'last_synced_at' => date('Y-m-d H:i:s'),
         ]);
         $this->entityManager->persist($local);
-        $this->addProducts($company, $local, $items);
+        $this->addProducts($company, $local, $items, $this->stockPolicy->sourceInventoryId($company));
         $this->entityManager->flush();
 
         return $local;
     }
 
-    private function addProducts(People $company, Order $order, array $items): void
+    private function addProducts(People $company, Order $order, array $items, ?int $inventoryId): void
     {
         foreach ($items as $item) {
             $product = $this->findProduct($company, $this->itemSku($item));
@@ -92,7 +186,9 @@ class ShopeeOrderImporter
             $orderProduct->setQuantity($quantity);
             $orderProduct->setPrice($unitPrice);
             $orderProduct->setTotal($unitPrice * $quantity);
-            $orderProduct->setOutInventory($product->getDefaultOutInventory());
+            // Sold from the source warehouse (galpão), never from Full.
+            $inventory = $inventoryId !== null ? $this->entityManager->find(Inventory::class, $inventoryId) : null;
+            $orderProduct->setOutInventory($inventory instanceof Inventory ? $inventory : $product->getDefaultOutInventory());
             $order->addOrderProduct($orderProduct);
             $this->entityManager->persist($orderProduct);
         }

@@ -5,20 +5,24 @@ declare(strict_types=1);
 namespace ControleOnline\Service\Marketplace;
 
 use ControleOnline\Entity\People;
-use ControleOnline\Service\Amazon\AmazonSpStockSource;
 use ControleOnline\Service\Shopee\ShopeeConnectionStore;
+use ControleOnline\Service\Shopee\ShopeeStockPolicy;
 use ControleOnline\Service\Shopee\ShopeeStockSync;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\ORM\EntityManagerInterface;
 
 /**
- * ERP -> Shopee leg of the shared stock. Thin adapter over ShopeeStockSync (api-platform-integration#352): the
- * Shopee sub-task owns that class and can replace this adapter once its own warehouse source is in place.
+ * ERP -> Shopee leg of the shared stock (api-platform-integration#352). Sends the source-warehouse quantity (never
+ * Full) of the products: straight to the listing the publisher linked, and by SKU for the ones that are not linked.
+ * Only while "marketplace-stock-master" is "erp" and the shop is connected.
  */
 class ShopeeStockChannel implements MarketplaceStockChannelInterface
 {
     public function __construct(
-        private readonly ShopeeStockSync $stockSync,
         private readonly ShopeeConnectionStore $store,
-        private readonly AmazonSpStockSource $stockSource,
+        private readonly ShopeeStockSync $stockSync,
+        private readonly ShopeeStockPolicy $policy,
+        private readonly EntityManagerInterface $entityManager,
     ) {
     }
 
@@ -29,18 +33,26 @@ class ShopeeStockChannel implements MarketplaceStockChannelInterface
 
     public function pushProducts(People $company, array $productIds): array
     {
-        if (!$this->stockSource->isErpMaster($company)) {
+        if (!$this->policy->isErpMaster($company)) {
             return ['success' => true, 'skipped' => 'stock_master_is_marketplace'];
         }
         if (!$this->store->isConnected($company)) {
             return ['success' => true, 'skipped' => 'not_connected'];
         }
-        // The SKUs come from the same own-warehouse query used for Amazon, so Full is never summed.
-        $skus = array_keys($this->stockSource->quantities($company, [], 2000, $productIds));
-        if ($skus === []) {
-            return ['success' => true, 'skipped' => 'no_products'];
+        $result = $this->stockSync->pushProducts($company, $productIds);
+        if ($result['unlinked'] !== []) {
+            $skus = $this->entityManager->getConnection()->fetchFirstColumn(
+                "SELECT sku FROM product WHERE id IN (:ids) AND company_id = :company AND sku <> ''",
+                ['ids' => $result['unlinked'], 'company' => (int) $company->getId()],
+                ['ids' => ArrayParameterType::INTEGER]
+            );
+            if ($skus !== []) {
+                $bySku = $this->stockSync->syncStock($company, array_map('strval', $skus), count($skus));
+                $result['by_sku'] = ['updated' => $bySku['updated'] ?? 0, 'unmatched' => count($bySku['unmatched_skus'] ?? []), 'error' => $bySku['error'] ?? null];
+                $result['success'] = $result['success'] && !empty($bySku['success']);
+            }
         }
 
-        return $this->stockSync->syncStock($company, $skus, count($skus));
+        return $result;
     }
 }

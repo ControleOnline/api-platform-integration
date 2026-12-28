@@ -25,6 +25,7 @@ class ShopeeClient
     public const AUTH_PARTNER_PATH = '/api/v2/shop/auth_partner';
     public const TOKEN_GET_PATH = '/api/v2/auth/token/get';
     public const TOKEN_REFRESH_PATH = '/api/v2/auth/access_token/get';
+    public const UPLOAD_IMAGE_PATH = '/api/v2/media_space/upload_image';
     /** Shopee answers with these codes when the access token is no longer valid (sic: "acceess"). */
     public const TOKEN_ERRORS = ['invalid_access_token', 'invalid_acceess_token'];
     private const THROTTLE_ERRORS = ['error_too_many_request', 'too_many_request', 'error_server', 'error_busy'];
@@ -126,6 +127,35 @@ class ShopeeClient
         ], $partnerKey);
     }
 
+    /**
+     * Uploads one image to the Shopee media space (public API: signed without shop token), as multipart.
+     *
+     * @return array{success: bool, image_id?: string, error?: string, message?: string}
+     */
+    public function uploadImage(string $partnerId, string $partnerKey, string $content, string $filename): array
+    {
+        if ($partnerId === '' || $partnerKey === '') {
+            return ['success' => false, 'error' => 'missing_partner_config'];
+        }
+        $boundary = 'shopee' . bin2hex(random_bytes(12));
+        $filename = preg_replace('/[^A-Za-z0-9._-]+/', '_', $filename) ?: 'image.jpg';
+        $body = "--{$boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{$filename}\"\r\n"
+            . "Content-Type: application/octet-stream\r\n\r\n{$content}\r\n--{$boundary}--\r\n";
+        $result = $this->send('POST', self::UPLOAD_IMAGE_PATH, [
+            'body' => $body,
+            'content_type' => 'multipart/form-data; boundary=' . $boundary,
+        ], static fn (int $timestamp): array => [
+            'base' => $partnerId . self::UPLOAD_IMAGE_PATH . $timestamp,
+            'query' => ['partner_id' => $partnerId, 'timestamp' => $timestamp],
+        ], $partnerKey);
+        $imageId = trim((string) ($result['data']['response']['image_info']['image_id'] ?? ''));
+        if (!$result['success'] || $imageId === '') {
+            return ['success' => false, 'error' => (string) ($result['error'] ?? 'upload_failed'), 'message' => (string) ($result['message'] ?? '')];
+        }
+
+        return ['success' => true, 'image_id' => $imageId];
+    }
+
     private function requestToken(string $partnerId, string $partnerKey, string $path, array $body): array
     {
         if ($partnerId === '' || $partnerKey === '') {
@@ -160,6 +190,11 @@ class ShopeeClient
             $request = ['headers' => ['Accept' => 'application/json'], 'timeout' => 30];
             if (array_key_exists('json', $options)) {
                 $request['json'] = $options['json'];
+            }
+            if (isset($options['body'])) {
+                $request['body'] = $options['body'];
+                $request['headers']['Content-Type'] = (string) ($options['content_type'] ?? 'application/octet-stream');
+                $request['timeout'] = 60;
             }
             try {
                 $response = $this->httpClient->request($method, $url, $request);
