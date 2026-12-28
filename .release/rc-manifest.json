@@ -1,30 +1,25 @@
 {
-  "version": "1.0.122",
+  "version": "1.0.123",
   "rc": 1,
-  "branch": "rc/1.0.122-rc.1",
-  "baseStaging": "1ab4e302e9c4c148e5311b4013e8cb08ced76f0d",
-  "baseMaster": "159979f54a40f7650ddd908bb520149415033f33",
+  "branch": "rc/1.0.123-rc.1",
+  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
   "tasks": [
-    578
+    586
   ],
   "coveredIssues": [
-    "ControleOnline/ui-common#334"
+    "ControleOnline/api-platform-integration#586"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "68f981011e717a486ef21b8d2b4d7a5180a6e17c"
+    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
   },
   "sources": {
-    "task-578": [
-      "68f9810 (PR #579)"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "preservedTasks": [
-    571,
-    564,
-    2090
-  ],
-  "validation": "Base = staging 1ab4e30 (rc/1.0.121-rc.1, tree == master v1.0.121) + cherry-pick -x of 68f9810, clean. Only migrations/Version20261227183000.php (pt-BR common/screen_error upsert); php -l ok.",
+  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
   "force_deploy": true
 }
