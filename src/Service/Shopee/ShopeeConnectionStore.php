@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\Shopee;
 
+use ControleOnline\Service\Marketplace\PlatformCredential;
 use ControleOnline\Entity\Config;
 use ControleOnline\Entity\Module;
 use ControleOnline\Entity\People;
@@ -61,6 +62,14 @@ class ShopeeConnectionStore
     public function refreshToken(People $company): string
     {
         return $this->read($company, self::REFRESH_TOKEN);
+    }
+
+    /** Unix time the cached access token stops being valid; null when none is stored. */
+    public function accessTokenExpiresAt(People $company): ?int
+    {
+        $expiresAt = (int) $this->read($company, self::ACCESS_TOKEN_EXPIRES_AT);
+
+        return $expiresAt > 0 ? $expiresAt : null;
     }
 
     /** Returns the cached access token while it is valid for at least five more minutes. */
@@ -124,16 +133,24 @@ class ShopeeConnectionStore
         return null;
     }
 
+    /** Platform environment first (one app for every company); the per-company config is only a fallback. */
     public function appCredential(People $company, string $key): string
     {
-        foreach ($this->credentialCompanies($company) as $candidate) {
-            $value = $this->read($candidate, $key);
-            if ($value !== '') {
-                return $value;
+        return PlatformCredential::resolve($key, function () use ($company, $key): string {
+            foreach ($this->credentialCompanies($company) as $candidate) {
+                $value = $this->read($candidate, $key);
+                if ($value !== '') {
+                    return $value;
+                }
             }
-        }
 
-        return trim((string) ($_ENV[$key] ?? $_SERVER[$key] ?? getenv($key) ?: ''));
+            return '';
+        });
+    }
+
+    public function platformConfigured(People $company): bool
+    {
+        return $this->hasPartnerCredentials($company);
     }
 
     public function state(People $company): array
