@@ -78,9 +78,49 @@ conectada; o `company_id` enviado pelo cliente nunca é prova de autorização.
 - **Auditoria:** toda escrita registra empresa, usuário, operação, alvo e resultado no log `Shopee`.
 - **Segredos:** tokens nunca são retornados nem logados; logs de erro trazem só path, status, código e `request_id`.
 
+## Autorização da loja pelo console (#352)
+
+Sem tela ainda (ui-common#242), o link sai pelo console, do servidor:
+
+```
+SHOPEE_PARTNER_ID=... SHOPEE_PARTNER_KEY=... php bin/console shopee:partner:set --domain=<tenant> --company=<id>   # grava, nunca imprime
+php bin/console shopee:partner:set --domain=<tenant> --company=<id> --check                                         # só diz se existe
+php bin/console shopee:oauth:link  --domain=<tenant> --company=<id>                                                 # imprime o link (vale ~5 min)
+```
+
+O dono da loja abre o link logado na conta Shopee e autoriza; a Shopee volta em `/oauth/shopee/return` e os tokens
+ficam na config privada da empresa. O host do retorno (`--api-base`, padrão `https://api.controleonline.com`) precisa ser o
+domínio de redirect cadastrado no app.
+
+## Publicação de produtos (#352)
+
+`shopee:publish --domain=<tenant> --company=<id> [--dry-run] [--limit=N] [--sku=...] [--markup=%] [--category=ID] [--allow-below-cost]`
+
+- Candidatos: produtos ativos da empresa com anúncio no Mercado Livre (fora duplicados mesclados), sem vínculo Shopee e
+  com saldo no depósito de origem. Título, descrição, fotos, peso/medidas (atributos `SELLER_PACKAGE_*`), marca e demais
+  atributos vêm do anúncio do ML; preço (+ `--markup`) e estoque vêm do ERP.
+- `--dry-run` monta e valida tudo sem escrever (sem loja conectada só roda as checagens locais). Com a loja conectada,
+  também resolve categoria (`category_recommend`), atributos obrigatórios, marca e canais logísticos, e lista o que bloqueia
+  (`missing_attribute:<nome>`, `missing_brand`, `net_below_cost`, `variations_not_supported_yet`...).
+- Sem `--dry-run` publica (padrão `--limit=1`, piloto): sobe as fotos, `add_item`, e grava o vínculo
+  (extra data `Shopee`/`Product`/`item_id`). O líquido depois das taxas CNPJ (`ShopeeFees`) precisa cobrir o custo.
+- Fora desta entrega: variações (`init_tier_variation`) e `tax_info` completo (só o NCM quando o ML traz).
+
+## Estoque único entre canais (#352)
+
+- Fonte: depósito de venda da empresa (`ShopeeStockPolicy`): config `shopee-stock-inventories` (`{"source": id}`), senão o
+  depósito "own" da tela do Mercado Livre, senão o primeiro depósito do tipo `sales`. Nunca o Full (`fulfillment`).
+- Pedido Shopee (`ShopeeOrderImporter::sync`): importa ou atualiza, baixa o estoque uma vez ao ficar pronto para envio e
+  devolve uma vez no cancelamento confirmado (`CANCELLED`; `IN_CANCEL` é só pedido). Devolução física nunca é automática.
+- Depois da baixa, `MarketplaceStockPropagator` envia a nova quantidade aos outros canais
+  (`MarketplaceStockChannelInterface`, tag `app.marketplace_stock_channel`): Mercado Livre (só com
+  `marketplace-stock-master` = `erp`, nunca no Full) e Shopee. **Amazon entra implementando a interface**.
+- Venda no Mercado Livre baixa o depósito como hoje; a rotina `shopee_sync` (a cada 10 min) envia o saldo à Shopee.
+- `shopee:sync --domain=<tenant> --company=<id> [--dry-run] [--stock-only|--orders-only]` roda o mesmo ciclo.
+
 ## Não suportado nesta entrega (não anunciado nas tools)
 
-- Criação de anúncios (`add_item`: exige categoria, atributos, imagens e canais logísticos por item).
+- Variações em anúncios criados pelo ERP.
 - Ações de expedição (`ship_order`), cancelamento, devoluções, chat/atendimento e promoções.
 - Estoque por armazém (`location_id`) para vendedores multi-armazém.
 - Autorização de conta principal (várias lojas por consentimento).

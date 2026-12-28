@@ -77,6 +77,9 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthReturnUrlGuardTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ThermalLabelEscPosTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreLabelAutoPrintTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeListingRulesTest.php
+          composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e
