@@ -6,6 +6,10 @@ use ControleOnline\Entity\Order;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentOrders;
 use PHPUnit\Framework\TestCase;
 
+if (!class_exists(Order::class)) {
+    require_once __DIR__ . '/../Support/OrderStub.php';
+}
+
 class MercadoLivreShipmentOrdersTest extends TestCase
 {
     public function testIdsKeepTheCartOrder(): void
