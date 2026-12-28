@@ -61,6 +61,9 @@ class MercadoLivreShippingService
 
         /** @var array<string, array{order: Order, orders: list<Order>, shipment: array}> $groups */
         $groups = [];
+        // Shipments packed today that already left (shipped): not pending any more, but part of "worked today".
+        $workedFinal = [];
+        $today = date('Y-m-d');
         foreach ($orders as $order) {
             if (!$order instanceof Order) {
                 continue;
@@ -68,7 +71,14 @@ class MercadoLivreShippingService
 
             $shipment = MercadoLivreService::readOrderShipment($order);
             $shipmentId = (string) ($shipment['id'] ?? '');
-            if ($shipmentId === '' || in_array($shipment['status'] ?? '', self::FINAL_STATUSES, true)) {
+            if ($shipmentId !== '' && in_array($shipment['status'] ?? '', self::FINAL_STATUSES, true)) {
+                if (($shipment['status'] ?? '') !== 'cancelled' && str_starts_with((string) ($shipment['packed_at'] ?? ''), $today)) {
+                    $workedFinal[$shipmentId]['orders'][] = $order;
+                    $workedFinal[$shipmentId]['shipment'] = $shipment;
+                }
+                continue;
+            }
+            if ($shipmentId === '') {
                 continue;
             }
 
@@ -132,6 +142,7 @@ class MercadoLivreShippingService
             'printable' => $printable,
             'waiting' => $waiting,
             'waiting_entries' => $waitingEntries,
+            'worked_final' => array_values($workedFinal),
             'print_danfe' => $this->mercadoLivreService->isLabelDanfeEnabled($provider),
         ];
     }
@@ -151,6 +162,11 @@ class MercadoLivreShippingService
     {
         $rows = [];
         $byMode = [];
+        $today = date('Y-m-d');
+        $worked = [];
+        foreach ($collected['worked_final'] ?? [] as $entry) {
+            $worked[] = $this->workedRow($this->describe($entry['orders'], $entry['shipment']));
+        }
         foreach ($collected['printable'] as $entry) {
             $shipment = $entry['shipment'];
             $mode = MercadoLivreShipmentSummary::modeLabel($shipment);
@@ -158,6 +174,9 @@ class MercadoLivreShippingService
             $row = $this->describe($entry['orders'] ?? [$entry['order']], $shipment);
             $row['label_cached'] = !empty($collected['label_cached'][$row['shipment_id']]);
             $rows[] = $row;
+            if ($row['packed'] && str_starts_with((string) $row['packed_at'], $today)) {
+                $worked[] = $this->workedRow($row);
+            }
         }
 
         return [
@@ -167,6 +186,27 @@ class MercadoLivreShippingService
             'waiting' => (object) ($collected['waiting'] ?? []),
             'print_danfe' => $collected['print_danfe'] ?? null,
             'shipments' => $rows,
+            // Everything packed (scanned) today, grouped by the screen per channel and delivery type (ui-ppc#22).
+            'worked_today' => $worked,
+        ];
+    }
+
+    /** Compact row of a shipment worked today: channel, delivery type and products only. */
+    private function workedRow(array $row): array
+    {
+        return [
+            'shipment_id' => $row['shipment_id'],
+            'channel' => $row['channel'],
+            'mode' => $row['mode'],
+            'logistic_type' => $row['logistic_type'],
+            'packed_at' => $row['packed_at'],
+            'products' => array_map(static fn (array $product): array => [
+                'product_id' => $product['product_id'],
+                'name' => $product['name'],
+                'sku' => $product['sku'],
+                'quantity' => $product['quantity'],
+                'variation' => $product['variation'],
+            ], $row['products']),
         ];
     }
 
@@ -451,6 +491,8 @@ class MercadoLivreShippingService
             'order_ids' => MercadoLivreShipmentOrders::ids($orders),
             'external_code' => (string) $first->getExternalCode(),
             'shipment_id' => (string) ($shipment['id'] ?? ''),
+            // Sales channel of the unit (contract of ui-ppc#22): the panel groups and brands rows by it.
+            'channel' => 'mercadolivre',
             'mode' => MercadoLivreShipmentSummary::modeLabel($shipment),
             'logistic_type' => (string) ($shipment['logistic_type'] ?? ''),
             'handling_limit' => $shipment['handling_limit'] ?? null,
