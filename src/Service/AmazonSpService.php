@@ -40,7 +40,7 @@ class AmazonSpService
         if ($appId === '') {
             return ['success' => false, 'error' => 'missing_application_id', 'message' => 'Configure OAUTH_AMAZON_APPLICATION_ID.'];
         }
-        $redirectUri = rtrim($apiBaseUrl, '/') . self::OAUTH_CALLBACK_PATH;
+        $redirectUri = OAuthRedirectBase::resolve($apiBaseUrl) . self::OAUTH_CALLBACK_PATH;
         $state = $this->oauthState->encode([
             'provider_id' => (int) $provider->getId(),
             'app_domain' => $appDomain,

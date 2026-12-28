@@ -318,7 +318,7 @@ class IntegrationController extends AbstractController
             return $this->providerErrorResponse();
         }
 
-        $redirectUri = $this->generateUrl('marketplace_integrations_uber_oauth_return', [], UrlGeneratorInterface::ABSOLUTE_URL);
+        $redirectUri = $this->oauthRedirectUri();
         $returnUrl = $this->buildReturnUrl($request, $payload['return_path'] ?? $request->query->get('return_path'));
         $state = $this->buildOAuthState($provider, $returnUrl);
 
@@ -327,6 +327,17 @@ class IntegrationController extends AbstractController
                 'state' => $state,
             ],
         ]));
+    }
+
+    /** Same redirect_uri for authorize and token exchange; OAUTH_REDIRECT_BASE moves it to the auth host. */
+    private function oauthRedirectUri(): string
+    {
+        $generated = $this->generateUrl('marketplace_integrations_uber_oauth_return', [], UrlGeneratorInterface::ABSOLUTE_URL);
+        if (\ControleOnline\Service\OAuthRedirectBase::env('OAUTH_REDIRECT_BASE') === '') {
+            return $generated;
+        }
+
+        return \ControleOnline\Service\OAuthRedirectBase::resolve('') . '/oauth/uber/return';
     }
 
     #[Route('/oauth/uber/return', name: 'marketplace_integrations_uber_oauth_return', methods: ['GET'])]
@@ -380,7 +391,7 @@ class IntegrationController extends AbstractController
             $result = $this->uberService->connectStoreViaOAuth(
                 $provider,
                 $authorizationCode,
-                $this->generateUrl('marketplace_integrations_uber_oauth_return', [], UrlGeneratorInterface::ABSOLUTE_URL)
+                $this->oauthRedirectUri()
             );
             if ((int) ($result['errno'] ?? 1) !== 0) {
                 throw new \RuntimeException((string) ($result['errmsg'] ?? 'Uber OAuth failed'), (int) ($result['errno'] ?? 500));
