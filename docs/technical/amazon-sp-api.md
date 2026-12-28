@@ -68,6 +68,25 @@ empresa** tem conexão Amazon antes de qualquer chamada.
 - **Auditoria:** toda escrita registra empresa, usuário, operação, alvo e resultado no log `Amazon`.
 - **Segredos:** tokens nunca são retornados nem logados; logs de erro trazem só operação, status e código Amazon.
 
+## Estoque único, publicação e pedidos (api-platform-integration#613)
+
+- **Origem do estoque:** um único depósito próprio por empresa, config `amazon-stock-inventories` (`{"own": id}`);
+  sem ela, o `own` de `mercado-livre-stock-inventories` (Jagunços: inventory 18). O Full nunca entra na soma e produto sem
+  linha no depósito é ignorado (nunca vai como zero). `amazon_sync_stock` e o envio automático usam só esse depósito.
+- **Envio automático** só com `marketplace-stock-master = erp` (mesma chave do Mercado Livre).
+- **Pedidos:** a importação baixa cada item do depósito próprio uma vez (`stock_out_inventory` em extra_data do
+  OrderProduct), estorna uma vez se a Amazon cancelar (`stock_restored`) e só mexe em pedidos criados depois da conexão
+  (`connected_at`). Rotina de manutenção `amazon_orders_sync` (a cada 10 min por empresa).
+- **Reenvio entre canais:** depois de cada movimento, a quantidade vai para a Amazon e, pelo
+  `MarketplaceStockBroadcaster`, para todo serviço que implemente `MarketplaceStockChannelInterface` (Mercado Livre e
+  Shopee já têm adaptador).
+- **Publicação:** `amazon:listings:publish --domain=<tenant> --company=<id> [--sku=..] [--limit=N] [--dry-run|--apply]`.
+  Padrão é dry-run: monta o JSON da Listings Items API por produto ativo (preço, quantidade do depósito, GTIN de
+  `product_barcode`, imagens públicas) e lista o que falta. Conectado, resolve ASIN e `productType` pelo GTIN no catálogo:
+  achou ASIN → oferta (`LISTING_OFFER_ONLY`); não achou → listing novo, validado contra os atributos obrigatórios do
+  Product Type Definition. Configs: `amazon-default-product-type`, `amazon-default-brand`. `--apply` publica **um** produto
+  piloto (antes `mode=VALIDATION_PREVIEW`; qualquer ERROR aborta) e para.
+
 ## Limitações conhecidas
 
 - Fulfillment/envio (MFN shipping, confirmShipment) não implementados nesta entrega.
