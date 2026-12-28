@@ -81,6 +81,24 @@ class OAuthController extends AbstractController
         return new JsonResponse($this->shopeeService->getConnectionStatus($provider));
     }
 
+    #[Route('/integrations/shopee/stock-inventory', name: 'integrations_shopee_stock_inventory', methods: ['POST'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function stockInventory(Request $request): JsonResponse
+    {
+        try {
+            $payload = $this->parseJsonBody($request);
+        } catch (\InvalidArgumentException) {
+            return new JsonResponse(['error' => 'Invalid JSON'], Response::HTTP_BAD_REQUEST);
+        }
+        $provider = $this->resolveProvider($request, $payload);
+        if (!$provider instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+        $result = $this->shopeeService->saveStockInventory($provider, (int) ($payload['inventory_id'] ?? 0));
+
+        return new JsonResponse($result, !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_BAD_REQUEST);
+    }
+
     #[Route('/integrations/shopee/disconnect', name: 'integrations_shopee_disconnect', methods: ['POST'])]
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function disconnect(Request $request): JsonResponse

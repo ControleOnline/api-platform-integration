@@ -94,6 +94,20 @@ class OAuthController extends AbstractController
         return new JsonResponse($this->amazonSpService->getConnectionStatus($provider));
     }
 
+    #[Route('/integrations/amazon/stock-inventory', name: 'integrations_amazon_stock_inventory', methods: ['POST'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function stockInventory(Request $request): JsonResponse
+    {
+        $payload = $this->jsonBody($request);
+        $provider = $this->resolveProvider($request, $payload);
+        if (!$provider instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+        $result = $this->amazonSpService->saveStockInventory($provider, (int) ($payload['inventory_id'] ?? 0));
+
+        return new JsonResponse($result, !empty($result['success']) ? Response::HTTP_OK : Response::HTTP_BAD_REQUEST);
+    }
+
     #[Route('/integrations/amazon/disconnect', name: 'integrations_amazon_disconnect', methods: ['POST'])]
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function disconnect(Request $request): JsonResponse

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service;
 
+use ControleOnline\Service\Marketplace\ChannelStockSettings;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Amazon\AmazonSpConnectionStore;
 use ControleOnline\Service\Amazon\AmazonSpOAuthState;
@@ -25,6 +26,7 @@ class AmazonSpService
         private readonly AmazonSpClient $amazonSpClient,
         private readonly AmazonSpConnectionStore $store,
         private readonly AmazonSpOAuthState $oauthState,
+        private readonly ?ChannelStockSettings $stockSettings = null,
     ) {
     }
 
@@ -101,9 +103,22 @@ class AmazonSpService
             'last_orders_import_at' => $state['last_orders_import_at'] ?? null,
             'last_stock_feed_id' => $state['last_stock_feed_id'] ?? null,
             'last_error_code' => $state['last_error_code'] ?? null,
+            // false = the platform app credentials are not set yet: the screen shows "Integração em homologação".
+            'configured' => $this->store->platformConfigured($provider),
+            'token_expires_at' => $this->isoTime($this->store->accessTokenExpiresAt($provider)),
             'key' => 'amazon',
             'label' => 'Amazon',
-        ];
+        ] + ($this->stockSettings?->describe($provider, 'amazon') ?? []);
+    }
+
+    public function saveStockInventory(People $provider, int $inventoryId): array
+    {
+        return $this->stockSettings?->save($provider, 'amazon', $inventoryId) ?? ['success' => false, 'error' => 'config_unavailable'];
+    }
+
+    private function isoTime(?int $timestamp): ?string
+    {
+        return $timestamp === null ? null : date('c', $timestamp);
     }
 
     public function disconnect(People $provider): array
