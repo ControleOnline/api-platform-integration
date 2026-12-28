@@ -6,6 +6,7 @@ namespace ControleOnline\Service\Google;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\OAuthRedirectBase;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientException;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -49,7 +50,10 @@ final class GoogleMarketingOAuthService
             ];
         }
 
-        $redirectUri = rtrim($apiBaseUrl, '/') . '/integrations/google-marketing/callback';
+        // Legacy callback path until OAUTH_REDIRECT_BASE (auth host) is set; the auth host only relays /oauth/google/return.
+        $redirectUri = OAuthRedirectBase::env('OAUTH_REDIRECT_BASE') === ''
+            ? rtrim($apiBaseUrl, '/') . '/integrations/google-marketing/callback'
+            : OAuthRedirectBase::resolve($apiBaseUrl) . '/oauth/google/return';
         $state = $this->state->encode([
             'provider_id' => $provider->getId(),
             'scope_set' => $scopeSet,
