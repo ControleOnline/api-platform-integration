@@ -38,10 +38,15 @@ class MercadoLivreShippingService
      * Label shipments of the last days, one entry per shipment (a cart with several orders shares one
      * label): the ones that print now and the count of those Mercado Livre does not release yet.
      *
+     * `$refreshOrderIds` (api-platform-integration#584): with `$refresh`, only the shipments holding one of these
+     * orders are synced with Mercado Livre; the others keep what is stored. null syncs every shipment.
+     *
+     * @param list<int>|null $refreshOrderIds
      * @return array{printable: list<array{order: Order, orders: list<Order>, shipment: array}>, waiting: array<string, int>}
      */
-    public function collectShipments(People $provider, bool $refresh = true): array
+    public function collectShipments(People $provider, bool $refresh = true, ?array $refreshOrderIds = null): array
     {
+        $refreshWanted = $refreshOrderIds === null ? null : array_flip(array_map('intval', $refreshOrderIds));
         $since = new \DateTimeImmutable('-' . self::LOOKBACK_DAYS . ' days');
         $orders = $this->entityManager->getRepository(Order::class)->createQueryBuilder('o')
             ->andWhere('o.app = :app')
@@ -72,20 +77,32 @@ class MercadoLivreShippingService
                 continue;
             }
 
-            if ($refresh && ($shipment['logistic_type'] ?? '') !== 'fulfillment') {
-                $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
-            }
-
             $groups[$shipmentId] = ['order' => $order, 'orders' => [$order], 'shipment' => $shipment];
+        }
+
+        // Synced after grouping, so a scoped refresh also finds a wanted order that is not the first of its cart.
+        // Every label tap used to sync all the week's shipments (one Mercado Livre call and one write each):
+        // slow, and two taps waited on each other's row locks until MySQL gave up (prod 2026-12-28, 500).
+        $synced = false;
+        foreach ($groups as $shipmentId => $group) {
+            if (!$refresh || !MercadoLivreShipmentSummary::needsSync($group['shipment'], MercadoLivreShipmentOrders::ids($group['orders']), $refreshWanted)) {
+                continue;
+            }
+            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->syncOrderShipment($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
+            $groups[$shipmentId]['synced'] = true;
+            $synced = true;
         }
 
         $printable = [];
         $waiting = [];
         $waitingEntries = [];
         foreach ($groups as $group) {
-            if ($refresh) {
+            // Full refresh: as before, every cart's siblings take the shipment. Scoped: only the synced carts.
+            $storeSiblings = $refresh && ($refreshWanted === null || !empty($group['synced']));
+            unset($group['synced']);
+            if ($storeSiblings) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, $this->mergeShipment($sibling, $group['shipment']));
+                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $group['shipment']));
                 }
             }
 
@@ -101,12 +118,12 @@ class MercadoLivreShippingService
             }
         }
 
-        if ($refresh) {
+        if ($refresh && ($refreshWanted === null || $synced)) {
             $this->entityManager->flush();
         }
 
         $labelCached = $this->labelCache?->isEnabled($provider) ? $this->labelCache->cachedShipments($provider) : [];
-        if ($refresh && $this->labelCache?->isEnabled($provider)) {
+        if ($refresh && $refreshWanted === null && $this->labelCache?->isEnabled($provider)) {
             $this->queueMissingLabels($provider, $printable, $labelCached);
         }
 
@@ -122,9 +139,9 @@ class MercadoLivreShippingService
     /**
      * @return list<array{order: Order, orders: list<Order>, shipment: array}>
      */
-    public function listPendingShipments(People $provider, bool $refresh = true): array
+    public function listPendingShipments(People $provider, bool $refresh = true, ?array $refreshOrderIds = null): array
     {
-        return $this->collectShipments($provider, $refresh)['printable'];
+        return $this->collectShipments($provider, $refresh, $refreshOrderIds)['printable'];
     }
 
     /**
@@ -164,18 +181,11 @@ class MercadoLivreShippingService
      */
     public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null, bool $refresh = true): array
     {
-        $pending = $this->listPendingShipments($provider, $refresh);
+        // The labels of some orders (one picking line) only sync those shipments (api-platform-integration#584).
+        $pending = $this->listPendingShipments($provider, $refresh, $orderIds);
         if ($orderIds !== null) {
             $wanted = array_flip(array_map('intval', $orderIds));
-            $pending = array_values(array_filter($pending, static function (array $entry) use ($wanted): bool {
-                foreach ($entry['orders'] as $order) {
-                    if (isset($wanted[(int) $order->getId()])) {
-                        return true;
-                    }
-                }
-
-                return false;
-            }));
+            $pending = array_values(array_filter($pending, fn (array $entry): bool => MercadoLivreShipmentOrders::hasAny($entry['orders'], $wanted)));
         }
         if ($onlyUnprinted) {
             $pending = array_values(array_filter($pending, fn (array $entry): bool => !$this->isPrinted($entry['shipment'])));
@@ -222,7 +232,7 @@ class MercadoLivreShippingService
                 foreach ($batch as $entry) {
                     $failed[] = [
                         'order_id' => (int) $entry['order']->getId(),
-                        'order_ids' => $this->orderIds($entry['orders']),
+                        'order_ids' => MercadoLivreShipmentOrders::ids($entry['orders']),
                         'shipment_id' => (string) $entry['shipment']['id'],
                         'error' => is_array($result) ? ($result['body']['message'] ?? $result['error'] ?? 'labels_request_failed') : 'labels_request_failed',
                     ];
@@ -284,7 +294,7 @@ class MercadoLivreShippingService
             $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
             foreach ($orders as $sibling) {
                 if ($sibling !== $order) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, $this->mergeShipment($sibling, $shipment));
+                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $shipment));
                 }
             }
             $this->entityManager->flush();
@@ -302,7 +312,7 @@ class MercadoLivreShippingService
                 'found' => false,
                 'reason' => $blockReason,
                 'order_id' => (int) $orders[0]->getId(),
-                'order_ids' => $this->orderIds($orders),
+                'order_ids' => MercadoLivreShipmentOrders::ids($orders),
                 'shipment_status' => (string) ($shipment['status'] ?? ''),
             ]);
         }
@@ -351,7 +361,7 @@ class MercadoLivreShippingService
             foreach ($batch as $entry) {
                 $failed[] = [
                     'order_id' => (int) $entry['order']->getId(),
-                    'order_ids' => $this->orderIds($entry['orders']),
+                    'order_ids' => MercadoLivreShipmentOrders::ids($entry['orders']),
                     'shipment_id' => (string) $entry['shipment']['id'],
                     'error' => 'print_failed',
                     'message' => $exception->getMessage(),
@@ -365,7 +375,7 @@ class MercadoLivreShippingService
     private function markPrinted(array $entry, string $now, ?People $printedBy): void
     {
         foreach ($entry['orders'] as $order) {
-            $shipment = $this->mergeShipment($order, $entry['shipment']);
+            $shipment = MercadoLivreShipmentOrders::mergeShipment($order, $entry['shipment']);
             $shipment['printed_at'] = $now;
             $shipment['printed_by'] = $printedBy?->getId();
             $this->mercadoLivreService->storeOrderShipment($order, $shipment);
@@ -390,28 +400,6 @@ class MercadoLivreShippingService
                 return;
             }
         }
-    }
-
-    /** The shared shipment summary with this order's own print and pack marks kept. */
-    private function mergeShipment(Order $order, array $shipment): array
-    {
-        $own = MercadoLivreService::readOrderShipment($order);
-        foreach (['printed_at', 'printed_by', 'packed_at'] as $key) {
-            if (!empty($own[$key]) && empty($shipment[$key])) {
-                $shipment[$key] = $own[$key];
-            }
-        }
-
-        return $shipment;
-    }
-
-    /**
-     * @param list<Order> $orders
-     * @return list<int>
-     */
-    private function orderIds(array $orders): array
-    {
-        return array_map(static fn (Order $order): int => (int) $order->getId(), $orders);
     }
 
     private function isPrinted(array $shipment): bool
@@ -460,7 +448,7 @@ class MercadoLivreShippingService
 
         return [
             'order_id' => (int) $first->getId(),
-            'order_ids' => $this->orderIds($orders),
+            'order_ids' => MercadoLivreShipmentOrders::ids($orders),
             'external_code' => (string) $first->getExternalCode(),
             'shipment_id' => (string) ($shipment['id'] ?? ''),
             'mode' => MercadoLivreShipmentSummary::modeLabel($shipment),
