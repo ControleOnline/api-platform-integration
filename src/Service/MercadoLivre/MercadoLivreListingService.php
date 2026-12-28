@@ -6,6 +6,7 @@ namespace ControleOnline\Service\MercadoLivre;
 
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\MercadoLivreClient;
+use ControleOnline\Service\Fiscal\NcmRules;
 
 /**
  * Listing writes for the MCP tools (api-platform-mcp#230), on top of the
@@ -75,6 +76,21 @@ final class MercadoLivreListingService
     /** @param array<string, mixed> $item */
     public function createItem(People $provider, string $sellerId, array $item, bool $validateOnly, bool $pauseAfterCreate): array
     {
+        // Owner rule (api-platform-integration#611): no product is published without NCM. The NCM comes in the
+        // payload (ncm, or fiscal_information.ncm) and is registered as fiscal data of the SKU after publishing;
+        // it is not a field of POST /items, so it never goes in the body.
+        $ncm = NcmRules::fromListing($item);
+        $item = NcmRules::stripFromListing($item);
+        if ($ncm === null) {
+            return [
+                'success' => false,
+                'published' => false,
+                'valid' => false,
+                'error' => 'ncm_required',
+                'message' => 'Informe o NCM (8 dígitos) do produto em "ncm": sem NCM a venda não imprime etiqueta, não chega ao ERP e não emite nota. A fonte principal é a NF-e de compra do fornecedor.',
+            ];
+        }
+
         if ($validateOnly) {
             $result = $this->client->validateItem($item, $provider);
             if ($result['status'] >= 200 && $result['status'] < 300) {
@@ -139,6 +155,7 @@ final class MercadoLivreListingService
 
         $itemId = $created['body']['id'];
         $response = [
+            'ncm' => $ncm,
             'success' => true,
             'published' => true,
             'item_id' => $itemId,
@@ -146,6 +163,12 @@ final class MercadoLivreListingService
             'status' => $created['body']['status'] ?? null,
             'paused_after_create' => false,
         ];
+
+        $fiscal = $this->registerNcm($provider, $item, $skus[0], $ncm);
+        $response['ncm_registered'] = $fiscal === null;
+        if ($fiscal !== null) {
+            $response['warning_ncm'] = $fiscal;
+        }
 
         if ($pauseAfterCreate && ($response['status'] ?? null) !== 'paused') {
             $paused = $this->client->updateItemStatus($itemId, 'paused', $provider);
@@ -159,6 +182,21 @@ final class MercadoLivreListingService
         }
 
         return $response;
+    }
+
+    /**
+     * Registers the NCM as the fiscal data of the SKU (POST /items/fiscal_information). Null on success, else the reason;
+     * a failure never undoes the publication, the products:ncm:propagate command sends it later.
+     *
+     * @param array<string, mixed> $item
+     */
+    private function registerNcm(People $provider, array $item, string $sku, string $ncm): ?string
+    {
+        $payload = NcmRules::fiscalPayload(null, $sku, (string) ($item['title'] ?? ''), $ncm);
+        $result = $this->client->requestRaw('POST', '/items/fiscal_information', (string) json_encode($payload, JSON_UNESCAPED_UNICODE), 'application/json', $provider);
+        $status = (int) ($result['status'] ?? 0);
+
+        return $status >= 200 && $status < 300 ? null : 'NCM não registrado no Mercado Livre (HTTP ' . $status . '); rode products:ncm:propagate.';
     }
 
     /** @param array<string, mixed> $fields */
