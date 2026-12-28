@@ -342,7 +342,7 @@ class LinkedInService
 
     public function buildOAuthCallbackUrl(string $apiBaseUrl): string
     {
-        return rtrim($apiBaseUrl, '/') . self::OAUTH_CALLBACK_PATH;
+        return OAuthRedirectBase::resolve($apiBaseUrl) . self::OAUTH_CALLBACK_PATH;
     }
 
 
