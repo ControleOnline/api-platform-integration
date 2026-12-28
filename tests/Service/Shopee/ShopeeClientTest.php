@@ -57,6 +57,26 @@ final class ShopeeClientTest extends TestCase
         self::assertSame(['code' => 'CODE', 'shop_id' => 555, 'partner_id' => 1001], json_decode($seen['body'], true));
     }
 
+    public function testImageUploadIsMultipartSignedPubliclyAndReturnsTheImageId(): void
+    {
+        $seen = [];
+        $http = new MockHttpClient(static function (string $method, string $url, array $options) use (&$seen): MockResponse {
+            $seen = ['url' => $url, 'body' => $options['body'] ?? '', 'headers' => $options['normalized_headers']['content-type'][0] ?? ''];
+
+            return new MockResponse((string) json_encode(['error' => '', 'response' => ['image_info' => ['image_id' => 'sg-img-1']]]));
+        });
+
+        $result = $this->client($http)->uploadImage('1001', 'partner-key', 'BYTES', 'a b.jpg');
+
+        self::assertSame(['success' => true, 'image_id' => 'sg-img-1'], $result);
+        parse_str((string) parse_url($seen['url'], PHP_URL_QUERY), $query);
+        self::assertSame(hash_hmac('sha256', '1001/api/v2/media_space/upload_image' . self::NOW, 'partner-key'), $query['sign']);
+        self::assertArrayNotHasKey('access_token', $query);
+        self::assertStringContainsString('multipart/form-data; boundary=', $seen['headers']);
+        self::assertStringContainsString('name="image"; filename="a_b.jpg"', $seen['body']);
+        self::assertStringContainsString("\r\n\r\nBYTES\r\n--", $seen['body']);
+    }
+
     public function testThrottledRequestIsRetriedThenSucceeds(): void
     {
         $responses = [

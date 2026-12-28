@@ -7,12 +7,14 @@ namespace ControleOnline\Integration\Tests\Service\Shopee;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
-use ControleOnline\Entity\ProductInventory;
+use ControleOnline\Service\Marketplace\MarketplaceStockBroadcaster;
 use ControleOnline\Service\Shopee\ShopeeConnectionStore;
 use ControleOnline\Service\Shopee\ShopeeOrderImporter;
 use ControleOnline\Service\Shopee\ShopeeOrderOperations;
 use ControleOnline\Service\Shopee\ShopeeProductOperations;
+use ControleOnline\Service\Shopee\ShopeeStockPolicy;
 use ControleOnline\Service\Shopee\ShopeeStockSync;
+use ControleOnline\Service\ExtraDataService;
 use ControleOnline\Service\Shopee\ShopeeWriteAudit;
 use ControleOnline\Service\ShopeeService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -74,7 +76,7 @@ final class ShopeeOperationsTest extends TestCase
         $store->expects(self::once())->method('storeState');
         $products = new ShopeeProductOperations($service, new ShopeeWriteAudit());
 
-        $result = (new ShopeeStockSync($entityManager, $products, $store, new ShopeeWriteAudit()))->syncStock($company);
+        $result = (new ShopeeStockSync($entityManager, $products, $store, new ShopeeWriteAudit(), $this->policy(['SIMPLE' => 3, 'VAR-P' => 10, 'VAR-M' => 9, 'LOCAL-ONLY' => 1]), $this->createStub(ExtraDataService::class)))->syncStock($company);
 
         self::assertTrue($result['success']);
         self::assertSame(1, $result['updated']);
@@ -100,33 +102,36 @@ final class ShopeeOperationsTest extends TestCase
         self::assertSame('c2', $result['next_cursor']);
     }
 
-    public function testImportSkipsAlreadyImportedOrdersAndImportsNewOnes(): void
+    public function testImportCreatesNewOrdersRefreshesExistingOnesAndPushesMovedStockToOtherChannels(): void
     {
         $service = $this->service([
             '/api/v2/order/get_order_list' => $this->ok(['order_list' => [['order_sn' => 'OLD'], ['order_sn' => 'NEW']], 'more' => false]),
-            '/api/v2/order/get_order_detail' => $this->ok(['order_list' => [[
-                'order_sn' => 'NEW', 'order_status' => 'READY_TO_SHIP', 'total_amount' => 59.9, 'create_time' => 1765000000,
-                'item_list' => [['item_id' => 100, 'item_sku' => 'SIMPLE', 'model_id' => 0, 'model_sku' => '', 'model_quantity_purchased' => 2, 'model_discounted_price' => 29.95]],
-            ]]]),
+            '/api/v2/order/get_order_detail' => $this->ok(['order_list' => [
+                ['order_sn' => 'OLD', 'order_status' => 'CANCELLED', 'item_list' => []],
+                ['order_sn' => 'NEW', 'order_status' => 'READY_TO_SHIP', 'total_amount' => 59.9, 'create_time' => 1765000000,
+                    'item_list' => [['item_id' => 100, 'item_sku' => 'SIMPLE', 'model_id' => 0, 'model_sku' => '', 'model_quantity_purchased' => 2, 'model_discounted_price' => 29.95]]],
+            ]]),
         ]);
         $store = $this->createStub(ShopeeConnectionStore::class);
         $service->method('store')->willReturn($store);
-        $existing = $this->createStub(Order::class);
-        $existing->method('getId')->willReturn(11);
-        $created = $this->createStub(Order::class);
-        $created->method('getId')->willReturn(12);
+        $local = $this->createStub(Order::class);
+        $local->method('getId')->willReturn(12);
         $importer = $this->createMock(ShopeeOrderImporter::class);
-        $importer->method('findImported')->willReturnCallback(static fn (People $c, string $sn): ?Order => $sn === 'OLD' ? $existing : null);
-        $importer->expects(self::once())->method('import')
-            ->with(self::anything(), self::callback(static fn (array $order): bool => $order['order_sn'] === 'NEW' && $order['items'][0]['quantity'] === 2 && $order['items'][0]['unit_price'] === 29.95))
-            ->willReturn($created);
+        $importer->expects(self::exactly(2))->method('sync')->willReturnCallback(
+            static fn (People $c, array $order): array => $order['order_sn'] === 'NEW'
+                ? ['order' => $local, 'created' => true, 'products' => [41]]
+                : ['order' => $local, 'created' => false, 'products' => [42]]
+        );
+        $propagator = $this->createMock(MarketplaceStockBroadcaster::class);
+        $propagator->expects(self::once())->method('broadcast')->with(self::anything(), [41, 42], ['shopee'])->willReturn(['mercadolivre' => ['success' => true]]);
 
-        $result = (new ShopeeOrderOperations($service, $importer))->importOrders($this->company(7));
+        $result = (new ShopeeOrderOperations($service, $importer, $propagator))->importOrders($this->company(7));
 
         self::assertTrue($result['success']);
         self::assertSame(1, $result['imported']);
-        self::assertSame(1, $result['skipped']);
-        self::assertSame('NEW', $this->calls[1][2]['query']['order_sn_list']);
+        self::assertSame(1, $result['updated']);
+        self::assertSame(['mercadolivre' => ['success' => true]], $result['stock_propagated']);
+        self::assertSame('OLD,NEW', $this->calls[1][2]['query']['order_sn_list']);
     }
 
     /** @param array<string, array> $responses path => call result */
@@ -151,33 +156,30 @@ final class ShopeeOperationsTest extends TestCase
     private function localCatalog(array $stockBySku): EntityManagerInterface
     {
         $products = [];
-        $inventories = [];
         foreach ($stockBySku as $sku => $available) {
             $product = $this->createStub(Product::class);
             $product->method('getSku')->willReturn($sku);
-            $inventory = $this->createStub(ProductInventory::class);
-            $inventory->method('getAvailable')->willReturn($available);
+            $product->method('getId')->willReturn(count($products) + 1);
             $products[] = $product;
-            $inventories[] = [$product, $inventory];
         }
         $productRepository = $this->createStub(EntityRepository::class);
         $productRepository->method('findBy')->willReturn($products);
-        $inventoryRepository = $this->createStub(EntityRepository::class);
-        $inventoryRepository->method('findBy')->willReturnCallback(static function (array $criteria) use ($inventories): array {
-            foreach ($inventories as [$product, $inventory]) {
-                if ($criteria['product'] === $product) {
-                    return [$inventory];
-                }
-            }
-
-            return [];
-        });
         $entityManager = $this->createStub(EntityManagerInterface::class);
         $entityManager->method('getRepository')->willReturnCallback(
-            static fn (string $class): EntityRepository => $class === Product::class ? $productRepository : $inventoryRepository
+            static fn (string $class): EntityRepository => $productRepository
         );
 
         return $entityManager;
+    }
+
+    /** @param array<string, int> $stockBySku product ids follow the order of the catalog (1-based) */
+    private function policy(array $stockBySku): ShopeeStockPolicy
+    {
+        $quantities = array_values($stockBySku);
+        $policy = $this->createStub(ShopeeStockPolicy::class);
+        $policy->method('available')->willReturnCallback(static fn (People $company, int $productId): ?int => $quantities[$productId - 1] ?? null);
+
+        return $policy;
     }
 
     private function company(int $id): People

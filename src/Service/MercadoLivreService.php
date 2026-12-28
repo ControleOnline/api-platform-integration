@@ -1216,6 +1216,46 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         return ['success' => $counts['failed'] === 0] + $counts + ['errors' => $errors];
     }
 
+    /**
+     * Same ERP -> ML stock as syncStockToMarketplace(), limited to some products: used right after a sale on another
+     * channel, so the shared stock reaches Mercado Livre without waiting for the periodic routine (#613).
+     *
+     * @param list<int> $productIds
+     */
+    public function pushStockForProducts(People $provider, array $productIds): array
+    {
+        if ($this->stockService === null || !$this->stockService->canPushToMarketplace($provider)) {
+            return ['success' => true, 'skipped' => 'stock_master_is_marketplace'];
+        }
+        $mapping = $this->stockService->getMapping($provider);
+        if ($mapping === null) {
+            return ['success' => true, 'skipped' => 'missing_mapping'];
+        }
+        $inventoryRepository = $this->entityManager->getRepository(ProductInventory::class);
+        $counts = ['pushed' => 0, 'unchanged' => 0, 'skipped' => 0, 'failed' => 0];
+        foreach ($this->entityManager->getRepository(Product::class)->findBy(['company' => $provider, 'id' => $productIds]) as $product) {
+            $itemId = $product instanceof Product ? $this->resolveRemoteItemIdForProduct($product) : '';
+            $row = $itemId !== '' ? $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]) : null;
+            if (!$row instanceof ProductInventory) {
+                $counts['skipped']++;
+                continue;
+            }
+            try {
+                $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
+            } catch (\Throwable) {
+                $result = ['success' => false];
+            }
+            match (true) {
+                !empty($result['skipped']) => $counts['skipped']++,
+                !empty($result['unchanged']) => $counts['unchanged']++,
+                !empty($result['success']) => $counts['pushed']++,
+                default => $counts['failed']++,
+            };
+        }
+
+        return ['success' => $counts['failed'] === 0] + $counts;
+    }
+
     private function resolveRemoteItemIdForProduct(Product $product): string
     {
         $remoteId = trim((string) ($this->extraDataService->getExtraDataValue(

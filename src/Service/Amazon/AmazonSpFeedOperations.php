@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace ControleOnline\Service\Amazon;
 
 use ControleOnline\Entity\People;
-use ControleOnline\Entity\Product;
-use ControleOnline\Entity\ProductInventory;
 use ControleOnline\Service\AmazonSpService;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -27,18 +25,28 @@ class AmazonSpFeedOperations
         private readonly EntityManagerInterface $entityManager,
         private readonly AmazonSpService $amazonSpService,
         private readonly AmazonSpWriteAudit $audit,
+        private readonly ?AmazonSpStockSource $stockSource = null,
     ) {
     }
 
     /**
-     * Pushes local available stock of the company's products (matched by SKU) to Amazon.
-     * @param list<string> $skus optional subset; empty = every product with SKU
+     * Pushes the ERP stock of the own warehouse (never Full, see AmazonSpStockSource) of the company's products,
+     * matched by SKU, to Amazon.
+     * @param list<string> $skus optional subset; empty = every active product with SKU
+     * @param list<int> $productIds optional subset by product
      */
-    public function syncStock(People $company, array $skus = [], int $limit = 500): array
+    public function syncStock(People $company, array $skus = [], int $limit = 500, bool $dryRun = false, array $productIds = []): array
     {
-        $quantities = $this->localQuantities($company, $skus, max(1, min(self::MAX_MESSAGES, $limit)));
+        $source = $this->stockSource;
+        if ($source === null || $source->ownInventoryId($company) === null) {
+            return ['success' => false, 'error' => 'missing_stock_inventory'];
+        }
+        $quantities = $source->quantities($company, $skus, max(1, min(self::MAX_MESSAGES, $limit)), $productIds);
         if ($quantities === []) {
             return ['success' => false, 'error' => 'no_products_with_sku'];
+        }
+        if ($dryRun) {
+            return ['success' => true, 'dry_run' => true, 'skus' => array_map('strval', array_keys($quantities)), 'quantities' => $quantities];
         }
         $messages = [];
         foreach ($quantities as $sku => $quantity) {
@@ -64,6 +72,19 @@ class AmazonSpFeedOperations
         $this->audit->record($company, 'sync_stock_feed', ['skus' => count($messages)], $result);
 
         return $result + ['skus' => array_map('strval', array_keys($quantities)), 'quantities' => $quantities];
+    }
+
+    /** Channel hook: re-sends the ERP quantity of these products. Only while the ERP is the stock master. */
+    public function pushProducts(People $company, array $productIds): array
+    {
+        if ($this->stockSource === null || !$this->stockSource->isErpMaster($company)) {
+            return ['success' => true, 'skipped' => 'stock_master_is_marketplace'];
+        }
+        if (!$this->amazonSpService->store()->isConnected($company)) {
+            return ['success' => true, 'skipped' => 'not_connected'];
+        }
+
+        return $this->syncStock($company, [], self::MAX_MESSAGES, false, $productIds);
     }
 
     public function submitListingsFeed(People $company, array $messages): array
@@ -134,33 +155,5 @@ class AmazonSpFeedOperations
             'summary' => $report['summary'] ?? null,
             'issues' => array_slice(is_array($report['issues'] ?? null) ? $report['issues'] : [], 0, 100),
         ];
-    }
-
-    /** @return array<string, int> sku => available quantity summed across the product inventories */
-    private function localQuantities(People $company, array $skus, int $limit): array
-    {
-        $criteria = ['company' => $company];
-        $skus = array_values(array_filter(array_map(static fn ($sku): string => trim((string) $sku), $skus)));
-        if ($skus !== []) {
-            $criteria['sku'] = $skus;
-        }
-        $quantities = [];
-        $inventoryRepository = $this->entityManager->getRepository(ProductInventory::class);
-        foreach ($this->entityManager->getRepository(Product::class)->findBy($criteria, ['id' => 'ASC']) as $product) {
-            $sku = trim((string) $product->getSku());
-            if ($sku === '' || isset($quantities[$sku])) {
-                continue;
-            }
-            $available = 0;
-            foreach ($inventoryRepository->findBy(['product' => $product]) as $row) {
-                $available += max(0, (int) $row->getAvailable());
-            }
-            $quantities[$sku] = $available;
-            if (count($quantities) >= $limit) {
-                break;
-            }
-        }
-
-        return $quantities;
     }
 }

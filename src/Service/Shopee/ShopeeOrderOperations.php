@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Service\Shopee;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Service\Marketplace\MarketplaceStockBroadcaster;
 use ControleOnline\Service\ShopeeService;
 
 /**
@@ -28,6 +29,7 @@ class ShopeeOrderOperations
     public function __construct(
         private readonly ShopeeService $shopeeService,
         private readonly ShopeeOrderImporter $importer,
+        private readonly ?MarketplaceStockBroadcaster $stockBroadcaster = null,
     ) {
     }
 
@@ -93,46 +95,57 @@ class ShopeeOrderOperations
         ];
     }
 
-    /** Imports orders created in the window as local sale orders. Idempotent by order_sn. */
+    /**
+     * Imports the orders created in the window as local sale orders and refreshes the ones already imported (status,
+     * cancellation). Idempotent by order_sn. Each order moves the ERP stock once; the products whose stock moved are
+     * pushed to the other channels (Mercado Livre, Amazon...) right away.
+     */
     public function importOrders(People $company, ?string $createdFrom = null, int $limit = 50): array
     {
         $limit = max(1, min(100, $limit));
         $list = $this->listOrders($company, $createdFrom, null, null, $limit);
         if (empty($list['success'])) {
-            return ['success' => false, 'imported' => 0, 'skipped' => 0, 'failed' => 0, 'orders' => [], 'error' => $list['error']];
+            return ['success' => false, 'imported' => 0, 'updated' => 0, 'skipped' => 0, 'failed' => 0, 'orders' => [], 'error' => $list['error']];
         }
-        $counts = ['imported' => 0, 'skipped' => 0, 'failed' => 0];
-        $rows = [];
-        $pending = [];
-        foreach ($list['orders'] as $order) {
-            $orderSn = (string) ($order['order_sn'] ?? '');
-            $existing = $orderSn !== '' ? $this->importer->findImported($company, $orderSn) : null;
-            if ($orderSn === '' || $existing !== null) {
-                $counts['skipped']++;
-                $rows[] = ['order_sn' => $orderSn, 'local_id' => $existing?->getId(), 'status' => 'already_imported'];
-                continue;
+        // Follow the cursor (at most 5 pages) so a busy day is not cut after the first page.
+        for ($page = 1; $page < 5 && $list['more'] && $list['next_cursor'] !== null; $page++) {
+            $next = $this->listOrders($company, $createdFrom, null, $list['next_cursor'], $limit);
+            if (empty($next['success'])) {
+                break;
             }
-            $pending[] = $orderSn;
+            $list['orders'] = array_merge($list['orders'], $next['orders']);
+            $list['more'] = $next['more'];
+            $list['next_cursor'] = $next['next_cursor'];
         }
-        $details = $pending === [] ? [] : $this->details($company, $pending);
+        $counts = ['imported' => 0, 'updated' => 0, 'skipped' => 0, 'failed' => 0];
+        $rows = [];
+        $orderSns = array_values(array_filter(array_map(static fn (array $order): string => (string) ($order['order_sn'] ?? ''), $list['orders'])));
+        $details = $orderSns === [] ? [] : $this->details($company, $orderSns);
         if ($details === null) {
             return ['success' => false, 'error' => 'order_detail_failed'] + $counts + ['orders' => $rows];
         }
+        $movedProducts = [];
         foreach ($details as $detail) {
             try {
-                $local = $this->importer->import($company, $detail);
+                $result = $this->importer->sync($company, $detail);
             } catch (\Throwable) {
-                $local = null;
+                $counts['failed']++;
+                $rows[] = ['order_sn' => $detail['order_sn'], 'local_id' => null, 'status' => 'import_failed'];
+                continue;
             }
-            $counts[$local !== null ? 'imported' : 'failed']++;
-            $rows[] = ['order_sn' => $detail['order_sn'], 'local_id' => $local?->getId(), 'status' => $local !== null ? 'imported' : 'import_failed'];
+            $counts[$result['created'] ? 'imported' : 'updated']++;
+            array_push($movedProducts, ...$result['products']);
+            $rows[] = ['order_sn' => $detail['order_sn'], 'local_id' => $result['order']->getId(), 'status' => $result['created'] ? 'imported' : 'synced', 'stock_moved' => count($result['products'])];
         }
         $this->shopeeService->store()->storeState($company, [
             'last_orders_import_at' => date('Y-m-d H:i:s'),
             'last_orders_import_count' => $counts['imported'],
         ]);
+        $propagated = $movedProducts !== [] && $this->stockBroadcaster !== null
+            ? $this->stockBroadcaster->broadcast($company, $movedProducts, ['shopee'])
+            : [];
 
-        return ['success' => $counts['failed'] === 0] + $counts + ['orders' => $rows, 'more' => $list['more']];
+        return ['success' => $counts['failed'] === 0] + $counts + ['orders' => $rows, 'more' => $list['more'], 'stock_propagated' => $propagated];
     }
 
     /** @return list<array<string, mixed>>|null */
