@@ -38,10 +38,15 @@ class MercadoLivreShippingService
      * Label shipments of the last days, one entry per shipment (a cart with several orders shares one
      * label): the ones that print now and the count of those Mercado Livre does not release yet.
      *
+     * `$refreshOrderIds` (api-platform-integration#584): with `$refresh`, only the shipments holding one of these
+     * orders are synced with Mercado Livre; the others keep what is stored. null syncs every shipment.
+     *
+     * @param list<int>|null $refreshOrderIds
      * @return array{printable: list<array{order: Order, orders: list<Order>, shipment: array}>, waiting: array<string, int>}
      */
-    public function collectShipments(People $provider, bool $refresh = true): array
+    public function collectShipments(People $provider, bool $refresh = true, ?array $refreshOrderIds = null): array
     {
+        $refreshWanted = $refreshOrderIds === null ? null : array_flip(array_map('intval', $refreshOrderIds));
         $since = new \DateTimeImmutable('-' . self::LOOKBACK_DAYS . ' days');
         $orders = $this->entityManager->getRepository(Order::class)->createQueryBuilder('o')
             ->andWhere('o.app = :app')
@@ -72,18 +77,30 @@ class MercadoLivreShippingService
                 continue;
             }
 
-            if ($refresh && ($shipment['logistic_type'] ?? '') !== 'fulfillment') {
-                $shipment = $this->mercadoLivreService->shipments()->sync($order, $shipmentId, $provider) ?? $shipment;
-            }
-
             $groups[$shipmentId] = ['order' => $order, 'orders' => [$order], 'shipment' => $shipment];
+        }
+
+        // Synced after grouping, so a scoped refresh also finds a wanted order that is not the first of its cart.
+        // Every label tap used to sync all the week's shipments (one Mercado Livre call and one write each):
+        // slow, and two taps waited on each other's row locks until MySQL gave up (prod 2026-12-28, 500).
+        $synced = false;
+        foreach ($groups as $shipmentId => $group) {
+            if (!$refresh || !MercadoLivreShipmentSummary::needsSync($group['shipment'], $this->orderIds($group['orders']), $refreshWanted)) {
+                continue;
+            }
+            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->shipments()->sync($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
+            $groups[$shipmentId]['synced'] = true;
+            $synced = true;
         }
 
         $printable = [];
         $waiting = [];
         $waitingEntries = [];
         foreach ($groups as $group) {
-            if ($refresh) {
+            // Full refresh: as before, every cart's siblings take the shipment. Scoped: only the synced carts.
+            $storeSiblings = $refresh && ($refreshWanted === null || !empty($group['synced']));
+            unset($group['synced']);
+            if ($storeSiblings) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
                     $this->mercadoLivreService->shipments()->store($sibling, $this->mergeShipment($sibling, $group['shipment']));
                 }
@@ -101,12 +118,12 @@ class MercadoLivreShippingService
             }
         }
 
-        if ($refresh) {
+        if ($refresh && ($refreshWanted === null || $synced)) {
             $this->entityManager->flush();
         }
 
         $labelCached = $this->labelCache?->isEnabled($provider) ? $this->labelCache->cachedShipments($provider) : [];
-        if ($refresh && $this->labelCache?->isEnabled($provider)) {
+        if ($refresh && $refreshWanted === null && $this->labelCache?->isEnabled($provider)) {
             $this->queueMissingLabels($provider, $printable, $labelCached);
         }
 
@@ -122,9 +139,9 @@ class MercadoLivreShippingService
     /**
      * @return list<array{order: Order, orders: list<Order>, shipment: array}>
      */
-    public function listPendingShipments(People $provider, bool $refresh = true): array
+    public function listPendingShipments(People $provider, bool $refresh = true, ?array $refreshOrderIds = null): array
     {
-        return $this->collectShipments($provider, $refresh)['printable'];
+        return $this->collectShipments($provider, $refresh, $refreshOrderIds)['printable'];
     }
 
     /**
@@ -164,18 +181,11 @@ class MercadoLivreShippingService
      */
     public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null, bool $refresh = true): array
     {
-        $pending = $this->listPendingShipments($provider, $refresh);
+        // The labels of some orders (one picking line) only sync those shipments (api-platform-integration#584).
+        $pending = $this->listPendingShipments($provider, $refresh, $orderIds);
         if ($orderIds !== null) {
             $wanted = array_flip(array_map('intval', $orderIds));
-            $pending = array_values(array_filter($pending, static function (array $entry) use ($wanted): bool {
-                foreach ($entry['orders'] as $order) {
-                    if (isset($wanted[(int) $order->getId()])) {
-                        return true;
-                    }
-                }
-
-                return false;
-            }));
+            $pending = array_values(array_filter($pending, fn (array $entry): bool => $this->hasAnyOrder($entry['orders'], $wanted)));
         }
         if ($onlyUnprinted) {
             $pending = array_values(array_filter($pending, fn (array $entry): bool => !$this->isPrinted($entry['shipment'])));
@@ -412,6 +422,21 @@ class MercadoLivreShippingService
     private function orderIds(array $orders): array
     {
         return array_map(static fn (Order $order): int => (int) $order->getId(), $orders);
+    }
+
+    /**
+     * @param list<Order> $orders
+     * @param array<int, int|string> $wanted order ids as keys
+     */
+    private function hasAnyOrder(array $orders, array $wanted): bool
+    {
+        foreach ($orders as $order) {
+            if (isset($wanted[(int) $order->getId()])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function isPrinted(array $shipment): bool

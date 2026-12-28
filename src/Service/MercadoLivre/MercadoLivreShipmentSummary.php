@@ -122,6 +122,31 @@ final class MercadoLivreShipmentSummary
     }
 
     /**
+     * Whether a cart's shipment is synced with Mercado Livre on a refresh (api-platform-integration#584).
+     * Fulfillment is never synced; `$wanted` (order ids as keys) limits the sync to the carts holding one of
+     * those orders, null syncs every cart.
+     *
+     * @param list<int> $orderIds every order of the cart
+     * @param array<int, int|string>|null $wanted
+     */
+    public static function needsSync(array $summary, array $orderIds, ?array $wanted): bool
+    {
+        if ((string) ($summary['logistic_type'] ?? '') === 'fulfillment') {
+            return false;
+        }
+        if ($wanted === null) {
+            return true;
+        }
+        foreach ($orderIds as $orderId) {
+            if (isset($wanted[(int) $orderId])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Groups label requests. Mercado Livre has no parameter to leave the DANFE out of /shipment_labels,
      * so without the DANFE every shipment that may carry it is requested alone (its label is page 1)
      * and Flex shipments keep being requested together.
