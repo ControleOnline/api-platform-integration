@@ -2,6 +2,7 @@
 
 namespace ControleOnline\Service;
 
+use ControleOnline\Entity\Device;
 use ControleOnline\Entity\Integration;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
@@ -13,7 +14,8 @@ class PushNotificationService
     public function __construct(
         private EntityManagerInterface $manager,
         private ManagerOrderPushService $managerOrderPushService,
-        private LoggerInterface $logger
+        private LoggerInterface $logger,
+        private ?FirebaseCloudMessagingService $firebaseCloudMessagingService = null
     ) {}
 
     public function integrate(Integration $integration): void
@@ -24,6 +26,12 @@ class PushNotificationService
         }
 
         $eventName = trim((string) ($payload['event'] ?? ''));
+        if ($eventName === IntegrationPureHelpers::PRINT_SPOOL_EVENT) {
+            $this->sendPrintSpool($payload, $integration);
+
+            return;
+        }
+
         if ($eventName === 'order.created') {
             $this->sendOrderCreated($payload, $integration);
 
@@ -47,6 +55,48 @@ class PushNotificationService
         );
         if ($sentCount <= 0) {
             throw new \RuntimeException('Manager push notification was not sent to any token.');
+        }
+    }
+
+    /**
+     * Wakes the device that prints a spool (api-platform-integration#586): a data-only FCM message, so its background
+     * service fetches /spools even with the app closed. No token means the device only gets the WebSocket event,
+     * which is not an error and is not retried.
+     */
+    private function sendPrintSpool(array $payload, Integration $integration): void
+    {
+        $device = $integration->getDevice();
+        $tokens = $device instanceof Device ? IntegrationPureHelpers::extractPrintAndroidPushTokens($device) : [];
+        if ($tokens === [] || !$this->firebaseCloudMessagingService instanceof FirebaseCloudMessagingService) {
+            $this->logger->info('Print wake-up push skipped: device without Android push token.', [
+                'integrationId' => $integration->getId(),
+                'spoolId' => $payload['spoolId'] ?? null,
+            ]);
+
+            return;
+        }
+
+        $data = [
+            'type' => 'print-spool',
+            'spoolId' => (string) ($payload['spoolId'] ?? ''),
+            'device' => (string) ($payload['device'] ?? ''),
+        ];
+        $sent = 0;
+        foreach ($tokens as $token) {
+            try {
+                $this->firebaseCloudMessagingService->sendDataToToken($token, $data);
+                $sent++;
+            } catch (\Throwable $exception) {
+                $this->logger->warning('Print wake-up push failed for one token.', [
+                    'integrationId' => $integration->getId(),
+                    'tokenHash' => hash('sha256', $token),
+                    'class' => $exception::class,
+                ]);
+            }
+        }
+
+        if ($sent === 0) {
+            throw new \RuntimeException('Print wake-up push was not sent to any token.');
         }
     }
 
