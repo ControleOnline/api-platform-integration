@@ -5,7 +5,8 @@ namespace ControleOnline\Controller\MercadoLivre;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
-use ControleOnline\Service\MercadoLivre\ThermalLabelPrintService;
+use ControleOnline\Message\PrintMercadoLivreLabelsMessage;
+use Symfony\Component\Messenger\MessageBusInterface;
 use ControleOnline\Service\MercadoLivreService;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\RequestPayloadService;
@@ -31,7 +32,7 @@ class ShippingLabelController extends AbstractController
         private readonly RequestPayloadService $requestPayloadService,
         private readonly MercadoLivreShippingService $shippingService,
         private readonly MercadoLivreService $mercadoLivreService,
-        private readonly ThermalLabelPrintService $thermalLabelPrint,
+        private readonly MessageBusInterface $bus,
     ) {}
 
     #[Route('/marketplace/integrations/mercadolivre/shipments/pending', name: 'marketplace_integrations_mercadolivre_shipments_pending', methods: ['GET'])]
@@ -66,29 +67,26 @@ class ShippingLabelController extends AbstractController
         $onlyUnprinted = !in_array($payload['only_unprinted'] ?? true, [false, 'false', 0, '0'], true);
         $format = ($payload['format'] ?? 'pdf') === 'zpl2' ? 'zpl2' : 'pdf';
 
-        // target=device (api-platform-integration#476): the app cannot render PDFs, so the labels are
-        // rasterized here and queued in the spool of the thermal printer, one job (and one cut) per label.
+        // target=device (api-platform-integration#476, #594): the app cannot render PDFs, so the labels are
+        // rasterized on the server and queued in the spool of the thermal printer, one job (and one cut) per
+        // label. The request only carries ids and is answered at once; the worker builds the labels and each
+        // spool wakes the printing device by Firebase when it is ready.
         if (($payload['target'] ?? null) === 'device') {
             $device = trim((string) ($payload['device'] ?? ''));
             if ($device === '') {
                 return new JsonResponse(['error' => 'device_required'], Response::HTTP_BAD_REQUEST);
             }
-            $spools = [];
-            $result = $this->shippingService->printLabels(
-                $provider,
+            $printedBy = $this->getAuthenticatedPeople();
+            $this->bus->dispatch(new PrintMercadoLivreLabelsMessage(
+                (int) $provider->getId(),
                 $orderIds,
                 $onlyUnprinted,
-                'pdf',
-                $this->getAuthenticatedPeople(),
-                function (array $document) use ($provider, $device, &$spools): void {
-                    array_push($spools, ...$this->thermalLabelPrint->print($provider, $device, $document));
-                }
-            );
-            $result['target'] = 'device';
-            $result['spools'] = $spools;
-            $result['pages'] = count($spools);
+                $device,
+                $printedBy instanceof People ? (int) $printedBy->getId() : null,
+            ));
 
-            return new JsonResponse($result, $spools === [] && $result['failed'] !== [] ? Response::HTTP_BAD_GATEWAY : Response::HTTP_OK);
+            // pages = 1 batch queued: apps before ui-ppc#594 read pages > 0 as "sent to the printer".
+            return new JsonResponse(['target' => 'device', 'queued' => true, 'pages' => 1, 'printed' => [], 'failed' => []], Response::HTTP_ACCEPTED);
         }
 
         return new JsonResponse($this->shippingService->printLabels(
