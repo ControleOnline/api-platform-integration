@@ -42,3 +42,12 @@ Um envio é um pedido (`orders`) com `order_type = transfer` e `app = Fulfillmen
 O detalhe devolve `logistics`, `transport_label`, `invoice` e `volume_labels` (`FULL-<envio>-<n>-<total>`, "n de total"), que são as etiquetas de caixa impressas e bipadas no display. Se o número de volumes mudar depois da impressão, a etiqueta antiga responde `volume_outdated` (reimprimir).
 
 Saldo: a linha de transferência aberta conta como reservada no estoque de origem (`sales`, api-platform-products#25) desde o planejamento; no Full entra como `transit` até o recebimento.
+
+## Termo de coleta do entregador (api-platform-integration#145)
+
+- `POST shipments/{id}/term` `{courier?: {name, cpf, plate}}`: gera uma nova versão do termo (PDF A4 de uma página). Exige a NF-e de transferência vinculada (`term_missing_invoice`). O entregador é opcional: em branco, o PDF sai com linhas para preencher à mão. O CPF passa pela conferência do dígito e a placa aceita o formato antigo ou o Mercosul.
+- O termo usa o **mecanismo de contratos**. O modelo da empresa "Termo de coleta do entregador (Full)" (`Model`, contexto `contract`, categoria "Termo de coleta") é criado com o texto padrão (`FulfillmentTerm::defaultTemplate`) na primeira geração e depois se edita em *Modelos de contrato*. Cada versão é um `Contract` com o HTML renderizado. O pedido do envio aponta para o último contrato, e o PDF sai em `GET /contracts/{id}/pdf-file`.
+- Variáveis do modelo: `company_name`, `shipment.{id, number, marketplace, origin, destination_center, pickup_date, pickup_window, transport, volumes, units, invoice_number, invoice_series, invoice_key, declared_value, declared_value_formatted, items[{title, sku, quantity, unit_value_formatted, total_formatted}]}`, `courier.{name, cpf, plate}`, `generated_at`, `version`, além de `contract`, `provider`, `client` e `order`. O valor declarado é o preço de venda × a quantidade.
+- `GET shipments/{id}/term`: HTML do último termo, para ver e imprimir de novo sem criar versão.
+- `POST shipments/{id}/term/signed` `{file_id}`: anexa o termo assinado (foto ou PDF já enviado como arquivo da empresa) e marca o termo como `signed`.
+- O detalhe do envio devolve `term`: `contract_id`, `version`, `status` (`awaiting_signature`/`signed`), `signed_file_id` e `versions[]`.
