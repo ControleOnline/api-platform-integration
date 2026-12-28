@@ -22,12 +22,18 @@ use Doctrine\ORM\EntityManagerInterface;
 class AmazonSpOrderImporter
 {
     public const ORDER_APP = 'Amazon';
+    private const FIELD_OUT = 'stock_out_inventory';
+    private const FIELD_RESTORED = 'stock_restored';
+
+    /** @var array<int, list<int>> */
+    private array $movedByOrder = [];
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly PeopleService $peopleService,
         private readonly StatusService $statusService,
         private readonly ExtraDataService $extraDataService,
+        private readonly AmazonSpStockSource $stockSource,
     ) {
     }
 
@@ -70,8 +76,85 @@ class AmazonSpOrderImporter
         $this->entityManager->persist($local);
         $this->addProducts($company, $local, $items);
         $this->entityManager->flush();
+        $this->movedByOrder[spl_object_id($local)] = $this->applyStock($company, $local, (string) ($order['status'] ?? ''));
 
         return $local;
+    }
+
+    /** Products whose stock moved when this order was imported (read once). @return list<int> */
+    public function movedProducts(Order $local): array
+    {
+        $moved = $this->movedByOrder[spl_object_id($local)] ?? [];
+        unset($this->movedByOrder[spl_object_id($local)]);
+
+        return $moved;
+    }
+
+    /**
+     * Brings an already imported order up to date: new status and, when Amazon cancelled it, the stock back in the
+     * warehouse it left. Returns the products whose stock moved.
+     *
+     * @return list<int>
+     */
+    public function refresh(People $company, Order $local, array $order): array
+    {
+        $status = (string) ($order['status'] ?? '');
+        if ($status === '') {
+            return [];
+        }
+        $local->setStatus($this->resolveStatus($status));
+        $local->setAlterDate(new \DateTimeImmutable());
+        $this->entityManager->persist($local);
+        $this->entityManager->flush();
+
+        return $this->applyStock($company, $local, $status);
+    }
+
+    /**
+     * Takes each item out of the own warehouse once (after the stock mark = connection date) and puts it back once
+     * when the order is cancelled. Idempotent per OrderProduct through extra data.
+     *
+     * @return list<int> product ids whose stock moved
+     */
+    public function applyStock(People $company, Order $order, string $remoteStatus): array
+    {
+        $inventoryId = (int) $this->stockSource->ownInventoryId($company);
+        $state = $this->amazonState($company);
+        $mark = strtotime((string) ($state['stock_mark_at'] ?? $state['connected_at'] ?? '')) ?: null;
+        $orderDate = $order->getOrderDate() instanceof \DateTimeInterface ? $order->getOrderDate()->getTimestamp() : null;
+        if ($inventoryId <= 0 || $mark === null || $orderDate === null || $orderDate < $mark) {
+            return [];
+        }
+        $moved = [];
+        foreach ($order->getOrderProducts() as $orderProduct) {
+            if (!$orderProduct instanceof OrderProduct || !$orderProduct->getId() || $orderProduct->getProduct() === null) {
+                continue;
+            }
+            $id = (int) $orderProduct->getId();
+            $productId = (int) $orderProduct->getProduct()->getId();
+            $out = (int) ($this->extraDataService->getExtraDataValue(AmazonSpConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_OUT) ?? 0);
+            $restored = $out !== 0 && $this->extraDataService->getExtraDataValue(AmazonSpConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_RESTORED) !== null;
+            $move = AmazonSpStockSource::decideMove($remoteStatus, $inventoryId, $out, $restored);
+            if ($move === 'out') {
+                $this->stockSource->move($inventoryId, $productId, -(float) $orderProduct->getQuantity());
+                $this->extraDataService->upsertExtraDataValue(AmazonSpConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_OUT, (string) $inventoryId, 'text', 'amazon');
+                $moved[] = $productId;
+            } elseif ($move === 'restore') {
+                $this->stockSource->move($out, $productId, (float) $orderProduct->getQuantity());
+                $this->extraDataService->upsertExtraDataValue(AmazonSpConnectionStore::APP_CONTEXT, 'OrderProduct', $id, self::FIELD_RESTORED, date('c'), 'text', 'amazon');
+                $moved[] = $productId;
+            }
+        }
+
+        return array_values(array_unique($moved));
+    }
+
+    private function amazonState(People $company): array
+    {
+        $info = $company->getOtherInformations(true);
+        $state = is_object($info) && isset($info->{AmazonSpConnectionStore::APP_CONTEXT}) ? $info->{AmazonSpConnectionStore::APP_CONTEXT} : [];
+
+        return json_decode((string) json_encode($state), true) ?: [];
     }
 
     private function addProducts(People $company, Order $order, array $items): void
