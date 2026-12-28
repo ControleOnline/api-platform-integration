@@ -123,18 +123,23 @@ class ShopeeStockSync
      * the products that are not linked.
      *
      * @param list<int> $productIds
-     * @return array{success: bool, pushed: int, skipped: int, failures: list<array<string, mixed>>}
+     * @return array{success: bool, pushed: int, skipped: int, unlinked: list<int>, failures: list<array<string, mixed>>}
      */
     public function pushProducts(People $company, array $productIds): array
     {
         $pushed = 0;
         $skipped = 0;
+        $unlinked = [];
         $failures = [];
         foreach (array_unique(array_map('intval', $productIds)) as $productId) {
             $itemId = (int) ($this->extraData->getExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'Product', $productId, ShopeePublisher::LINK_FIELD) ?? 0);
             $available = $this->policy->available($company, $productId);
-            if ($itemId <= 0 || $available === null) {
+            if ($available === null) {
                 $skipped++;
+                continue;
+            }
+            if ($itemId <= 0) {
+                $unlinked[] = $productId;
                 continue;
             }
             $result = $this->products->updateStockList($company, $itemId, [0 => $available], 'push_stock');
@@ -145,6 +150,6 @@ class ShopeeStockSync
             }
         }
 
-        return ['success' => $failures === [], 'pushed' => $pushed, 'skipped' => $skipped, 'failures' => $failures];
+        return ['success' => $failures === [], 'pushed' => $pushed, 'skipped' => $skipped, 'unlinked' => $unlinked, 'failures' => $failures];
     }
 }

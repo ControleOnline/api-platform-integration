@@ -8,6 +8,7 @@ use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\SkyNetService;
 use ControleOnline\Service\Shopee\ShopeeConnectionStore;
 use ControleOnline\Service\Shopee\ShopeeOrderOperations;
+use ControleOnline\Service\Shopee\ShopeeStockPolicy;
 use ControleOnline\Service\Shopee\ShopeeStockSync;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -32,6 +33,7 @@ class ShopeeSyncCommand extends DefaultCommand
         private readonly ShopeeConnectionStore $store,
         private readonly ShopeeOrderOperations $orders,
         private readonly ShopeeStockSync $stockSync,
+        private readonly ShopeeStockPolicy $policy,
     ) {
         $this->lockFactory = $lockFactory;
         $this->databaseSwitchService = $databaseSwitchService;
@@ -87,7 +89,10 @@ class ShopeeSyncCommand extends DefaultCommand
             unset($out['orders']['orders']);
         }
         if (!$this->input->getOption('orders-only')) {
-            $out['stock'] = $this->stockSync->syncStock($company, [], 500, $dry);
+            // A dry run always shows what would change; a real push needs the ERP to be the stock master.
+            $out['stock'] = $dry || $this->policy->isErpMaster($company)
+                ? $this->stockSync->syncStock($company, [], 500, $dry)
+                : ['skipped' => 'stock_master_is_marketplace'];
         }
         $this->output->writeln((string) json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
 

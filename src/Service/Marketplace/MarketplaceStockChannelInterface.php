@@ -5,28 +5,22 @@ declare(strict_types=1);
 namespace ControleOnline\Service\Marketplace;
 
 use ControleOnline\Entity\People;
-use Symfony\Component\DependencyInjection\Attribute\AutoconfigureTag;
 
 /**
- * A sales channel that receives the ERP stock (api-platform-integration#352). The ERP warehouse is the single source
- * of stock: when a sale on any channel moves it, MarketplaceStockPropagator pushes the new quantity to every other
- * channel. Mercado Livre and Shopee implement it; Amazon (and any new channel) only has to implement this and is picked
- * up automatically (autoconfigured tag "app.marketplace_stock_channel").
+ * A marketplace that receives the ERP stock (api-platform-integration#613, #352). The ERP is the single source:
+ * after any stock movement the broadcaster asks every channel to re-send the quantity of the affected products.
  */
-#[AutoconfigureTag('app.marketplace_stock_channel')]
 interface MarketplaceStockChannelInterface
 {
-    /** Same key as the channel integration, lowercase: "mercadolivre", "shopee", "amazon". */
+    /** Short stable key: "mercadolivre", "shopee", "amazon". */
     public function channelKey(): string;
 
-    /** True when the company has this channel connected, so there is somewhere to send stock. */
-    public function isConnected(People $company): bool;
-
     /**
-     * Pushes the current ERP quantity of the products to the channel listings linked to them.
+     * Sends the ERP quantity (own warehouse, never Full) of these products. Must be a no-op ("skipped") when the
+     * company has no connection with the channel or the stock master is not "erp".
      *
      * @param list<int> $productIds
-     * @return array<string, mixed> counts and failures; never throws for a single product
+     * @return array<string, mixed> at least ['success' => bool]; ['skipped' => reason] when nothing was sent
      */
     public function pushProducts(People $company, array $productIds): array;
 }

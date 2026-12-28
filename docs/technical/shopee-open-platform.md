@@ -112,7 +112,7 @@ domínio de redirect cadastrado no app.
   depósito "own" da tela do Mercado Livre, senão o primeiro depósito do tipo `sales`. Nunca o Full (`fulfillment`).
 - Pedido Shopee (`ShopeeOrderImporter::sync`): importa ou atualiza, baixa o estoque uma vez ao ficar pronto para envio e
   devolve uma vez no cancelamento confirmado (`CANCELLED`; `IN_CANCEL` é só pedido). Devolução física nunca é automática.
-- Depois da baixa, `MarketplaceStockPropagator` envia a nova quantidade aos outros canais
+- Depois da baixa, `MarketplaceStockBroadcaster` envia a nova quantidade aos outros canais
   (`MarketplaceStockChannelInterface`, tag `app.marketplace_stock_channel`): Mercado Livre (só com
   `marketplace-stock-master` = `erp`, nunca no Full) e Shopee. **Amazon entra implementando a interface**.
 - Venda no Mercado Livre baixa o depósito como hoje; a rotina `shopee_sync` (a cada 10 min) envia o saldo à Shopee.

@@ -7,7 +7,7 @@ namespace ControleOnline\Integration\Tests\Service\Shopee;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
-use ControleOnline\Service\Marketplace\MarketplaceStockPropagator;
+use ControleOnline\Service\Marketplace\MarketplaceStockBroadcaster;
 use ControleOnline\Service\Shopee\ShopeeConnectionStore;
 use ControleOnline\Service\Shopee\ShopeeOrderImporter;
 use ControleOnline\Service\Shopee\ShopeeOrderOperations;
@@ -122,8 +122,8 @@ final class ShopeeOperationsTest extends TestCase
                 ? ['order' => $local, 'created' => true, 'products' => [41]]
                 : ['order' => $local, 'created' => false, 'products' => [42]]
         );
-        $propagator = $this->createMock(MarketplaceStockPropagator::class);
-        $propagator->expects(self::once())->method('propagate')->with(self::anything(), [41, 42], 'shopee')->willReturn(['mercadolivre' => ['success' => true]]);
+        $propagator = $this->createMock(MarketplaceStockBroadcaster::class);
+        $propagator->expects(self::once())->method('broadcast')->with(self::anything(), [41, 42], ['shopee'])->willReturn(['mercadolivre' => ['success' => true]]);
 
         $result = (new ShopeeOrderOperations($service, $importer, $propagator))->importOrders($this->company(7));
 

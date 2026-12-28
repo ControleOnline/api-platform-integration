@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Service\Shopee;
 
 use ControleOnline\Entity\People;
-use ControleOnline\Service\Marketplace\MarketplaceStockPropagator;
+use ControleOnline\Service\Marketplace\MarketplaceStockBroadcaster;
 use ControleOnline\Service\ShopeeService;
 
 /**
@@ -29,7 +29,7 @@ class ShopeeOrderOperations
     public function __construct(
         private readonly ShopeeService $shopeeService,
         private readonly ShopeeOrderImporter $importer,
-        private readonly ?MarketplaceStockPropagator $stockPropagator = null,
+        private readonly ?MarketplaceStockBroadcaster $stockBroadcaster = null,
     ) {
     }
 
@@ -141,8 +141,8 @@ class ShopeeOrderOperations
             'last_orders_import_at' => date('Y-m-d H:i:s'),
             'last_orders_import_count' => $counts['imported'],
         ]);
-        $propagated = $movedProducts !== [] && $this->stockPropagator !== null
-            ? $this->stockPropagator->propagate($company, $movedProducts, 'shopee')
+        $propagated = $movedProducts !== [] && $this->stockBroadcaster !== null
+            ? $this->stockBroadcaster->broadcast($company, $movedProducts, ['shopee'])
             : [];
 
         return ['success' => $counts['failed'] === 0] + $counts + ['orders' => $rows, 'more' => $list['more'], 'stock_propagated' => $propagated];

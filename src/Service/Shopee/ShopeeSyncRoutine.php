@@ -22,6 +22,7 @@ class ShopeeSyncRoutine implements MaintenanceRoutineInterface
         private readonly ShopeeConnectionStore $store,
         private readonly ShopeeOrderOperations $orders,
         private readonly ShopeeStockSync $stockSync,
+        private readonly ShopeeStockPolicy $policy,
     ) {
     }
 
@@ -53,10 +54,11 @@ class ShopeeSyncRoutine implements MaintenanceRoutineInterface
             }
             try {
                 $orders = $this->orders->importOrders($company, date(DATE_ATOM, strtotime(self::LOOKBACK)), 100);
-                $stock = $this->stockSync->syncStock($company);
+                // ERP -> Shopee stock only after the company makes the ERP the stock master (same switch as ML and Amazon).
+                $stock = $this->policy->isErpMaster($company) ? $this->stockSync->syncStock($company) : ['skipped' => 'stock_master_is_marketplace'];
                 $summary[$id] = [
                     'orders' => ['imported' => $orders['imported'] ?? 0, 'updated' => $orders['updated'] ?? 0, 'failed' => $orders['failed'] ?? 0, 'error' => $orders['error'] ?? null],
-                    'stock' => ['updated' => $stock['updated'] ?? 0, 'unmatched' => count($stock['unmatched_skus'] ?? []), 'error' => $stock['error'] ?? null],
+                    'stock' => ['updated' => $stock['updated'] ?? 0, 'unmatched' => count($stock['unmatched_skus'] ?? []), 'skipped' => $stock['skipped'] ?? null, 'error' => $stock['error'] ?? null],
                 ];
             } catch (\Throwable $exception) {
                 $summary[$id] = ['success' => false, 'error' => $exception::class];

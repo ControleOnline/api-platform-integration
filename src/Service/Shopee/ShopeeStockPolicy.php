@@ -61,6 +61,12 @@ class ShopeeStockPolicy
         return $value === false || $value === null ? null : max(0, (int) floor((float) $value));
     }
 
+    /** ERP -> channel pushes only run after the company switches "marketplace-stock-master" to "erp" (same switch as ML and Amazon). */
+    public function isErpMaster(People $company): bool
+    {
+        return $this->mercadoLivreStock->canPushToMarketplace($company);
+    }
+
     private function isSalesInventory(People $company, int $id): bool
     {
         $type = $this->entityManager->getConnection()->fetchOne(
