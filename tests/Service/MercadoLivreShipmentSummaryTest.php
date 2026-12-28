@@ -8,6 +8,29 @@ use PHPUnit\Framework\TestCase;
 
 class MercadoLivreShipmentSummaryTest extends TestCase
 {
+    /** api-platform-integration#584: the labels of one picking line sync only their carts with Mercado Livre. */
+    public function testRefreshSyncsOnlyTheCartsOfTheWantedOrders(): void
+    {
+        $flex = ['logistic_type' => 'self_service'];
+        $wanted = array_flip([74649]);
+
+        self::assertTrue(MercadoLivreShipmentSummary::needsSync($flex, [74649], $wanted));
+        // A wanted order that is not the first of its cart still syncs the cart.
+        self::assertTrue(MercadoLivreShipmentSummary::needsSync($flex, [74600, 74649], $wanted));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSync($flex, [74600], $wanted));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSync($flex, [74600], []));
+        // No order list ("imprimir todas", the pending panel): every cart, as before.
+        self::assertTrue(MercadoLivreShipmentSummary::needsSync($flex, [74600], null));
+        self::assertTrue(MercadoLivreShipmentSummary::needsSync([], [1], null));
+    }
+
+    public function testFulfillmentIsNeverSynced(): void
+    {
+        $full = ['logistic_type' => 'fulfillment'];
+        self::assertFalse(MercadoLivreShipmentSummary::needsSync($full, [74649], null));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSync($full, [74649], array_flip([74649])));
+    }
+
     public function testFlexQrCodeResolvesToShipmentId(): void
     {
         self::assertSame(
