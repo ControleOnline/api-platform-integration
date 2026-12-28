@@ -86,6 +86,43 @@ class FirebaseCloudMessagingService
         return is_array($bodyResponse) ? $bodyResponse : [];
     }
 
+    /**
+     * Data-only message (no visible notification), high priority and short TTL: it wakes an app in the
+     * background so it fetches work by itself, e.g. the print queue (api-platform-integration#586).
+     */
+    public function sendDataToToken(string $deviceToken, array $data, int $ttlSeconds = 120): array
+    {
+        $normalizedToken = trim($deviceToken);
+        if ($normalizedToken === '') {
+            throw new \InvalidArgumentException('Device token is required for FCM delivery.');
+        }
+
+        $response = $this->createHttpClient()->request(
+            'POST',
+            sprintf(self::FCM_ENDPOINT, $this->resolveProjectId()),
+            [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $this->getAccessToken(),
+                    'Content-Type' => 'application/json; charset=UTF-8',
+                ],
+                'json' => [
+                    'message' => [
+                        'token' => $normalizedToken,
+                        'data' => $this->normalizeDataPayload($data),
+                        'android' => [
+                            'priority' => 'HIGH',
+                            'ttl' => max(0, $ttlSeconds) . 's',
+                        ],
+                    ],
+                ],
+            ]
+        );
+
+        $bodyResponse = json_decode((string) $response->getBody(), true);
+
+        return is_array($bodyResponse) ? $bodyResponse : [];
+    }
+
     private function createHttpClient(): Client
     {
         return new Client([

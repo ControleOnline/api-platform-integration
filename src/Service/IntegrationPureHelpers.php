@@ -34,6 +34,33 @@ class IntegrationPureHelpers
     }
 
 
+    public const PRINT_SPOOL_EVENT = 'print.spool';
+
+    /**
+     * Android push tokens of a device for print wake-ups (api-platform-integration#586): the "print" app slot
+     * first, then any other app slot of the same device, without repeats.
+     *
+     * @return list<string>
+     */
+    public static function extractPrintAndroidPushTokens(Device $device): array
+    {
+        $slots = $device->getMetadata()['pushTokens'] ?? [];
+        if (!is_array($slots)) {
+            return [];
+        }
+
+        $ordered = isset($slots['print']) ? ['print' => $slots['print']] + $slots : $slots;
+        $tokens = [];
+        foreach ($ordered as $slot) {
+            $token = is_array($slot) ? trim((string) ($slot['android']['deviceToken'] ?? '')) : '';
+            if ($token !== '' && !in_array($token, $tokens, true)) {
+                $tokens[] = $token;
+            }
+        }
+
+        return $tokens;
+    }
+
     public const ORDERS_BATCH_CREATED_EVENT = 'orders.batch_created';
 
     /**
