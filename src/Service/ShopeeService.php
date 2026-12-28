@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service;
 
+use ControleOnline\Service\Marketplace\ChannelStockSettings;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\ShopeeClient;
 use ControleOnline\Service\Shopee\ShopeeConnectionStore;
@@ -25,6 +26,7 @@ class ShopeeService
         private readonly ShopeeClient $shopeeClient,
         private readonly ShopeeConnectionStore $store,
         private readonly ShopeeOAuthState $oauthState,
+        private readonly ?ChannelStockSettings $stockSettings = null,
     ) {
     }
 
@@ -54,7 +56,7 @@ class ShopeeService
             'return_url' => $returnUrl,
         ]);
         // Shopee appends code and shop_id to this URL, keeping our signed state.
-        $redirectUri = rtrim($apiBaseUrl, '/') . self::OAUTH_CALLBACK_PATH . '?' . http_build_query(['state' => $state]);
+        $redirectUri = \ControleOnline\Service\OAuthRedirectBase::resolve($apiBaseUrl) . self::OAUTH_CALLBACK_PATH . '?' . http_build_query(['state' => $state]);
         $built = $this->shopeeClient->buildAuthorizationUrl($partnerId, $partnerKey, $redirectUri);
 
         return ['success' => true, 'authorization_url' => $built['authorization_url'], 'redirect_uri' => $redirectUri];
@@ -113,9 +115,22 @@ class ShopeeService
             'last_stock_sync_at' => $state['last_stock_sync_at'] ?? null,
             'last_error_code' => $state['last_error_code'] ?? null,
             'data_source' => 'local_config',
+            // false = the platform app credentials are not set yet: the screen shows "Integração em homologação".
+            'configured' => $this->store->hasPartnerCredentials($provider),
+            'token_expires_at' => $this->isoTime($this->store->accessTokenExpiresAt($provider)),
             'key' => 'shopee',
             'label' => 'Shopee',
-        ];
+        ] + ($this->stockSettings?->describe($provider, 'shopee') ?? []);
+    }
+
+    public function saveStockInventory(People $provider, int $inventoryId): array
+    {
+        return $this->stockSettings?->save($provider, 'shopee', $inventoryId) ?? ['success' => false, 'error' => 'config_unavailable'];
+    }
+
+    private function isoTime(?int $timestamp): ?string
+    {
+        return $timestamp === null ? null : date('c', $timestamp);
     }
 
     public function disconnect(People $provider): array

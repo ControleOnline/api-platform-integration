@@ -62,6 +62,7 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/FulfillmentTermTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreInvoiceDataTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingServiceTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ProductNcmTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreOAuthRequestsTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreCatalogEligibilityApiTest.php
@@ -74,6 +75,7 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingsApiTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreNotificationsTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthReturnUrlGuardTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Marketplace/PlatformCredentialTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ThermalLabelEscPosTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreLabelAutoPrintTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeListingRulesTest.php

@@ -62,6 +62,7 @@ class MarketingOAuthController extends AbstractController
     }
 
     #[Route('/integrations/google-marketing/callback', name: 'integrations_google_marketing_callback', methods: ['GET'])]
+    #[Route('/oauth/google/return', name: 'integrations_google_oauth_return', methods: ['GET'])]
     public function callback(Request $request): Response
     {
         $code = (string) $request->query->get('code', '');
