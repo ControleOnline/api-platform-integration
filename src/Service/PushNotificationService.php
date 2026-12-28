@@ -26,7 +26,7 @@ class PushNotificationService
         }
 
         $eventName = trim((string) ($payload['event'] ?? ''));
-        if ($eventName === IntegrationPureHelpers::PRINT_SPOOL_EVENT) {
+        if (in_array($eventName, [IntegrationPureHelpers::PRINT_SPOOL_EVENT, IntegrationPureHelpers::PRINT_REQUEST_EVENT], true)) {
             $this->sendPrintSpool($payload, $integration);
 
             return;
@@ -80,6 +80,8 @@ class PushNotificationService
             'type' => 'print-spool',
             'spoolId' => (string) ($payload['spoolId'] ?? ''),
             'device' => (string) ($payload['device'] ?? ''),
+            // request = label being built (device stands by); ready = spool open to print (#594).
+            'stage' => ($payload['event'] ?? '') === IntegrationPureHelpers::PRINT_REQUEST_EVENT ? 'request' : 'ready',
         ];
         $sent = 0;
         foreach ($tokens as $token) {

@@ -35,6 +35,8 @@ class IntegrationPureHelpers
 
 
     public const PRINT_SPOOL_EVENT = 'print.spool';
+    /** Print asked, label still being built (api-platform-integration#594): the device gets ready. */
+    public const PRINT_REQUEST_EVENT = 'print.request';
 
     /**
      * Android push tokens of a device for print wake-ups (api-platform-integration#586): the "print" app slot

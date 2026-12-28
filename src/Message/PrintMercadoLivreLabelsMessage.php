@@ -16,5 +16,7 @@ class PrintMercadoLivreLabelsMessage
         public bool $onlyUnprinted,
         public string $device,
         public ?int $printedById = null,
+        /** Pending spool created with the request (#594); null for messages queued before it existed. */
+        public ?int $spoolId = null,
     ) {}
 }
