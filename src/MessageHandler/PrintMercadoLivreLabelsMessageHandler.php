@@ -6,6 +6,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Spool;
 use ControleOnline\Message\PrintMercadoLivreLabelsMessage;
 use ControleOnline\Service\MercadoLivre\MercadoLivreDeviceLabelPrinter;
+use ControleOnline\Service\MercadoLivre\LabelSpoolGuard;
 use ControleOnline\Service\PrintService;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -24,6 +25,7 @@ class PrintMercadoLivreLabelsMessageHandler
         private readonly MercadoLivreDeviceLabelPrinter $printer,
         private readonly PrintService $printService,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?LabelSpoolGuard $labelSpoolGuard = null,
     ) {}
 
     public function __invoke(PrintMercadoLivreLabelsMessage $message): void
@@ -56,6 +58,15 @@ class PrintMercadoLivreLabelsMessageHandler
             }
 
             return;
+        }
+
+        // Every spool of this request carries its order key, so the same labels are not queued again (#607).
+        $key = LabelSpoolGuard::key($message->orderIds);
+        foreach ((array) ($result['spools'] ?? []) as $spoolId) {
+            $spool = $this->entityManager->getRepository(Spool::class)->find((int) $spoolId);
+            if ($spool instanceof Spool) {
+                $this->labelSpoolGuard?->mark($spool, $key);
+            }
         }
 
         $failed = (array) ($result['failed'] ?? []);
