@@ -23,6 +23,7 @@ use Symfony\Component\Lock\LockFactory;
  *   mercadolivre:products:merge-duplicates --domain=erp.example.com --company=1             merges (backup kept)
  *   mercadolivre:products:merge-duplicates --domain=erp.example.com --company=1 --revert    undoes the last merge
  *   mercadolivre:products:merge-duplicates --domain=erp.example.com --company=1 --history   merges done so far
+ *   mercadolivre:products:merge-duplicates --domain=erp.example.com --company=1 --group=2224,2400 --products=2224   operator group
  *
  * Running it again only merges what is not merged yet.
  */
@@ -53,6 +54,7 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
             ->addOption('file', null, InputOption::VALUE_REQUIRED, 'ID do arquivo de backup a desfazer')
             ->addOption('history', null, InputOption::VALUE_NONE, 'Lista as unificações feitas')
             ->addOption('products', null, InputOption::VALUE_REQUIRED, 'Só os grupos com estes produtos (ids separados por vírgula)')
+            ->addOption('group', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Une estes produtos mesmo em anúncios diferentes (ids separados por vírgula; repetível)')
             ->addOption('by-sku', null, InputOption::VALUE_NONE, 'Une também anúncios com o mesmo SKU no formato GTIN')
             ->addOption('skip-conflicts', null, InputOption::VALUE_NONE, 'Aplica só os grupos sem pedido em aberto nem estoque nos dois produtos')
             ->addOption('json', null, InputOption::VALUE_NONE, 'Saída em JSON');
@@ -90,7 +92,8 @@ class MercadoLivreMergeDuplicatesCommand extends DefaultCommand
         }
 
         $only = trim((string) $input->getOption('products'));
-        $plan = $this->mergeService->plan($company, $only !== '' ? array_map('intval', explode(',', $only)) : null, (bool) $input->getOption('by-sku'));
+        $groups = array_map(static fn (string $g): array => array_map('intval', explode(',', $g)), (array) $input->getOption('group'));
+        $plan = $this->mergeService->plan($company, $only !== '' ? array_map('intval', explode(',', $only)) : null, (bool) $input->getOption('by-sku'), $groups);
         // With the ML prevailing (config mercado-livre-product-merge-prefer-ml, default on) conflicts do not block:
         // open order items go to the main product and its stock is set to the ML balance after the merge.
         if (!empty($plan['success']) && $input->getOption('skip-conflicts') && empty($plan['prefer_ml'])) {
