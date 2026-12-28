@@ -1,32 +1,24 @@
 {
-  "version": "1.0.125",
+  "version": "1.0.126",
   "rc": 1,
-  "branch": "rc/1.0.125-rc.1",
-  "baseMaster": "83205e07db82527e1da7caf27b9e2d26657f4bb0",
+  "branch": "rc/1.0.126-rc.1",
+  "baseMaster": "195b728c88a3c31f455adf0278f9cd22ca56e2c7",
   "tasks": [
-    589,
-    594
+    607
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#589",
-    "ControleOnline/api-platform-integration#594"
+    "ControleOnline/api-platform-integration#607"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "83205e07db82527e1da7caf27b9e2d26657f4bb0"
+    "ControleOnline/api-platform-integration": "195b728c88a3c31f455adf0278f9cd22ca56e2c7"
   },
   "sources": {
-    "task-589": [
-      "834cb0a",
-      "1277a13"
-    ],
-    "task-594": [
-      "545824d",
-      "80a775c",
-      "da9a92b"
+    "task-607": [
+      "9004b97"
     ]
   },
-  "validation": "master + cherry-pick -x. #589 QA/Security aceitos. #594: lógica aprovada por Security (CON-1721) e QA (CON-1720, código ok/CI verde); merge autorizado pelo dono em 28/12. Depende de api-platform-common 1.0.46.",
+  "validation": "master 1.0.125 + cherry-pick -x. Back-end recusa etiqueta repetida enquanto estiver na fila (pedido obrigatório do dono, 28/12). CI verde no PR #608.",
   "force_deploy": true
 }
