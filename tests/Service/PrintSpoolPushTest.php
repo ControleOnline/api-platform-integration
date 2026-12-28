@@ -52,7 +52,7 @@ class PrintSpoolPushTest extends TestCase
 
         $fcm = $this->createMock(FirebaseCloudMessagingService::class);
         $fcm->expects(self::once())->method('sendDataToToken')
-            ->with('token-print', ['type' => 'print-spool', 'spoolId' => '42', 'device' => 'tablet-1'])
+            ->with('token-print', ['type' => 'print-spool', 'spoolId' => '42', 'device' => 'tablet-1', 'stage' => 'ready'])
             ->willReturn([]);
 
         $service = new PushNotificationService(
@@ -81,5 +81,25 @@ class PrintSpoolPushTest extends TestCase
         );
         $service->integrate($integration);
         self::assertTrue(true);
+    }
+
+    public function testPrintRequestWakesTheDeviceToStandBy(): void
+    {
+        $integration = $this->createStub(Integration::class);
+        $integration->method('getBody')->willReturn(json_encode(['event' => 'print.request', 'spoolId' => 43, 'device' => 'tablet-1']));
+        $integration->method('getDevice')->willReturn($this->device(['print' => ['android' => ['deviceToken' => 'token-print']]]));
+
+        $fcm = $this->createMock(FirebaseCloudMessagingService::class);
+        $fcm->expects(self::once())->method('sendDataToToken')
+            ->with('token-print', ['type' => 'print-spool', 'spoolId' => '43', 'device' => 'tablet-1', 'stage' => 'request'])
+            ->willReturn([]);
+
+        $service = new PushNotificationService(
+            $this->createStub(EntityManagerInterface::class),
+            $this->createStub(ManagerOrderPushService::class),
+            $this->createStub(LoggerInterface::class),
+            $fcm,
+        );
+        $service->integrate($integration);
     }
 }

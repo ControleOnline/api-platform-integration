@@ -3,6 +3,7 @@
 namespace ControleOnline\Service\MercadoLivre;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Entity\Spool;
 use ControleOnline\Service\PrintService;
 
 /**
@@ -21,7 +22,7 @@ class ThermalLabelPrintService
      * @param array{content_base64?: string, label_pages?: int|null} $document
      * @return list<int> spool ids, one per label page
      */
-    public function print(People $provider, string $printerDevice, array $document, int $widthDots = ThermalLabelEscPos::WIDTH_80MM): array
+    public function print(People $provider, string $printerDevice, array $document, int $widthDots = ThermalLabelEscPos::WIDTH_80MM, ?Spool &$pending = null): array
     {
         $pdf = base64_decode((string) ($document['content_base64'] ?? ''), true);
         if ($pdf === false || $pdf === '') {
@@ -34,6 +35,12 @@ class ThermalLabelPrintService
 
         $spools = [];
         foreach ($jobs as $job) {
+            // The spool created when the print was asked (#594) takes the first label; the next ones get their own.
+            if ($pending instanceof Spool) {
+                $spools[] = (int) $this->printService->fillRawSpool($pending, $provider, base64_encode($job))->getId();
+                $pending = null;
+                continue;
+            }
             $spools[] = (int) $this->printService->addRawToSpool($printerDevice, $provider, base64_encode($job))->getId();
         }
 
