@@ -118,7 +118,7 @@ class MercadoLivreProductMergeService
      *
      * @return array{success:bool,error?:string,groups?:list<array>,totals?:array,warnings?:list<string>}
      */
-    public function plan(People $company, ?array $onlyProducts = null, bool $bySku = false): array
+    public function plan(People $company, ?array $onlyProducts = null, bool $bySku = false, array $forcedGroups = []): array
     {
         $connection = $this->connection();
         $links = $connection->fetchAllAssociative(
@@ -171,6 +171,7 @@ class MercadoLivreProductMergeService
                 }
             }
         }
+        $productsByUp += MercadoLivreMergeForcedGroups::keys($forcedGroups, array_keys($products)); // operator --group
         foreach ($productsByUp as $ids) {
             $first = $find($ids[0]);
             foreach ($ids as $id) {
