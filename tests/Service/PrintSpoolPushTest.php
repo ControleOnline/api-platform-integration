@@ -12,6 +12,10 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
+if (!class_exists(Device::class)) {
+    require_once __DIR__ . '/../Support/DeviceStub.php';
+}
+
 /** Print wake-up by Firebase (api-platform-integration#586). */
 class PrintSpoolPushTest extends TestCase
 {
