@@ -1,24 +1,34 @@
 {
-  "version": "1.0.126",
+  "version": "1.0.127",
   "rc": 1,
-  "branch": "rc/1.0.126-rc.1",
-  "baseMaster": "195b728c88a3c31f455adf0278f9cd22ca56e2c7",
+  "branch": "rc/1.0.127-rc.1",
+  "baseMaster": "a740d77319cb2876f60dd3d4ccd06c1c46923d82",
   "tasks": [
-    607
+    352,
+    613,
+    22
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#607"
+    "ControleOnline/api-platform-integration#352",
+    "ControleOnline/api-platform-integration#613",
+    "ControleOnline/ui-ppc#22"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "195b728c88a3c31f455adf0278f9cd22ca56e2c7"
+    "ControleOnline/api-platform-integration": "a740d77319cb2876f60dd3d4ccd06c1c46923d82"
   },
   "sources": {
-    "task-607": [
-      "9004b97"
+    "#612": [
+      "27c871573f7c0dbc28be1df140a8f9ed24ec487a"
+    ],
+    "#614": [
+      "d1b7a663385307e22f554f577654eddee49dd9ab"
+    ],
+    "#615": [
+      "64753e021ee68b6db6d4a257b767df09934c26b3"
     ]
   },
-  "validation": "master 1.0.125 + cherry-pick -x. Back-end recusa etiqueta repetida enquanto estiver na fila (pedido obrigatório do dono, 28/12). CI verde no PR #608.",
+  "validation": "master 1.0.126 + cherry-pick -x -m 1 dos merges de #612 (channel/worked_today), #614 (Amazon: estoque do galpão, pedidos, publicação dry-run) e #615 (Shopee: publicação dry-run, estoque do galpão, sync). Nada é ligado sozinho: rotinas e stock-master continuam desligados.",
   "force_deploy": true
 }
