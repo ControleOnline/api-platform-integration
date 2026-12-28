@@ -7,7 +7,7 @@ use ControleOnline\Message\PrintMercadoLivreLabelsMessage;
 use ControleOnline\MessageHandler\PrintMercadoLivreLabelsMessageHandler;
 use ControleOnline\Service\MercadoLivre\MercadoLivreDeviceLabelPrinter;
 use Doctrine\ORM\EntityManagerInterface;
-use Doctrine\Persistence\ObjectRepository;
+use Doctrine\ORM\EntityRepository;
 use PHPUnit\Framework\TestCase;
 
 if (!class_exists(People::class)) {
@@ -19,7 +19,7 @@ class PrintMercadoLivreLabelsMessageHandlerTest extends TestCase
 {
     private function handler(array $people, MercadoLivreDeviceLabelPrinter $printer): PrintMercadoLivreLabelsMessageHandler
     {
-        $repository = $this->createMock(ObjectRepository::class);
+        $repository = $this->createMock(EntityRepository::class);
         $repository->method('find')->willReturnCallback(static fn ($id) => $people[(int) $id] ?? null);
         $entityManager = $this->createMock(EntityManagerInterface::class);
         $entityManager->method('getRepository')->willReturn($repository);
