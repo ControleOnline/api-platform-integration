@@ -34,7 +34,9 @@ cron do admin ──POST /webhook-inbox/{integração}/purge──> apaga só o 
   continua pendente e é reenviado na rodada seguinte (handlers idempotentes por id do provedor).
 - Retenção (Kim, 23/12): nada apaga na leitura nem na consolidação; consolidar grava `expireAt`
   (`WEBHOOK_INBOX_RETENTION_DAYS`, padrão 7) e o cron de manutenção do admin apaga depois.
-- GET de verificação (WhatsApp `hub.challenge`) não é interceptado: segue para o handler (ver #491).
+- GET de verificação da Meta (`/webhook/whatsapp-cloud?hub.mode=subscribe…`, #491): com
+  `WHATSAPP_CLOUD_VERIFY_TOKEN` no receptor, ele responde o `hub.challenge` (token errado = 403); sem a env,
+  segue para o handler.
 - Saúde: `GET /webhook/health/ifood` e `/webhook/health/99food` refletem a última gravação no receptor.
 
 ## Rotas interceptadas (POST)
@@ -118,3 +120,22 @@ Worker (API ou job agendado no Google):
    (tabela na #455, comentário do CTO de 28/12 22:36). Os dois endereços recebem em paralelo; um evento que
    chegue pelos dois é tratado pelo handler como um reenvio do provedor (mesmo caminho de hoje).
 4. Confirmar eventos reais consolidados (`GET .../events` vazio e health 200) e só então remover o antigo.
+
+## Por integração (filhas da #455)
+
+Todas usam a mesma base; a filha é a configuração do Firestore da integração + a troca no console (CON-1757).
+"Assinatura" = cabeçalho guardado e reenviado ao handler, que valida como hoje.
+
+| Issue | Integração (`<SLUG>`) | Console: URL novo (manter o antigo até confirmar) | Assinatura | Conferência |
+|---|---|---|---|---|
+| #487 | iFood (`IFOOD`) | `https://webhook.controleonline.com/webhook/ifood` | `X-IFood-Signature` | `/webhook/health/ifood` 200 no receptor e pedidos entrando |
+| #488 | Mercado Livre (`MERCADOLIVRE`) | `https://webhook.controleonline.com/oauth/mercadolivre/notifications` (ou `/{appDomain}/…`) | — (handler consulta o recurso na API do ML) | notificações em Integrações > Mercado Livre |
+| #489 | 99Food (`99FOOD`) | `https://webhook.controleonline.com/webhook/99food` | cabeçalho de assinatura da 99Food | `/webhook/health/99food` 200 |
+| #490 | Uber (`UBER`) | `https://webhook.controleonline.com/webhook/uber` | `X-Uber-Signature` | pedido de teste Uber |
+| #491 | WhatsApp (`WHATSAPP`) | `https://webhook.controleonline.com/webhook/whatsapp-cloud` (Meta) e `…/webhook/whatsapp` | `X-Hub-Signature-256` | verificação da Meta 200 (`WHATSAPP_CLOUD_VERIFY_TOKEN`) e mensagem recebida |
+| #492 | GitHub (`GITHUB`) | `https://webhook.controleonline.com/webhook/github` | `X-Hub-Signature-256`, `X-GitHub-Delivery` | "Recent Deliveries" 200 no GitHub |
+| #493 | Asaas (`ASAAS`) | `https://webhook.controleonline.com/webhook/asaas/return/{id}` | `asaas-access-token` | log de webhooks do Asaas 202 |
+| #494 | Clicksign (`CLICKSIGN`) | `https://webhook.controleonline.com/webhook/clicksign` | `Content-Hmac` | assinatura de teste |
+
+Teste automatizado: `tests/Service/WebhookInbox/WebhookProvidersEndToEndTest.php` (um caso por integração:
+recebe, grava, lê pela API de leitura, reenvia ao mesmo caminho da API com corpo e assinatura intactos e consolida).

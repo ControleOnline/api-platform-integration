@@ -90,6 +90,7 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookReceiverTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/FirestoreWebhookInboxTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookInboxReplayerTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookProvidersEndToEndTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e
