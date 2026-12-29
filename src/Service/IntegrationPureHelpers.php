@@ -24,13 +24,41 @@ class IntegrationPureHelpers
     }
 
 
-    public static function extractManagerAndroidPushToken(Device $device): string
-    {
-        $metadata = $device->getMetadata();
+    /** Company config that turns the new order push off; absent means on. */
+    public const NEW_ORDER_PUSH_CONFIG_KEY = 'notify-new-order-push';
 
-        return trim((string) (
-            $metadata['pushTokens']['manager']['android']['deviceToken'] ?? ''
-        ));
+    /**
+     * Manager push tokens of a device metadata: the Android app and the browser/installed web app
+     * (pushTokens.manager.<android|web>), with the person signed in when each one was stored.
+     *
+     * @return list<array{token: string, platform: string, peopleId: int}>
+     */
+    public static function managerPushEntries(mixed $metadata): array
+    {
+        $slot = is_array($metadata) ? ($metadata['pushTokens']['manager'] ?? null) : null;
+        if (!is_array($slot)) {
+            return [];
+        }
+
+        $entries = [];
+        foreach (['android', 'web'] as $platform) {
+            $entry = $slot[$platform] ?? null;
+            $token = is_array($entry) ? trim((string) ($entry['deviceToken'] ?? '')) : '';
+            if ($token !== '') {
+                $entries[] = ['token' => $token, 'platform' => $platform, 'peopleId' => (int) ($entry['peopleId'] ?? 0)];
+            }
+        }
+
+        return $entries;
+    }
+
+    public static function isNewOrderPushEnabled(mixed $configValue): bool
+    {
+        if (!is_scalar($configValue)) {
+            return true;
+        }
+
+        return !in_array(strtolower(trim((string) $configValue, " \t\n\r\"")), ['0', 'false', 'off', 'no'], true);
     }
 
 

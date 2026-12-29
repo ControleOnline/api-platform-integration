@@ -1,24 +1,22 @@
 {
-  "version": "1.0.132",
+  "version": "1.0.133",
   "rc": 1,
-  "branch": "rc/1.0.132-rc.1",
-  "baseMaster": "72df91c034b41c8879c536a5016a1796621831b8",
+  "branch": "rc/1.0.133-rc.1",
+  "baseMaster": "dbde736e85d704dc0d3bc26f21c322e4d39bed05",
   "tasks": [
-    630
+    655
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#630",
-    "ControleOnline/ui-default#99"
+    "ControleOnline/api-platform-integration#655"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "3a1bb556ce3337610bf5319b17f8fa49d2719454"
+    "ControleOnline/api-platform-integration": "dbde736e85d704dc0d3bc26f21c322e4d39bed05"
   },
   "sources": {
-    "task-630": [
-      "5be6a60 (#631)",
-      "3a1bb55 (#642)"
+    "task-655": [
+      "338f743 (PR #656)"
     ]
   },
   "validation": "master 1.0.130 + (1.0.131 reservado pela RC de #648) + cherry-pick -x das duas migrations pt-BR de ui-default#99 (Version20261229030000, Version20261229060000): upsert parametrizado de linhas de tradução, sem mudança de schema."
