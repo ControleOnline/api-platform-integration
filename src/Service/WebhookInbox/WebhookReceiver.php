@@ -35,7 +35,7 @@ final class WebhookReceiver
     {
         $integration = WebhookRoutes::match($request->getMethod(), $request->getPathInfo());
         if ($integration === null) {
-            return null;
+            return $this->whatsAppVerify($request);
         }
 
         try {
@@ -91,6 +91,30 @@ final class WebhookReceiver
 
             return new JsonResponse(['error' => 'store unavailable'], Response::HTTP_SERVICE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * Meta subscription handshake (#491): GET /webhook/whatsapp-cloud?hub.mode=subscribe&hub.verify_token=…
+     * The receiver host has no tenant database, so it answers with WHATSAPP_CLOUD_VERIFY_TOKEN (the same
+     * env fallback the API handler uses). Without the env the request goes to the regular handler.
+     */
+    private function whatsAppVerify(Request $request): ?Response
+    {
+        if (!$request->isMethod('GET') || $request->getPathInfo() !== '/webhook/whatsapp-cloud') {
+            return null;
+        }
+        $expected = WebhookInboxConfig::env('WHATSAPP_CLOUD_VERIFY_TOKEN');
+        if ($expected === '') {
+            return null;
+        }
+        // PHP turns the "hub.mode" query keys into "hub_mode".
+        $mode = (string) $request->query->get('hub_mode', '');
+        $token = (string) $request->query->get('hub_verify_token', '');
+        if ($mode === 'subscribe' && hash_equals($expected, $token)) {
+            return new Response((string) $request->query->get('hub_challenge', ''), Response::HTTP_OK, ['Content-Type' => 'text/plain']);
+        }
+
+        return new Response('Forbidden', Response::HTTP_FORBIDDEN);
     }
 
     private function failure(string $integration, string $id, Request $request): Response
