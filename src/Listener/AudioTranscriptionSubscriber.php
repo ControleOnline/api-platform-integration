@@ -7,6 +7,7 @@ use ControleOnline\Event\EntityChangedEvent;
 use ControleOnline\Message\TranscribeAudioMessage;
 use ControleOnline\Service\AudioTranscriptionService;
 use ControleOnline\Service\DomainService;
+use ControleOnline\Service\WebhookBaseUrl;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -38,11 +39,11 @@ class AudioTranscriptionSubscriber implements EventSubscriberInterface
             if (!$request || !$this->transcription->isEnabled() || !$this->transcription->isAudio($file)) {
                 return;
             }
-            // The text comes back to this same API (dev, staging or production) for this tenant.
+            // The text comes back for this tenant; in production through the webhook host.
             $this->bus->dispatch(new TranscribeAudioMessage(
                 (int) $file->getId(),
                 (string) $this->domainService->getDomain(),
-                $request->getSchemeAndHttpHost() . '/webhook/transcription',
+                WebhookBaseUrl::resolve($request->getSchemeAndHttpHost()) . '/webhook/transcription',
             ));
         } catch (\Throwable) {
             // Transcription is optional: never break the message.

@@ -1,39 +1,24 @@
 {
-  "version": "1.0.130",
+  "version": "1.0.131",
   "rc": 1,
-  "branch": "rc/1.0.130-rc.1",
-  "baseMaster": "4402e727beb28021e843713acb0b6d3182145fed",
+  "branch": "rc/1.0.131-rc.1",
+  "baseMaster": "72df91c034b41c8879c536a5016a1796621831b8",
   "tasks": [
-    455,
-    486,
-    487
+    648
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#455",
-    "ControleOnline/api-platform-integration#486",
-    "ControleOnline/api-platform-integration#487",
-    "ControleOnline/api-platform-integration#488",
-    "ControleOnline/api-platform-integration#489",
-    "ControleOnline/api-platform-integration#490",
-    "ControleOnline/api-platform-integration#491",
-    "ControleOnline/api-platform-integration#492",
-    "ControleOnline/api-platform-integration#493",
-    "ControleOnline/api-platform-integration#494"
+    "ControleOnline/api-platform-integration#648"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "4402e727beb28021e843713acb0b6d3182145fed"
+    "ControleOnline/api-platform-integration": "72df91c034b41c8879c536a5016a1796621831b8"
   },
   "sources": {
-    "task-455": [
-      "cbc58f4 (#632)",
-      "446c64a (#634)",
-      "bd1d611 (#639)",
-      "296acb9 (#643)",
-      "27bf26c (#645)"
+    "task-648": [
+      "02fffc6 (PR #649)"
     ]
   },
-  "validation": "master 1.0.129 + cherry-pick -x -m 1 dos PRs do bloco webhook (#632,#634,#639,#643,#645). Endpoint interno /webhook/internal/v1/batch responde 404 sem WEBHOOK_WORKER_TOKEN/ALLOWED_IPS: nada liga sem configuração. Receptor, worker e trigger são pastas fora do módulo (não carregadas pela API). Ordem do Luiz 29/12 01:08: CTO executa o bloco webhook direto.",
+  "validation": "master 1.0.130 + cherry-pick -x -m 1 do PR #649 (URLs de webhook exibidas/registradas e callback de transcrição passam a usar webhook.controleonline.com; receptor aceita /webhook/transcription). w já ajustado (API_ENDPOINT e CALLBACK_HOSTS) às 02:25. CI verde no PR.",
   "force_deploy": true
 }
