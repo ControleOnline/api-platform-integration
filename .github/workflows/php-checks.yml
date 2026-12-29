@@ -90,6 +90,14 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/FirestoreWebhookInboxTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookInboxReplayerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookProvidersEndToEndTest.php
+      - name: Webhook receiver for shared hosting + worker webhooks:consume (api-platform-integration#455)
+        run: |
+          set -e
+          composer require --dev --no-interaction --no-progress -W doctrine/orm:^3.2 >/dev/null
+          find webhook-receiver -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/WebhookReceiver/ReceiverTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WebhookConsumerTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DbalConsolidationStoreTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e

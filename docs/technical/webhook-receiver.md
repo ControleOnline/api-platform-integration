@@ -1,5 +1,9 @@
 # Receptor de webhooks — webhook.controleonline.com
 
+> **Desenho substituído (Kim, 28/12): ver `webhook-worker.md` (#455).** Este documento descreve o receptor dentro da API
+> (`WEBHOOK_RECEIVER_MODE`), com projeto Firestore por integração, `expireAt` e `webhook:inbox:replay`. Segue no
+> código, desligado, até a virada; depois será removido.
+
 Issue base: api-platform-integration#486 (mãe #455). Filhas por integração: #487 iFood, #488 Mercado Livre,
 #489 99Food, #490 Uber, #491 WhatsApp, #492 GitHub, #493 Asaas, #494 Clicksign. N8N/transcrição fora do
 escopo (ordem do dono, 28/12): continuam só na API e o receptor não intercepta essas rotas.
