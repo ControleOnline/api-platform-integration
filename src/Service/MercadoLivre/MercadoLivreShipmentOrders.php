@@ -3,7 +3,6 @@
 namespace ControleOnline\Service\MercadoLivre;
 
 use ControleOnline\Entity\Order;
-use ControleOnline\Service\MercadoLivreService;
 
 /**
  * Pure helpers over the orders of one Mercado Livre shipment (a cart with several orders shares one label).
@@ -38,7 +37,7 @@ final class MercadoLivreShipmentOrders
     /** The shared shipment summary with this order's own print and pack marks kept. */
     public static function mergeShipment(Order $order, array $shipment): array
     {
-        $own = MercadoLivreService::readOrderShipment($order);
+        $own = MercadoLivreOrderShipmentStore::read($order);
         foreach (['printed_at', 'printed_by', 'packed_at'] as $key) {
             if (!empty($own[$key]) && empty($shipment[$key])) {
                 $shipment[$key] = $own[$key];
