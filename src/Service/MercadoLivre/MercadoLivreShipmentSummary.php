@@ -28,7 +28,7 @@ final class MercadoLivreShipmentSummary
 
         $logisticType = (string) ($logistic['type'] ?? $remote['logistic_type'] ?? $current['logistic_type'] ?? '');
 
-        return [
+        $summary = [
             'id' => $shipmentId,
             'mode' => (string) ($logistic['mode'] ?? $remote['mode'] ?? $current['mode'] ?? ''),
             'logistic_type' => $logisticType,
@@ -45,6 +45,33 @@ final class MercadoLivreShipmentSummary
             'zip_code' => self::receiverField($remote, 'zip_code') ?? ($current['zip_code'] ?? null),
             'synced_at' => $remote !== null ? date('Y-m-d H:i:s') : ($current['synced_at'] ?? null),
         ];
+        $releasedAt = self::releasedAt($summary, $current, $remote !== null);
+        if ($releasedAt !== null) {
+            $summary['released_at'] = $releasedAt;
+        }
+
+        return $summary;
+    }
+
+    /**
+     * When this system first saw the label released (api-platform-integration, 28/12 21:01 case). Mercado Livre
+     * flips the substatus to `printed` as soon as ANY client downloads the label, and the label cache does that
+     * on the shipment webhook, so the automatic print could miss a label that nobody printed. The mark is set
+     * when the shipment is seen `ready_to_print`, or seen printable right after a state that was not (an
+     * observed transition); a shipment first seen already `printed` gets none (printed elsewhere, never reprinted).
+     */
+    private static function releasedAt(array $summary, array $current, bool $answered): ?string
+    {
+        $kept = $current['released_at'] ?? null;
+        if (!empty($kept) || !$answered || !self::isPrintable($summary)) {
+            return !empty($kept) ? (string) $kept : null;
+        }
+        $transition = ($current['status'] ?? '') !== '' && !self::isPrintable($current);
+        if ((string) $summary['substatus'] === 'ready_to_print' || $transition) {
+            return date('Y-m-d H:i:s');
+        }
+
+        return null;
     }
 
     /** A field of the shipment's receiver address (shipments API v1 or the destination of the newer one). */

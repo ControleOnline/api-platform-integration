@@ -12,12 +12,26 @@ final class MercadoLivreLabelAutoPrint
     public const PRINTER_KEY = 'printer';
     public const DEVICE_TYPE = 'DISPLAY';
 
-    /** A shipment prints by itself when its label is released for the first time and was not printed yet. */
-    public static function shouldPrint(array $shipment): bool
+    /** A shipment released more than this long ago is left alone when Mercado Livre already shows it printed. */
+    public const RELEASE_WINDOW_SECONDS = 6 * 3600;
+
+    /**
+     * A shipment prints by itself when its label is released for the first time and was not printed here yet.
+     * `ready_to_print` is always enough. `printed` on Mercado Livre also counts when this system saw the release
+     * (`released_at`, recent): the label cache downloads the label on the webhook and Mercado Livre flips the
+     * substatus to `printed` before the 2-minute routine runs (28/12 21:01, the owner had to click).
+     */
+    public static function shouldPrint(array $shipment, ?int $now = null): bool
     {
-        return MercadoLivreShipmentSummary::isPrintable($shipment)
-            && (string) ($shipment['substatus'] ?? '') === 'ready_to_print'
-            && empty($shipment['printed_at']);
+        if (!MercadoLivreShipmentSummary::isPrintable($shipment) || !empty($shipment['printed_at'])) {
+            return false;
+        }
+        if ((string) ($shipment['substatus'] ?? '') === 'ready_to_print') {
+            return true;
+        }
+        $releasedAt = strtotime((string) ($shipment['released_at'] ?? ''));
+
+        return $releasedAt !== false && (($now ?? time()) - $releasedAt) <= self::RELEASE_WINDOW_SECONDS;
     }
 
     /**

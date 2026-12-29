@@ -31,8 +31,19 @@ final class MercadoLivreLabelAutoPrintTest extends TestCase
     {
         self::assertFalse(A::shouldPrint($this->shipment(['printed_at' => '2026-12-23 10:00:00'])));
         self::assertFalse(A::shouldPrint($this->shipment(['substatus' => 'printed'])));
+        self::assertFalse(A::shouldPrint($this->shipment(['substatus' => 'in_hub', 'released_at' => date('Y-m-d H:i:s')])));
         self::assertFalse(A::shouldPrint($this->shipment(['substatus' => 'invoice_pending'])));
         self::assertFalse(A::shouldPrint($this->shipment(['status' => 'pending'])));
+    }
+
+    public function testPrintedOnMercadoLivreStillPrintsWhenWeSawTheReleaseRecently(): void
+    {
+        $now = strtotime('2026-12-28 21:01:00');
+        $seen = fn (string $at): array => $this->shipment(['substatus' => 'printed', 'released_at' => $at]);
+        self::assertTrue(A::shouldPrint($seen('2026-12-28 20:55:00'), $now));
+        self::assertFalse(A::shouldPrint($seen('2026-12-28 10:00:00'), $now), 'released long ago');
+        self::assertFalse(A::shouldPrint(array_merge($seen('2026-12-28 20:55:00'), ['printed_at' => '2026-12-28 21:00:58']), $now), 'printed here');
+        self::assertFalse(A::shouldPrint($this->shipment(['substatus' => 'printed']), $now), 'never seen released');
     }
 
     public function testOnlyDisplayDevicesWithToggleAndPrinterAreTargets(): void
