@@ -61,6 +61,7 @@ services:
         arguments:
             $projectId: '%env(string:FIREBASE_PROJECT_ID)%'
             $serviceAccountSource: '%env(string:FIREBASE_SERVICE_ACCOUNT)%'
+            $messagingServiceAccount: '%env(string:default::FIREBASE_MESSAGING_SERVICE_ACCOUNT)%'
             $projectDir: '%kernel.project_dir%'
     http_client.n8n:
         class: Symfony\Contracts\HttpClient\HttpClientInterface
