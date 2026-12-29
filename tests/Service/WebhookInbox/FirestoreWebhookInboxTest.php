@@ -127,6 +127,19 @@ final class FirestoreWebhookInboxTest extends TestCase
         self::assertSame('401', $fields['lastStatus']['integerValue']);
     }
 
+    public function testRecordFailureOfAnOutageDoesNotConsumeAnAttempt(): void
+    {
+        $doc = json_encode(['fields' => ['attempts' => ['integerValue' => '9'], 'status' => ['stringValue' => 'pending']]]);
+        $inbox = $this->inbox([new Response(200, [], $doc), new Response(200, [], '{}')]);
+
+        self::assertTrue($inbox->recordFailure('ifood', str_repeat('e', 64), 503, 'Service Unavailable', 10));
+
+        $fields = json_decode((string) $this->history[1]['request']->getBody(), true)['fields'];
+        self::assertSame('9', $fields['attempts']['integerValue']);
+        self::assertSame('pending', $fields['status']['stringValue']);
+        self::assertSame('503', $fields['lastStatus']['integerValue']);
+    }
+
     public function testPurgeDeletesOnlyExpiredConsolidatedEvents(): void
     {
         $rows = json_encode([

@@ -29,6 +29,18 @@ final class WebhookEvent
     public const STATUS_DEAD = 'dead';
 
     /**
+     * Replay outcomes that say "the API is not there", not "the handler refused this event":
+     * 0 = unreachable (connect/timeout), 429 = throttled, 502/503/504 = proxy/API unavailable.
+     * They never count as an attempt, so an outage of any length cannot turn events 'dead' (QA #486).
+     */
+    public const TRANSIENT_STATUSES = [0, 429, 502, 503, 504];
+
+    public static function isTransientStatus(int $status): bool
+    {
+        return in_array($status, self::TRANSIENT_STATUSES, true);
+    }
+
+    /**
      * @param array<string, string> $headers
      */
     public function __construct(

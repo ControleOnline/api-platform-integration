@@ -52,7 +52,7 @@ final class InMemoryWebhookInbox implements WebhookInboxStore
         if (!isset($this->documents[$integration][$id])) {
             return false;
         }
-        $attempts = $this->documents[$integration][$id]['attempts'] + 1;
+        $attempts = $this->documents[$integration][$id]['attempts'] + (WebhookEvent::isTransientStatus($status) ? 0 : 1);
         $this->documents[$integration][$id]['attempts'] = $attempts;
         $this->documents[$integration][$id]['lastStatus'] = $status;
         $this->documents[$integration][$id]['status'] = $attempts >= $maxAttempts ? WebhookEvent::STATUS_DEAD : WebhookEvent::STATUS_PENDING;

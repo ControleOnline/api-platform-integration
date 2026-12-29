@@ -11,9 +11,18 @@ use GuzzleHttp\ClientInterface;
  * Worker side of the receiver (api-platform-integration#486): reads pending events through the read
  * API of webhook.controleonline.com and replays each one, byte for byte, to the same path on the API
  * (WEBHOOK_REPLAY_TARGET). The current handler processes it and validates the provider signature as
- * before. 2xx -> consolidate (expireAt, no delete); anything else -> failure recorded, retried on the
- * next run, 'dead' after WebhookReceiver::MAX_ATTEMPTS (kept for inspection). When the API is down
- * the events simply stay pending and are replayed when it comes back.
+ * before.
+ *
+ * Outcomes per event:
+ *  - 2xx -> consolidate (expireAt, no delete).
+ *  - API unavailable (WebhookEvent::TRANSIENT_STATUSES: unreachable, 429, 502/503/504) -> the round of
+ *    this integration stops right there and nothing is reported: the events stay pending without
+ *    consuming attempts, so an outage of any length is replayed when the API comes back. Stopping
+ *    also keeps one run from waiting connect_timeout per event and overlapping the next cron.
+ *  - 500 -> ambiguous (API/DB down or a handler bug for this event). It only counts as an attempt
+ *    when the same round proves the API healthy (another event got 2xx/4xx); otherwise deferred.
+ *  - anything else (4xx...) -> the handler refused the event: failure recorded, retried on the next
+ *    run, 'dead' after WebhookReceiver::MAX_ATTEMPTS (kept for inspection).
  */
 final class WebhookInboxReplayer
 {
@@ -26,7 +35,7 @@ final class WebhookInboxReplayer
         $this->http = $http ?? new Client(['timeout' => 60, 'connect_timeout' => 10, 'http_errors' => false]);
     }
 
-    /** @return array{read: int, consolidated: int, failed: int} */
+    /** @return array{read: int, consolidated: int, failed: int, deferred: int, inbox_errors: int} */
     public function replay(string $integration, string $inboxBase, string $token, string $target, int $limit = 50): array
     {
         if (!WebhookRoutes::isKnown($integration)) {
@@ -48,26 +57,63 @@ final class WebhookInboxReplayer
             throw new \RuntimeException(sprintf('Webhook inbox read failed for %s: HTTP %d', $integration, $response->getStatusCode()));
         }
         $events = json_decode((string) $response->getBody(), true)['events'] ?? [];
+        $events = array_values(array_filter(
+            is_array($events) ? $events : [],
+            static fn (mixed $e): bool => is_array($e) && preg_match('/^[a-f0-9]{64}$/', (string) ($e['id'] ?? '')) === 1,
+        ));
 
-        $result = ['read' => 0, 'consolidated' => 0, 'failed' => 0];
-        foreach (is_array($events) ? $events : [] as $event) {
-            $id = (string) ($event['id'] ?? '');
-            if (preg_match('/^[a-f0-9]{64}$/', $id) !== 1) {
+        $result = ['read' => count($events), 'consolidated' => 0, 'failed' => 0, 'deferred' => 0, 'inbox_errors' => 0];
+        $eventsUrl = $inboxBase . '/webhook-inbox/' . $integration . '/events/';
+        $healthy = false;
+        $ambiguous = [];
+        foreach ($events as $index => $event) {
+            $id = (string) $event['id'];
+            [$status, $error] = $this->send($target, $id, $event);
+            if (WebhookEvent::isTransientStatus($status)) {
+                // API down: this event and the rest of the batch wait for the next run, untouched.
+                $result['deferred'] += count($events) - $index;
+                break;
+            }
+            if ($status === 500) {
+                $ambiguous[] = [$id, $status, $error];
                 continue;
             }
-            ++$result['read'];
-            [$status, $error] = $this->send($target, $id, $event);
-            $eventUrl = $inboxBase . '/webhook-inbox/' . $integration . '/events/' . $id;
+            $healthy = true;
             if ($status >= 200 && $status < 300) {
-                $this->http->request('POST', $eventUrl . '/consolidate', ['headers' => $auth, 'http_errors' => false]);
-                ++$result['consolidated'];
+                $this->report($eventsUrl . $id . '/consolidate', ['headers' => $auth], $result) && ++$result['consolidated'];
             } else {
-                $this->http->request('POST', $eventUrl . '/failure', ['headers' => $auth, 'json' => ['status' => $status, 'error' => $error], 'http_errors' => false]);
-                ++$result['failed'];
+                $this->report($eventsUrl . $id . '/failure', ['headers' => $auth, 'json' => ['status' => $status, 'error' => $error]], $result) && ++$result['failed'];
             }
+        }
+        foreach ($ambiguous as [$id, $status, $error]) {
+            if (!$healthy) {
+                ++$result['deferred'];
+                continue;
+            }
+            $this->report($eventsUrl . $id . '/failure', ['headers' => $auth, 'json' => ['status' => $status, 'error' => $error]], $result) && ++$result['failed'];
         }
 
         return $result;
+    }
+
+    /**
+     * POST to the inbox; a non-2xx answer (Firestore down, event gone) is counted in inbox_errors so the
+     * run does not claim a consolidation that was not stored. The event stays pending and is replayed
+     * again: the handlers are idempotent per provider event id.
+     */
+    private function report(string $url, array $options, array &$result): bool
+    {
+        try {
+            $status = $this->http->request('POST', $url, $options + ['http_errors' => false])->getStatusCode();
+        } catch (\Throwable) {
+            $status = 0;
+        }
+        if ($status >= 200 && $status < 300) {
+            return true;
+        }
+        ++$result['inbox_errors'];
+
+        return false;
     }
 
     /** @return array{0: int, 1: string} HTTP status of the API handler (0 = unreachable) and error excerpt */

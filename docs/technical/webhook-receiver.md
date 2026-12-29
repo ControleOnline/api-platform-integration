@@ -11,7 +11,8 @@ provedor ──POST──> webhook.controleonline.com (WEBHOOK_RECEIVER_MODE=1)
                      └─ grava o evento bruto no Firestore da integração ──> 2xx na hora
 worker (cron) ──GET /webhook-inbox/{integração}/events──> lista pendentes
               ──POST mesmo caminho na API (corpo e cabeçalhos originais)──> handler atual processa
-              ──2xx: POST .../consolidate (expireAt) | erro: POST .../failure (tenta de novo)
+              ──2xx: POST .../consolidate (expireAt) | recusa do handler: POST .../failure (tenta de novo)
+              ──API fora (sem resposta, 429, 502/503/504): para a rodada, nada é gravado, evento segue pendente
 cron do admin ──POST /webhook-inbox/{integração}/purge──> apaga só o que passou do expireAt
 ```
 
@@ -24,6 +25,13 @@ cron do admin ──POST /webhook-inbox/{integração}/purge──> apaga só o 
   `X-Hub-Signature-256`, `X-Uber-Signature`, `asaas-access-token`...). O replay entrega exatamente isso ao
   handler atual, que valida como hoje. Evento com assinatura inválida é recusado pelo handler, nunca é
   consolidado e vira `dead` após 10 tentativas (fica guardado para inspeção, não expira).
+- **API fora não mata evento** (QA da #486): sem resposta, 429, 502, 503 e 504 não contam tentativa. Na
+  primeira dessas respostas a rodada da integração para (não espera `connect_timeout` por evento nem
+  sobrepõe o cron seguinte) e nada é gravado no Firestore. Quando a API volta, a próxima rodada reprocessa
+  tudo, mesmo após horas fora. HTTP 500 é ambíguo (banco fora ou erro do handler naquele evento): só conta
+  tentativa quando, na mesma rodada, outro evento provou a API saudável (2xx/4xx); senão fica adiado.
+- Se o `consolidate`/`failure` não gravar no inbox, o comando conta em `erros_inbox` e sai com erro; o evento
+  continua pendente e é reenviado na rodada seguinte (handlers idempotentes por id do provedor).
 - Retenção (Kim, 23/12): nada apaga na leitura nem na consolidação; consolidar grava `expireAt`
   (`WEBHOOK_INBOX_RETENTION_DAYS`, padrão 7) e o cron de manutenção do admin apaga depois.
 - GET de verificação (WhatsApp `hub.challenge`) não é interceptado: segue para o handler (ver #491).
@@ -50,7 +58,7 @@ iFood e Asaas recebem 202 (igual ao handler atual); os demais, 200. Corpo: `{"ac
 |---|---|---|
 | GET | `/webhook-inbox/{integração}/events?limit=50` | pendentes, mais antigos primeiro |
 | POST | `/webhook-inbox/{integração}/events/{id}/consolidate` | `status=consolidated` + `expireAt` |
-| POST | `/webhook-inbox/{integração}/events/{id}/failure` | corpo `{"status":401,"error":"..."}`; `dead` na 10ª |
+| POST | `/webhook-inbox/{integração}/events/{id}/failure` | corpo `{"status":401,"error":"..."}`; `dead` na 10ª recusa (status 0/429/502/503/504 não contam) |
 | POST | `/webhook-inbox/{integração}/purge?limit=200` | apaga consolidados com `expireAt` vencido |
 
 Sem token configurado (ou curto) a API responde 401 para tudo.
@@ -98,6 +106,7 @@ Worker (API ou job agendado no Google):
 ## Crons
 
 - Worker, a cada minuto: `bin/console webhook:inbox:replay` (ou `--integration=ifood --limit=200`).
+  Saída por integração: `lidos consolidados falhas adiados erros_inbox`.
 - Manutenção do admin, diária: `curl -X POST -H "Authorization: Bearer $WEBHOOK_INBOX_TOKEN" https://webhook.controleonline.com/webhook-inbox/<integração>/purge`.
 
 ## Virada por integração (sem perder evento)

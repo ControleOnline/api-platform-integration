@@ -55,7 +55,18 @@ class WebhookInboxReplayCommand extends Command
         foreach ($integrations as $integration) {
             try {
                 $r = $this->replayer->replay($integration, $base, $token, $target, max(1, (int) $input->getOption('limit')));
-                $output->writeln(sprintf('%s: lidos=%d consolidados=%d falhas=%d', $integration, $r['read'], $r['consolidated'], $r['failed']));
+                $output->writeln(sprintf(
+                    '%s: lidos=%d consolidados=%d falhas=%d adiados=%d erros_inbox=%d',
+                    $integration,
+                    $r['read'],
+                    $r['consolidated'],
+                    $r['failed'],
+                    $r['deferred'],
+                    $r['inbox_errors'],
+                ));
+                if ($r['inbox_errors'] > 0) {
+                    $exit = Command::FAILURE;
+                }
             } catch (\Throwable $exception) {
                 $output->writeln(sprintf('<error>%s: %s</error>', $integration, $exception->getMessage()));
                 $exit = Command::FAILURE;

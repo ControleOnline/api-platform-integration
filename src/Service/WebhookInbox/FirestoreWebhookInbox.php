@@ -102,7 +102,8 @@ final class FirestoreWebhookInbox implements WebhookInboxStore
             return false;
         }
         $document = self::decodeFields(json_decode((string) $response->getBody(), true)['fields'] ?? []);
-        $attempts = (int) ($document['attempts'] ?? 0) + 1;
+        // Defensive: an outage reported by any client is recorded but never consumes an attempt.
+        $attempts = (int) ($document['attempts'] ?? 0) + (WebhookEvent::isTransientStatus($status) ? 0 : 1);
 
         return $this->patch($integration, $id, [
             'attempts' => $attempts,
