@@ -54,7 +54,9 @@ class MercadoLivreLabelAutoPrintService
             $result = $this->shippingService->printLabels(
                 $company,
                 $orderIds,
-                true,
+                // The orders were chosen above by shouldPrint; the generic "unprinted" filter would drop the ones
+                // Mercado Livre already shows as `printed` (its own label download), the very case fixed here.
+                false,
                 'pdf',
                 null,
                 function (array $document) use ($company, $printer): void {
