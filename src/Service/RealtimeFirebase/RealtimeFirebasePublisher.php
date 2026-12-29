@@ -10,8 +10,8 @@ use Symfony\Component\HttpKernel\KernelEvents;
 
 /**
  * Dual write of the "Websocket" queue into the Realtime Database (api-community#1023). The queue and the
- * websocket server are unchanged; this is off unless a company of the device has the config
- * "realtime-firebase". Best effort: it never throws. In a web request the write happens after the response
+ * websocket server are unchanged; this is on for every device unless a company of the device sets the config
+ * "realtime-firebase" to false/0. Best effort: it never throws. In a web request the write happens after the response
  * (kernel.terminate); in workers and commands it happens at once.
  *
  * Each item is {"payload": <the exact text the websocket sends>, "createdAt": <server ms>}: the text keeps
@@ -113,7 +113,7 @@ class RealtimeFirebasePublisher implements EventSubscriberInterface
 
     /**
      * @param list<int> $deviceIds
-     * @return list<int> the devices configured in a company that turned the feature on
+     * @return list<int> the devices whose companies did not turn the feature off
      */
     public function enabledDeviceIds(array $deviceIds): array
     {
@@ -121,14 +121,16 @@ class RealtimeFirebasePublisher implements EventSubscriberInterface
             return [];
         }
 
-        $ids = $this->manager->getConnection()->fetchFirstColumn(
+        // On for every company by default (Luiz 29/12); a company turns it off with "realtime-firebase" = false/0.
+        $disabled = array_map('intval', $this->manager->getConnection()->fetchFirstColumn(
             'SELECT DISTINCT dc.device_id FROM device_configs dc
                JOIN config c ON c.people_id = dc.people_id
               WHERE dc.device_id IN (:devices) AND c.config_key = :configKey
                 AND LOWER(TRIM(c.config_value)) IN (:values)',
-            ['devices' => $deviceIds, 'configKey' => self::CONFIG_KEY, 'values' => ['1', 'true', '"1"', '"true"']],
+            ['devices' => $deviceIds, 'configKey' => self::CONFIG_KEY, 'values' => ['0', 'false', '"0"', '"false"']],
             ['devices' => ArrayParameterType::INTEGER, 'values' => ArrayParameterType::STRING],
-        );
+        ));
+        $ids = array_values(array_diff(array_map('intval', $deviceIds), $disabled));
 
         return array_map('intval', $ids);
     }

@@ -1,24 +1,24 @@
 {
-  "version": "1.0.136",
+  "version": "1.0.137",
   "rc": 1,
-  "branch": "rc/1.0.136-rc.1",
-  "baseMaster": "32790ced67d8b4d1d3c7478d60b41d1e36d0f46a",
+  "branch": "rc/1.0.137-rc.1",
+  "baseMaster": "7043d6a809e4d459343f265ee3569e441c5875ab",
   "tasks": [
-    1023
+    672
   ],
   "coveredIssues": [
-    "ControleOnline/api-community#1023"
+    "ControleOnline/api-platform-integration#672"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "32790ced67d8b4d1d3c7478d60b41d1e36d0f46a"
+    "ControleOnline/api-platform-integration": "7043d6a809e4d459343f265ee3569e441c5875ab"
   },
   "sources": {
-    "pr-659": [
-      "cf0d5be"
+    "pr-673": [
+      "b3ab7b1"
     ]
   },
-  "validation": "master 1.0.135 + cherry-pick -x de #659: gravação dupla WS→Firebase RTDB atrás da flag realtime-firebase (desligada por padrão; sem env FIREBASE_MESSAGING_* só registra e pula), endpoint GET /realtime/firebase, comando de limpeza. CI verde no PR. Item 2 da fila do Kim (Kim 16:06Z: pode fazer em paralelo).",
+  "validation": "master 1.0.136 + cherry-pick -x de #673: Realtime Firebase ligado por padrão em todas as empresas; desliga com realtime-firebase=false/0. CI verde. Pedido do Luiz 29/12 14:35/15:13.",
   "force_deploy": true
 }

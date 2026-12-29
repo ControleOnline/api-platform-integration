@@ -51,18 +51,18 @@ final class RealtimeFirebaseTest extends TestCase
         self::assertSame(1, $logger->count);
     }
 
-    public function testFlagOffAndOtherQueuesSendNothing(): void
+    public function testCompanyTurnedOffAndOtherQueuesSendNothing(): void
     {
-        $publisher = $this->publisher([], false);
+        $publisher = $this->publisher(['1'], false);
         $publisher->publish('{}', 'Websocket', [$this->device(1, 'a')]);
         $publisher->publish('{}', 'PushNotification', [$this->device(1, 'a')]);
 
         self::assertCount(0, $this->history);
     }
 
-    public function testEnabledDevicesGetOneDeferredMultiPathWriteWithTheExactPayload(): void
+    public function testDevicesOnByDefaultGetOneDeferredMultiPathWriteWithTheExactPayload(): void
     {
-        $publisher = $this->publisher(['1', '2'], true, [new Response(204)]);
+        $publisher = $this->publisher(['3'], true, [new Response(204)]);
         $message = '[{"store":"websocket","a.b":null}]';
         $publisher->publish($message, 'Websocket', [$this->device(1, 'dev.1'), $this->device(2, 'dev2'), $this->device(3, 'off')]);
         self::assertCount(0, $this->history, 'nothing before kernel.terminate');
@@ -82,7 +82,7 @@ final class RealtimeFirebaseTest extends TestCase
 
     public function testFailureNeverThrowsAndPausesTheNextWrites(): void
     {
-        $publisher = $this->publisher(['1'], false, [new Response(500)]);
+        $publisher = $this->publisher([], false, [new Response(500)]);
         $publisher->publish('{}', 'websocket', [$this->device(1, 'a')]);
         $publisher->publish('{}', 'websocket', [$this->device(1, 'a')]);
 
@@ -132,10 +132,10 @@ final class RealtimeFirebaseTest extends TestCase
         self::assertSame('/tenants/t1/devices/d1/inbox.json', $this->history[3]['request']->getUri()->getPath());
     }
 
-    private function publisher(array $enabledIds, bool $deferred, array $responses = []): RealtimeFirebasePublisher
+    private function publisher(array $disabledIds, bool $deferred, array $responses = []): RealtimeFirebasePublisher
     {
         $connection = $this->createStub(Connection::class);
-        $connection->method('fetchFirstColumn')->willReturn($enabledIds);
+        $connection->method('fetchFirstColumn')->willReturn($disabledIds);
         $connection->method('getDatabase')->willReturn('tenant.db');
         $manager = $this->createStub(EntityManagerInterface::class);
         $manager->method('getConnection')->willReturn($connection);
