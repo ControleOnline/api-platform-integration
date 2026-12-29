@@ -1,0 +1,5 @@
+RewriteEngine On
+# Keep the Authorization header visible to PHP.
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]
