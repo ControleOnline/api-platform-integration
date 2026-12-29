@@ -1,24 +1,24 @@
 {
-  "version": "1.0.135",
+  "version": "1.0.136",
   "rc": 1,
-  "branch": "rc/1.0.135-rc.1",
-  "baseMaster": "c77004199bef91842ebde8ce95267efda19652dd",
+  "branch": "rc/1.0.136-rc.1",
+  "baseMaster": "32790ced67d8b4d1d3c7478d60b41d1e36d0f46a",
   "tasks": [
-    666
+    1023
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#666"
+    "ControleOnline/api-community#1023"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "c77004199bef91842ebde8ce95267efda19652dd"
+    "ControleOnline/api-platform-integration": "32790ced67d8b4d1d3c7478d60b41d1e36d0f46a"
   },
   "sources": {
-    "task-666": [
-      "09eb453"
+    "pr-659": [
+      "cf0d5be"
     ]
   },
-  "validation": "master 1.0.134 + cherry-pick -x do merge da task 666 (POST /marketplace/picking/recheck: Reconferir volta pedido para A separar; config display-picking-allow-recheck padrão sim). CI verde no PR #667. Pedido do Kim 29/12 15:13Z.",
+  "validation": "master 1.0.135 + cherry-pick -x de #659: gravação dupla WS→Firebase RTDB atrás da flag realtime-firebase (desligada por padrão; sem env FIREBASE_MESSAGING_* só registra e pula), endpoint GET /realtime/firebase, comando de limpeza. CI verde no PR. Item 2 da fila do Kim (Kim 16:06Z: pode fazer em paralelo).",
   "force_deploy": true
 }
