@@ -82,6 +82,7 @@ final class ReceiverTest extends TestCase
             'GitHub OAuth app' => ['/oauth/github/notifications', 'github', 200],
             'Asaas' => ['/webhook/asaas/return/12', 'asaas', 202],
             'Clicksign' => ['/webhook/clicksign', 'clicksign', 200],
+            'api-whisper' => ['/webhook/transcription', 'transcription', 200],
         ];
     }
 
@@ -94,7 +95,7 @@ final class ReceiverTest extends TestCase
     public static function notRoutes(): array
     {
         return [['/webhook/asaas/return/'], ['/webhook/asaas/return/1/x'], ['/a/b/oauth/mercadolivre/notifications'], ['/webhook/N8N'],
-            ['/webhook/transcription'], ['/webhook/ifood/x'], ['/webhook/whatsapp-cloudx']];
+            ['/webhook/transcription/x'], ['/webhook/ifood/x'], ['/webhook/whatsapp-cloudx']];
     }
 
     public function testUnknownPathAndMethodAreRejectedWithoutStoring(): void
@@ -102,6 +103,16 @@ final class ReceiverTest extends TestCase
         self::assertSame(404, $this->receiver()->handle('POST', '/qualquer/coisa', '', [], '{}')[0]);
         self::assertSame(404, $this->receiver()->handle('GET', '/webhook/ifood', '', [], '')[0]);
         self::assertSame([], $this->stored);
+    }
+
+    public function testTranscriptionCallbackChecksTheSharedToken(): void
+    {
+        $r = $this->receiver(['WHISPER_CALLBACK_TOKEN' => 's3cret']);
+
+        self::assertSame(401, $r->handle('POST', '/webhook/transcription', '', [], '{}')[0]);
+        self::assertSame(401, $r->handle('POST', '/webhook/transcription', '', ['x-whisper-token' => 'bad'], '{}')[0]);
+        self::assertSame([], $this->stored);
+        self::assertSame(200, $r->handle('POST', '/webhook/transcription', '', ['x-whisper-token' => 's3cret'], '{}')[0]);
     }
 
     /** HMAC-SHA256 of the raw body, per provider whose secret is global. */

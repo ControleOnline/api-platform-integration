@@ -13,4 +13,5 @@ return [
     'WEBHOOK_SECRET_IFOOD' => '',
     'WEBHOOK_SECRET_UBER' => '',
     'WEBHOOK_SECRET_CLICKSIGN' => '',
+    'WHISPER_CALLBACK_TOKEN' => '', // optional; same value as the API, /webhook/transcription only
 ];
