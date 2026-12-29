@@ -1,24 +1,46 @@
 {
-  "version": "1.0.129",
+  "version": "1.0.130",
   "rc": 1,
-  "branch": "rc/1.0.129-rc.1",
-  "baseMaster": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a",
+  "branch": "rc/1.0.130-rc.1",
+  "baseMaster": "4402e727beb28021e843713acb0b6d3182145fed",
   "tasks": [
-    637
+    455,
+    486,
+    487,
+    488,
+    489,
+    490,
+    491,
+    492,
+    493,
+    494
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#637"
+    "ControleOnline/api-platform-integration#455",
+    "ControleOnline/api-platform-integration#486",
+    "ControleOnline/api-platform-integration#487",
+    "ControleOnline/api-platform-integration#488",
+    "ControleOnline/api-platform-integration#489",
+    "ControleOnline/api-platform-integration#490",
+    "ControleOnline/api-platform-integration#491",
+    "ControleOnline/api-platform-integration#492",
+    "ControleOnline/api-platform-integration#493",
+    "ControleOnline/api-platform-integration#494"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a"
+    "ControleOnline/api-platform-integration": "4402e727beb28021e843713acb0b6d3182145fed"
   },
   "sources": {
-    "task-637": [
-      "d92084b (PR #638)"
+    "task-455": [
+      "cbc58f4 (#632)",
+      "446c64a (#634)",
+      "bd1d611 (#639)",
+      "296acb9 (#643)",
+      "27bf26c (#645)"
     ]
   },
-  "validation": "master + cherry-pick -x do PR #638 (etiqueta liberada e já marcada printed pelo ML volta a imprimir sozinha). CI verde no PR.",
+  "validation": "master 1.0.129 + cherry-pick -x -m 1 dos PRs do bloco webhook (#632,#634,#639,#643,#645). Endpoint interno /webhook/internal/v1/batch responde 404 sem WEBHOOK_WORKER_TOKEN/ALLOWED_IPS: nada liga sem configuração. Receptor, worker e trigger são pastas fora do módulo (não carregadas pela API). Ordem do Luiz 29/12 01:08: CTO executa o bloco webhook direto.",
   "force_deploy": true
 }
