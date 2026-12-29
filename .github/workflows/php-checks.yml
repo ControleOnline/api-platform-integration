@@ -107,6 +107,11 @@ jobs:
           cd webhook-trigger
           npm install --no-audit --no-fund >/dev/null
           npm run check
+      - name: Realtime Firebase dual write (api-community#1023)
+        run: |
+          set -e
+          composer require --dev --no-interaction --no-progress -W doctrine/orm:^3.2 symfony/console >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/RealtimeFirebase/RealtimeFirebaseTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e
