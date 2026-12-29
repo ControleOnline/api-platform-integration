@@ -117,7 +117,7 @@ class ComprasParaguaiQuoteService
             'refreshed_at' => $now->format('c'),
             'items' => array_values($merged['items']),
         ];
-        $json = json_encode($info, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = json_encode($info, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
         $date = $now->format('Y-m-d H:i:s');
         if ($row) {
             $this->connection()->update('orders', ['other_informations' => $json, 'alter_date' => $date], ['id' => (int) $row['id']]);
