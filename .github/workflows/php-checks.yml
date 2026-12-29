@@ -82,6 +82,13 @@ jobs:
           composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpListingBuilderTest.php
+      - name: Webhook receiver webhook.controleonline.com (api-platform-integration#486)
+        run: |
+          set -e
+          composer require --dev --no-interaction --no-progress -W guzzlehttp/guzzle:^7.9 google/auth:^1.45 symfony/http-foundation symfony/http-kernel symfony/event-dispatcher >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookReceiverTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/FirestoreWebhookInboxTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookInbox/WebhookInboxReplayerTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e

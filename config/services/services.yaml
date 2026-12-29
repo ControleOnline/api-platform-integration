@@ -42,6 +42,9 @@ services:
     # Mercado Livre notifications live in the integration table (api-platform-integration#436)
     ControleOnline\Service\MercadoLivre\MercadoLivreNotificationStore:
         alias: ControleOnline\Service\MercadoLivre\MercadoLivreNotificationStoreDbal
+    # Webhook receiver inbox: one Firestore per integration (api-platform-integration#486)
+    ControleOnline\Service\WebhookInbox\WebhookInboxStore:
+        alias: ControleOnline\Service\WebhookInbox\FirestoreWebhookInbox
     ControleOnline\Service\McpMercadoLivreProviderInterface:
         alias: ControleOnline\Service\Mcp\MercadoLivreMcpProvider
     # Amazon SP-API tools, tenant-scoped (app-community#1209)
