@@ -4,6 +4,7 @@ namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Entity\Device;
 use ControleOnline\Entity\DeviceConfig;
+use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\FirebaseCloudMessagingService;
 use ControleOnline\Service\ManagerOrderPushService;
@@ -120,5 +121,29 @@ class ManagerOrderPushServiceTest extends TestCase
         $sent = [];
         self::assertSame(3, $service->sendCompanyEventNotification($company, ['event' => 'store.opened']));
         self::assertSame(['token-of-7', 'token-of-8', 'token-without-person'], $sent);
+    }
+
+    public function testOrderCreatedReachesWebTokensWithTheOrderTag(): void
+    {
+        $company = $this->createStub(People::class);
+        $company->method('getId')->willReturn(1);
+        $company->method('getName')->willReturn('Loja');
+        $order = $this->createStub(Order::class);
+        $order->method('getId')->willReturn(901);
+        $order->method('getProvider')->willReturn($company);
+        $device = new Device();
+        $device->setDevice('web-manager');
+        $device->setMetadata(['pushTokens' => ['manager' => ['web' => ['deviceToken' => 'web-token', 'peopleId' => '7']]]]);
+        $repository = $this->createStub(EntityRepository::class);
+        $repository->method('findBy')->willReturn([(new DeviceConfig())->setPeople($company)->setDevice($device)->setType('MANAGER')]);
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('getRepository')->willReturn($repository);
+        $fcm = $this->createMock(FirebaseCloudMessagingService::class);
+        $fcm->expects(self::once())->method('sendNotificationToToken')
+            ->with('web-token', 'Novo pedido #901', self::anything(), self::anything(), [], ['tag' => 'manager-order-901'])
+            ->willReturn([]);
+        $service = new ManagerOrderPushService($entityManager, $fcm, $this->createStub(LoggerInterface::class));
+
+        self::assertSame(1, $service->sendOrderCreatedNotification($order));
     }
 }

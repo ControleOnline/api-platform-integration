@@ -13,6 +13,8 @@ use Throwable;
 /*
  * Manager push contract:
  * - Handles manager-facing push notifications for order.created, order.canceled, store.opened, store.closed, and cash lifecycle events.
+ * - Every sales channel reaches order.created through the Order postPersist (api-platform-orders), never per integration.
+ * - Targets the Android app and the web app tokens of the company MANAGER devices.
  * - Order cancellation payloads must carry the canonical order.canceled event so every provider reaches the same push renderer.
  */
 class ManagerOrderPushService
@@ -89,13 +91,16 @@ class ManagerOrderPushService
 
         $sentCount = 0;
         $lastFailure = null;
-        foreach ($tokens as $token) {
+        foreach ($tokens as $token => $platform) {
+            $token = (string) $token;
             try {
                 $this->firebaseCloudMessagingService->sendNotificationToToken(
                     $token,
                     $title,
                     $body,
-                    $data
+                    $data,
+                    [],
+                    $platform === 'web' ? ['tag' => 'manager-order-' . $orderId] : []
                 );
                 $sentCount++;
             } catch (Throwable $throwable) {
@@ -144,13 +149,16 @@ class ManagerOrderPushService
 
         $sentCount = 0;
         $lastFailure = null;
-        foreach ($tokens as $token) {
+        foreach ($tokens as $token => $platform) {
+            $token = (string) $token;
             try {
                 $this->firebaseCloudMessagingService->sendNotificationToToken(
                     $token,
                     $title,
                     $body,
-                    $data
+                    $data,
+                    [],
+                    $platform === 'web' ? ['tag' => 'manager-' . str_replace('.', '-', $eventName) . '-' . ($data['orderId'] ?? $company->getId())] : []
                 );
                 $sentCount++;
             } catch (Throwable $throwable) {
@@ -177,6 +185,7 @@ class ManagerOrderPushService
         return $sentCount;
     }
 
+    /** @return array<string, string> token => platform (android|web) */
     private function resolveManagerDeviceTokens(Order|People $target, ?Device $targetDevice = null, string $eventName = ''): array
     {
         if ($targetDevice instanceof Device) {
@@ -202,24 +211,23 @@ class ManagerOrderPushService
         $checkPreferences = $this->preferences !== null && isset(self::ORDER_PREFERENCE_EVENTS[$eventName]);
         $tokens = [];
         foreach ($metadataList as $metadata) {
-            [$token, $peopleId] = $this->extractManagerAndroidEntry($metadata);
-            if ($token === '') {
-                continue;
-            }
-            // The person signed in on that phone turned order pushes off: skip only that phone.
-            if ($checkPreferences && $peopleId > 0 && !$this->preferences->isEnabled($peopleId, 'order', 'push')) {
-                $this->logger->info('Manager order push skipped: recipient turned order push off.', [
-                    'event' => $eventName,
-                    'peopleId' => $peopleId,
-                    'tokenHash' => TicketPushService::tokenHash($token),
-                ]);
-                continue;
-            }
+            foreach (IntegrationPureHelpers::managerPushEntries($metadata) as $entry) {
+                ['token' => $token, 'platform' => $platform, 'peopleId' => $peopleId] = $entry;
+                // The person signed in on that device turned order pushes off: skip only that device.
+                if ($checkPreferences && $peopleId > 0 && !$this->preferences->isEnabled($peopleId, 'order', 'push')) {
+                    $this->logger->info('Manager order push skipped: recipient turned order push off.', [
+                        'event' => $eventName,
+                        'peopleId' => $peopleId,
+                        'tokenHash' => TicketPushService::tokenHash($token),
+                    ]);
+                    continue;
+                }
 
-            $tokens[$token] = $token;
+                $tokens[$token] = $platform;
+            }
         }
 
-        return array_values($tokens);
+        return $tokens;
     }
 
     private function buildCompanyEventNotificationContent(People $company, array $event): array
@@ -296,20 +304,6 @@ class ManagerOrderPushService
         }
 
         return $data;
-    }
-
-    /** @return array{0: string, 1: int} token and the person signed in when it was stored */
-    private function extractManagerAndroidEntry(mixed $metadata): array
-    {
-        if (!is_array($metadata)) {
-            return ['', 0];
-        }
-        $entry = $metadata['pushTokens']['manager']['android'] ?? null;
-        if (!is_array($entry)) {
-            return ['', 0];
-        }
-
-        return [trim((string) ($entry['deviceToken'] ?? '')), (int) ($entry['peopleId'] ?? 0)];
     }
 
     private function formatCurrency(mixed $value): string
