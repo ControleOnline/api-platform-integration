@@ -20,6 +20,13 @@ foreach ($_SERVER as $key => $value) {
         $headers[strtolower(str_replace('_', '-', substr($key, 5)))] = (string) $value;
     }
 }
+// Apache with PHP as CGI/FPM drops Authorization; .htaccess hands it over under these names.
+foreach (['HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION'] as $key) {
+    if (!empty($_SERVER[$key])) {
+        $headers['authorization'] = (string) $_SERVER[$key];
+        break;
+    }
+}
 if (isset($_SERVER['CONTENT_TYPE'])) {
     $headers['content-type'] = (string) $_SERVER['CONTENT_TYPE'];
 }

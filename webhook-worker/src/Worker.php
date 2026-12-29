@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace WebhookWorker;
+
+/**
+ * Webhook worker (api-platform-integration#455). It has no database credential: it takes events from
+ * Firebase, sends them in batches to the internal endpoint of the API (which processes and records them)
+ * and applies the answer: delete the event, register a failed attempt or leave it for later.
+ * An event only leaves Firebase after the API said so.
+ */
+final class Worker
+{
+    private const PAGE = 100;
+    private const BATCH_EVENTS = 20;
+    private const BATCH_BYTES = 4_000_000;
+
+    /** @param \Closure(string): string $env */
+    public function __construct(private readonly Firestore $queue, private readonly \Closure $env, private readonly \Closure $http)
+    {
+    }
+
+    /** One event, the one the Firebase trigger announced. */
+    public function one(string $provider, string $id): array
+    {
+        $summary = self::emptySummary();
+        $event = $this->queue->get($provider, $id);
+        if ($event !== null) {
+            $this->send([$event], $summary);
+        }
+
+        return $summary;
+    }
+
+    /** Everything queued (safety sweep: retries with back-off, events left by an API outage). */
+    public function drain(int $seconds = 240): array
+    {
+        $summary = self::emptySummary();
+        $deadline = microtime(true) + $seconds;
+        do {
+            $events = $this->queue->pending(self::PAGE);
+            $deleted = $summary['deleted'];
+            foreach (self::batches($events) as $batch) {
+                $this->send($batch, $summary);
+                if (microtime(true) >= $deadline) {
+                    return $summary;
+                }
+            }
+        } while (count($events) === self::PAGE && $summary['deleted'] > $deleted);
+
+        return $summary;
+    }
+
+    public function count(): int
+    {
+        return count($this->queue->pending(500));
+    }
+
+    /** @return iterable<list<array<string, mixed>>> */
+    private static function batches(array $events): iterable
+    {
+        $batch = [];
+        $bytes = 0;
+        foreach ($events as $event) {
+            $size = strlen((string) ($event['body'] ?? '')) + 2000;
+            if ($batch !== [] && (count($batch) >= self::BATCH_EVENTS || $bytes + $size > self::BATCH_BYTES)) {
+                yield $batch;
+                $batch = [];
+                $bytes = 0;
+            }
+            $batch[] = $event;
+            $bytes += $size;
+        }
+        if ($batch !== []) {
+            yield $batch;
+        }
+    }
+
+    /** @throws \RuntimeException when the API did not answer 200: nothing changes in Firebase */
+    private function send(array $events, array &$summary): void
+    {
+        $api = rtrim(($this->env)('WEBHOOK_API_URL'), '/');
+        $token = ($this->env)('WEBHOOK_WORKER_TOKEN');
+        if ($api === '' || $token === '') {
+            throw new \RuntimeException('WEBHOOK_API_URL and WEBHOOK_WORKER_TOKEN are required');
+        }
+        [$status, $body] = ($this->http)('POST', $api . '/webhook/internal/v1/batch', (string) json_encode(['events' => $events], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), [
+            'Content-Type: application/json',
+            'X-Webhook-Worker-Token: ' . $token,
+        ], 90);
+        $answer = json_decode($body, true);
+        if ($status !== 200 || !is_array($answer['results'] ?? null)) {
+            throw new \RuntimeException('API batch failed: HTTP ' . $status);
+        }
+        $summary['sent'] += count($events);
+        $attempts = [];
+        foreach ($events as $event) {
+            $attempts[$event['provider'] . '/' . $event['id']] = (int) ($event['attempts'] ?? 0);
+        }
+        foreach ($answer['results'] as $result) {
+            $provider = (string) ($result['provider'] ?? '');
+            $id = (string) ($result['id'] ?? '');
+            switch ($result['action'] ?? 'keep') {
+                case 'delete':
+                    $this->queue->delete($provider, $id);
+                    ++$summary['deleted'];
+                    break;
+                case 'retry':
+                    $this->queue->markFailed($provider, $id, (int) ($result['attempts'] ?? 1), (int) ($result['status'] ?? 0), (string) ($result['error'] ?? ''));
+                    ++$summary['retry'];
+                    break;
+                default:
+                    // Already failed before = inside its back-off (the sweep takes it); else try again soon.
+                    ++$summary[($attempts["$provider/$id"] ?? 0) > 0 ? 'waiting' : 'kept'];
+            }
+        }
+    }
+
+    private static function emptySummary(): array
+    {
+        return ['sent' => 0, 'deleted' => 0, 'retry' => 0, 'kept' => 0, 'waiting' => 0];
+    }
+}

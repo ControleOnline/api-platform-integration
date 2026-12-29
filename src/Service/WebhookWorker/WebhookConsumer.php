@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace ControleOnline\Service\WebhookWorker;
 
 /**
- * webhooks:consume (api-platform-integration#455). For each event in the queue:
+ * Processing of a batch of queued events (api-platform-integration#455), run by the API (BatchProcessor).
+ * For each event:
  *
  *   1. already consolidated (a previous run died after consolidating, before deleting)  -> delete from the queue
  *   2. dispatch to the current handler (writes the tenant `integration` row / processes)
@@ -28,12 +29,16 @@ final class WebhookConsumer
 {
     public const MAX_ATTEMPTS = 10;
 
-    /** @param \Closure(): void|null $afterEvent restores the central database / clears the entity manager */
+    /**
+     * @param \Closure(): void|null $afterEvent restores the central database / clears the entity manager
+     * @param \Closure(): bool|null $expired    time budget of the run: once true, the rest stays queued
+     */
     public function __construct(
         private readonly WebhookQueue $queue,
         private readonly WebhookDispatcher $dispatcher,
         private readonly ConsolidationStore $consolidation,
         private readonly ?\Closure $afterEvent = null,
+        private readonly ?\Closure $expired = null,
     ) {
     }
 
@@ -66,6 +71,10 @@ final class WebhookConsumer
             if ($attempts > 0 && !$this->due($event, $attempts, $now)) {
                 ++$result['skipped'];
                 continue;
+            }
+
+            if ($this->expired !== null && ($this->expired)()) {
+                break;
             }
 
             [$status, $error] = $this->dispatcher->dispatch($id, $event);

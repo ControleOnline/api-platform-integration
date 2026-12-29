@@ -53,7 +53,7 @@ class WebhooksReplayDeadCommand extends AbstractWebhookWorkerCommand
             return $target;
         }
 
-        // Same lock as webhooks:consume: one process at a time hits the handlers.
+        // One replay at a time; it only reads dead rows, which are no longer queued for the worker.
         $lock = (new LockFactory(new FlockStore()))->createLock('webhooks-consume', 600);
         if (!$lock->acquire()) {
             $output->writeln('Ja existe uma rodada do worker em andamento; tente de novo em instantes.');
