@@ -1,24 +1,25 @@
 {
-  "version": "1.0.131",
+  "version": "1.0.132",
   "rc": 1,
-  "branch": "rc/1.0.131-rc.1",
+  "branch": "rc/1.0.132-rc.1",
   "baseMaster": "72df91c034b41c8879c536a5016a1796621831b8",
   "tasks": [
-    648
+    630
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#648"
+    "ControleOnline/api-platform-integration#630",
+    "ControleOnline/ui-default#99"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "72df91c034b41c8879c536a5016a1796621831b8"
+    "ControleOnline/api-platform-integration": "3a1bb556ce3337610bf5319b17f8fa49d2719454"
   },
   "sources": {
-    "task-648": [
-      "02fffc6 (PR #649)"
+    "task-630": [
+      "5be6a60 (#631)",
+      "3a1bb55 (#642)"
     ]
   },
-  "validation": "master 1.0.130 + cherry-pick -x -m 1 do PR #649 (URLs de webhook exibidas/registradas e callback de transcrição passam a usar webhook.controleonline.com; receptor aceita /webhook/transcription). w já ajustado (API_ENDPOINT e CALLBACK_HOSTS) às 02:25. CI verde no PR.",
-  "force_deploy": true
+  "validation": "master 1.0.130 + (1.0.131 reservado pela RC de #648) + cherry-pick -x das duas migrations pt-BR de ui-default#99 (Version20261229030000, Version20261229060000): upsert parametrizado de linhas de tradução, sem mudança de schema."
 }
