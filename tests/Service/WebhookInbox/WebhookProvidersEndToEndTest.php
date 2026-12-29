@@ -80,7 +80,7 @@ final class WebhookProvidersEndToEndTest extends TestCase
 
         $result = (new WebhookInboxReplayer(new Client(['handler' => $handler])))->replay($integration, self::INBOX, self::TOKEN, self::API);
 
-        self::assertSame(['read' => 1, 'consolidated' => 1, 'failed' => 0], $result);
+        self::assertSame(['read' => 1, 'consolidated' => 1, 'failed' => 0, 'deferred' => 0, 'inbox_errors' => 0], $result);
         self::assertCount(1, $apiCalls);
         self::assertSame(self::API . $path, (string) $apiCalls[0]->getUri());
         self::assertSame('POST', $apiCalls[0]->getMethod());
