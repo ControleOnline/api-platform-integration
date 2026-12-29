@@ -50,6 +50,7 @@ jobs:
           });
           PHP
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ManagerPushRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentScanRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentOrdersTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFeesTest.php

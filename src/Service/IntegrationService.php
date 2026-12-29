@@ -473,6 +473,10 @@ class IntegrationService
     }
     public function addManagerPushIntegrations(string $message, People $people, ?User $user = null): int
     {
+        if ($this->isOrderCreatedPush($message) && !$this->isNewOrderPushEnabled($people)) {
+            return 0;
+        }
+
         if ($this->deferManagerPush($message, $people, $user)) {
             return 0;
         }
@@ -526,8 +530,15 @@ class IntegrationService
 
     private function queueManagerPush(string $message, People $people, ?User $user = null): int
     {
+        $devices = $this->resolveManagerPushTargetDevices($people);
+        // One push per order and device: a second dispatch of the same order is ignored.
+        $alreadyQueued = $devices !== [] ? $this->devicesAlreadyPushed($message, $people) : [];
+
         $count = 0;
-        foreach ($this->resolveManagerPushTargetDevices($people) as $device) {
+        foreach ($devices as $device) {
+            if (isset($alreadyQueued[(int) $device->getId()])) {
+                continue;
+            }
             $this->addIntegration($message, 'PushNotification', $device, $user, $people);
             $count++;
         }
@@ -542,6 +553,7 @@ class IntegrationService
         ]);
 
         $devices = [];
+        $seenTokens = [];
         foreach ($deviceConfigs as $deviceConfig) {
             if (
                 !$deviceConfig instanceof DeviceConfig
@@ -551,15 +563,65 @@ class IntegrationService
             }
 
             $device = $deviceConfig->getDevice();
-            $token = IntegrationPureHelpers::extractManagerAndroidPushToken($device);
-            if ($token === '') {
+            $tokens = array_column(IntegrationPureHelpers::managerPushEntries($device?->getMetadata()), 'token');
+            if (array_diff($tokens, $seenTokens) === []) {
                 continue;
             }
 
-            $devices[$token] ??= $device;
+            array_push($seenTokens, ...$tokens);
+            $devices[] = $device;
         }
 
-        return array_values($devices);
+        return $devices;
+    }
+
+    private function isOrderCreatedPush(string $message): bool
+    {
+        $payload = json_decode($message, true);
+
+        return is_array($payload) && ($payload['event'] ?? null) === 'order.created';
+    }
+
+    private function isNewOrderPushEnabled(People $people): bool
+    {
+        try {
+            $value = $this->getManager()->getConnection()->fetchOne(
+                'SELECT config_value FROM config WHERE people_id = :people AND config_key = :configKey ORDER BY id DESC LIMIT 1',
+                ['people' => (int) $people->getId(), 'configKey' => IntegrationPureHelpers::NEW_ORDER_PUSH_CONFIG_KEY],
+            );
+        } catch (Throwable) {
+            // A broken read must never silence sales.
+            return true;
+        }
+
+        return IntegrationPureHelpers::isNewOrderPushEnabled($value === false ? null : $value);
+    }
+
+    /** @return array<int, true> ids of the devices that already have the new order push of this message */
+    private function devicesAlreadyPushed(string $message, People $people): array
+    {
+        $payload = json_decode($message, true);
+        $orderId = (string) ($payload['orderId'] ?? $payload['order'] ?? '');
+        if (($payload['event'] ?? null) !== 'order.created' || $orderId === '') {
+            return [];
+        }
+
+        try {
+            $ids = $this->getManager()->getConnection()->fetchFirstColumn(
+                "SELECT device_id FROM integration
+                  WHERE queue_name = 'PushNotification' AND people_id = :people
+                    AND body LIKE :event AND body LIKE :orderId",
+                [
+                    'people' => (int) $people->getId(),
+                    'event' => '%"event":"order.created"%',
+                    'orderId' => '%"orderId":"' . (int) $orderId . '"%',
+                ],
+            );
+        } catch (Throwable) {
+            return [];
+        }
+
+        return array_fill_keys(array_map('intval', $ids), true);
     }
 
     public function addIntegrationWithHeaders(
