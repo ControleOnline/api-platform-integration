@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\WebhookWorker;
 
-use ControleOnline\Service\WebhookInbox\FirestoreWebhookInbox;
-use ControleOnline\Service\WebhookInbox\WebhookInboxConfig;
 use Google\Auth\Credentials\ServiceAccountCredentials;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
@@ -49,7 +47,7 @@ final class FirestoreWebhookQueue implements WebhookQueue
             if (preg_match('#/documents/webhooks/([^/]+)/events/([^/]+)$#', (string) $row['document']['name'], $m) !== 1) {
                 continue;
             }
-            $documents[] = ['provider' => $m[1], 'id' => $m[2]] + FirestoreWebhookInbox::decodeFields($row['document']['fields'] ?? []);
+            $documents[] = ['provider' => $m[1], 'id' => $m[2]] + FirestoreFields::decode($row['document']['fields'] ?? []);
         }
         usort($documents, static fn (array $a, array $b): int => strcmp((string) ($a['receivedAt'] ?? ''), (string) ($b['receivedAt'] ?? '')));
 
@@ -68,7 +66,7 @@ final class FirestoreWebhookQueue implements WebhookQueue
     {
         $values = ['attempts' => $attempts, 'lastStatus' => $status, 'lastError' => mb_substr($error, 0, 500), 'lastAttemptAt' => new \DateTimeImmutable()];
         $mask = implode('&', array_map(static fn (string $f): string => 'updateMask.fieldPaths=' . rawurlencode($f), array_keys($values)));
-        $response = $this->request('PATCH', self::path($provider, $id) . '?' . $mask . '&currentDocument.exists=true', ['fields' => FirestoreWebhookInbox::encodeFields($values)]);
+        $response = $this->request('PATCH', self::path($provider, $id) . '?' . $mask . '&currentDocument.exists=true', ['fields' => FirestoreFields::encode($values)]);
         if (!in_array($response['status'], [200, 404], true)) {
             throw new \RuntimeException(sprintf('Firestore update failed for %s/%s: HTTP %d', $provider, $id, $response['status']));
         }
@@ -82,8 +80,8 @@ final class FirestoreWebhookQueue implements WebhookQueue
     /** @return array{status: int, body: string} */
     private function request(string $method, string $path, ?array $json = null): array
     {
-        $project = WebhookInboxConfig::env('WEBHOOK_FIRESTORE_PROJECT');
-        $database = WebhookInboxConfig::env('WEBHOOK_FIRESTORE_DATABASE') ?: '(default)';
+        $project = WorkerEnv::get('WEBHOOK_FIRESTORE_PROJECT');
+        $database = WorkerEnv::get('WEBHOOK_FIRESTORE_DATABASE') ?: '(default)';
         if ($project === '') {
             throw new \RuntimeException('WEBHOOK_FIRESTORE_PROJECT is not set');
         }
@@ -104,7 +102,7 @@ final class FirestoreWebhookQueue implements WebhookQueue
         if ($this->tokenProvider !== null) {
             return $this->token = ($this->tokenProvider)();
         }
-        $source = WebhookInboxConfig::env('WEBHOOK_FIRESTORE_CREDENTIALS');
+        $source = WorkerEnv::get('WEBHOOK_FIRESTORE_CREDENTIALS');
         if ($source !== '' && !str_starts_with($source, '{')) {
             $source = is_file($source) && is_readable($source) ? (string) file_get_contents($source) : '';
         }

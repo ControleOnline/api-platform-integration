@@ -10,7 +10,7 @@ namespace WebhookReceiver;
  * Plain PHP 8.1+, no framework, no Composer, no database: it only stores the raw delivery in Firestore
  * (webhooks/{provider}/events/{id}) and answers 2xx at once. All business logic runs in the worker
  * (bin/console webhooks:consume). Signature is checked here only for providers whose secret is global
- * (env WEBHOOK_SECRET_<SLUG>); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
+ * (env WEBHOOK_SECRET_*, see SIGNATURES); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
  * database) are checked by the real handler when the worker processes the event.
  */
 final class Receiver
@@ -20,7 +20,8 @@ final class Receiver
         '#^/webhook/ifood$#' => 'ifood',
         '#^/webhook/99food$#' => 'food99',
         '#^/webhook/uber$#' => 'uber',
-        '#^/webhook/whatsapp(-cloud)?$#' => 'whatsapp',
+        '#^/webhook/whatsapp$#' => 'whatsapp',
+        '#^/webhook/whatsapp-cloud$#' => 'whatsapp_cloud',
         '#^/(webhook/github|github/webhook|oauth/github/notifications)$#' => 'github',
         '#^/webhook/asaas/return/[^/]+$#' => 'asaas',
         '#^/webhook/clicksign$#' => 'clicksign',
@@ -36,15 +37,17 @@ final class Receiver
         'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-real-ip', 'forwarded', 'cdn-loop'];
 
     /**
-     * Provider => [header, scheme] for HMAC-SHA256 of the raw body with a global secret.
+     * Provider => [header, scheme, secret env] for HMAC-SHA256 of the raw body with a global secret.
      * scheme: "hex" (header = hex), "sha256=" (header = sha256=hex).
+     * /webhook/whatsapp is NOT here: it is the authenticated gateway route (no Meta signature); only the
+     * Meta Cloud API route carries X-Hub-Signature-256.
      */
-    private const SIGNATURES = [
-        'github' => ['x-hub-signature-256', 'sha256='],
-        'whatsapp' => ['x-hub-signature-256', 'sha256='],
-        'ifood' => ['x-ifood-signature', 'hex'],
-        'uber' => ['x-uber-signature', 'hex'],
-        'clicksign' => ['content-hmac', 'sha256='],
+    public const SIGNATURES = [
+        'github' => ['x-hub-signature-256', 'sha256=', 'WEBHOOK_SECRET_GITHUB'],
+        'whatsapp_cloud' => ['x-hub-signature-256', 'sha256=', 'WEBHOOK_SECRET_WHATSAPP'],
+        'ifood' => ['x-ifood-signature', 'hex', 'WEBHOOK_SECRET_IFOOD'],
+        'uber' => ['x-uber-signature', 'hex', 'WEBHOOK_SECRET_UBER'],
+        'clicksign' => ['content-hmac', 'sha256=', 'WEBHOOK_SECRET_CLICKSIGN'],
     ];
 
     /** @param \Closure(string $provider, string $id, array $document): void $store throws on failure
@@ -144,11 +147,11 @@ final class Receiver
         if (!isset(self::SIGNATURES[$provider])) {
             return 'unchecked';
         }
-        $secret = ($this->env)('WEBHOOK_SECRET_' . strtoupper($provider));
+        [$header, $scheme, $secretEnv] = self::SIGNATURES[$provider];
+        $secret = ($this->env)($secretEnv);
         if ($secret === '') {
             return 'unchecked';
         }
-        [$header, $scheme] = self::SIGNATURES[$provider];
         $given = trim($headers[$header] ?? '');
         $expected = hash_hmac('sha256', $body, $secret);
         $expected = $scheme === 'hex' ? $expected : $scheme . $expected;
@@ -156,13 +159,17 @@ final class Receiver
         return $given !== '' && hash_equals($expected, strtolower($given)) ? 'ok' : 'invalid';
     }
 
-    /** Meta handshake: GET /webhook/whatsapp(-cloud)?hub.mode=subscribe&hub.verify_token=…&hub.challenge=… */
+    /**
+     * Meta handshake: GET /webhook/whatsapp(-cloud)?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…
+     * (parse_str turns "hub.mode" into "hub_mode").
+     */
     private function whatsAppVerify(string $method, string $path, string $query): ?array
     {
         if (strtoupper($method) !== 'GET' || preg_match('#^/webhook/whatsapp(-cloud)?$#', $path) !== 1) {
             return null;
         }
-        $expected = ($this->env)('WHATSAPP_VERIFY_TOKEN');
+        // Same token the API uses today (WHATSAPP_CLOUD_VERIFY_TOKEN), so the Meta console keeps its value.
+        $expected = ($this->env)('WHATSAPP_CLOUD_VERIFY_TOKEN') ?: ($this->env)('WHATSAPP_VERIFY_TOKEN');
         if ($expected === '') {
             return [404, ['error' => 'not configured'], []];
         }

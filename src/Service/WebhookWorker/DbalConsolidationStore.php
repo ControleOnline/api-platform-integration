@@ -48,6 +48,41 @@ final class DbalConsolidationStore implements ConsolidationStore
         }
     }
 
+    public function dead(?string $provider, ?\DateTimeImmutable $receivedSince, int $limit): array
+    {
+        $this->ensureTable();
+        $sql = 'SELECT provider, event_id, attempts, received_at, payload FROM webhook_consolidation WHERE status = ?';
+        $params = [self::DEAD];
+        if ($provider !== null) {
+            $sql .= ' AND provider = ?';
+            $params[] = $provider;
+        }
+        if ($receivedSince !== null) {
+            $sql .= ' AND received_at >= ?';
+            $params[] = $receivedSince->format('Y-m-d H:i:s');
+        }
+        $rows = $this->connection()->fetchAllAssociative($sql . ' ORDER BY received_at, id LIMIT ' . max(1, $limit), $params);
+
+        return array_map(static fn (array $r): array => [
+            'provider' => (string) $r['provider'],
+            'id' => (string) $r['event_id'],
+            'attempts' => (int) $r['attempts'],
+            'receivedAt' => $r['received_at'] !== null ? (string) $r['received_at'] : null,
+            'payload' => $r['payload'] !== null ? (string) $r['payload'] : null,
+        ], $rows);
+    }
+
+    public function resolveDead(string $provider, string $id, string $status, int $httpStatus, int $attempts, ?string $error, \DateTimeImmutable $now): void
+    {
+        $this->ensureTable();
+        $values = ['status' => $status, 'http_status' => $httpStatus, 'attempts' => $attempts, 'processed_at' => $now->format('Y-m-d H:i:s'),
+            'error' => $error !== null ? mb_substr($error, 0, 1000) : null];
+        if ($status === self::DONE) {
+            $values['payload'] = null;
+        }
+        $this->connection()->update('webhook_consolidation', $values, ['provider' => $provider, 'event_id' => $id, 'status' => self::DEAD]);
+    }
+
     public function purge(\DateTimeImmutable $doneBefore, \DateTimeImmutable $deadBefore, int $limit): int
     {
         $this->ensureTable();
