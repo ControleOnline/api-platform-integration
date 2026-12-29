@@ -66,5 +66,12 @@ painel usa outro `config.php`, exportar `WEBHOOK_RECEIVER_CONFIG` no cron.
 
 **Atenção:** o receptor não serve `/webhook/health/ifood` nem `/webhook/health/99food` (são da API). Antes da
 virada, o monitor (C3PO) que usar esse endereço no host `webhook.` precisa apontar para `api.controleonline.com`.
-Também só existem no receptor as rotas dos provedores do bloco; `/webhook/transcription`, `/webhook/N8N` e
+Também só existem no receptor as rotas dos provedores do bloco; `/webhook/N8N` e
 `/integrations/trello/webhook` passam a responder 404 nesse host: conferir se alguém os usa por ele.
+
+## Base das URLs geradas pela API (#648)
+
+Notificação do Mercado Livre, registro do Asaas e callback de transcrição usam `WEBHOOK_BASE_URL`; sem a variável,
+a API de produção usa `https://webhook.controleonline.com` e os demais ambientes o próprio host.
+`/webhook/transcription` (api-whisper) é aceito pelo receptor; com `WHISPER_CALLBACK_TOKEN` no `config.php` o token é
+conferido na entrada.

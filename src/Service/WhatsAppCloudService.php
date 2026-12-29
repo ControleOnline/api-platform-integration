@@ -94,7 +94,7 @@ class WhatsAppCloudService
                 $this->bus->dispatch(new TranscribeAudioMessage(
                     (int) $file->getId(),
                     (string) ($data['domain'] ?? ''),
-                    rtrim((string) $data['api_base'], '/') . '/webhook/transcription',
+                    WebhookBaseUrl::resolve((string) $data['api_base']) . '/webhook/transcription',
                 ));
 
                 return true;

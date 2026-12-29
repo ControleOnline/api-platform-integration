@@ -25,6 +25,7 @@ final class Receiver
         '#^/(webhook/github|github/webhook|oauth/github/notifications)$#' => 'github',
         '#^/webhook/asaas/return/[^/]+$#' => 'asaas',
         '#^/webhook/clicksign$#' => 'clicksign',
+        '#^/webhook/transcription$#' => 'transcription',
         '#^/oauth/mercadolivre/notifications$#' => 'mercadolivre',
         '#^/[^/]+/oauth/mercadolivre/notifications$#' => 'mercadolivre',
     ];
@@ -90,6 +91,12 @@ final class Receiver
         }
         if (strlen($body) > 1_000_000) {
             return [413, ['error' => 'payload too large'], []];
+        }
+
+        // api-whisper authenticates with a shared token (same value as the API), not with an HMAC.
+        $expectedToken = $provider === 'transcription' ? ($this->env)('WHISPER_CALLBACK_TOKEN') : '';
+        if ($expectedToken !== '' && !hash_equals($expectedToken, trim($headers['x-whisper-token'] ?? ''))) {
+            return [401, ['error' => 'invalid token'], []];
         }
 
         $signature = $this->checkSignature($provider, $headers, $body);

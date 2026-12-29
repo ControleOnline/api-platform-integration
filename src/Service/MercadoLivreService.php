@@ -215,7 +215,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         unset($state['oauth_pkce']);
         $shopShowcase = $this->findShopShowcase($provider);
         $oauthCallbackUrl = $this->buildOAuthCallbackUrl($apiBaseUrl, $appDomain);
-        $notificationUrl = rtrim($apiBaseUrl, '/') . '/oauth/mercadolivre/notifications';
+        $notificationUrl = WebhookBaseUrl::resolve($apiBaseUrl) . '/oauth/mercadolivre/notifications';
 
         return [
             'provider' => [
