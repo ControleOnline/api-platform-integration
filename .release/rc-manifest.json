@@ -1,34 +1,24 @@
 {
-  "version": "1.0.128",
+  "version": "1.0.129",
   "rc": 1,
-  "branch": "rc/1.0.128-rc.1",
-  "baseMaster": "9a978ce7ce6a0f2968b84c2bdcbeb52b0cc5e3f8",
+  "branch": "rc/1.0.129-rc.1",
+  "baseMaster": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a",
   "tasks": [
-    611,
-    620,
-    455
+    637
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#611",
-    "ControleOnline/api-platform-integration#620",
-    "ControleOnline/api-platform-integration#455"
+    "ControleOnline/api-platform-integration#637"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "9a978ce7ce6a0f2968b84c2bdcbeb52b0cc5e3f8"
+    "ControleOnline/api-platform-integration": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a"
   },
   "sources": {
-    "#616": [
-      "4def2c54abd85e057dce3d85d05ead53bd4cfdb9"
-    ],
-    "#621": [
-      "699de8df1773c4558a82de19a18637effaf03858"
-    ],
-    "#623": [
-      "e36d79543d97fde8d3504dd25ce97e7b196a9a6a"
+    "task-637": [
+      "d92084b (PR #638)"
     ]
   },
-  "validation": "master 1.0.127 + cherry-pick -x -m 1 de #616 (NCM: comandos em dry-run, NCM obrigatório na publicação ML), #621 (credenciais Shopee/Amazon da plataforma, status e depósito do canal) e #623 (OAUTH_REDIRECT_BASE/OAUTH_FORWARD_BASE, relay no host auth). Sem env nova nada muda de comportamento. Dono pediu publicar logo (28/12 19:17).",
+  "validation": "master + cherry-pick -x do PR #638 (etiqueta liberada e já marcada printed pelo ML volta a imprimir sozinha). CI verde no PR.",
   "force_deploy": true
 }

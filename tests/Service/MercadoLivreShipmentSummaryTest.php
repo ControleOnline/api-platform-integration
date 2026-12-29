@@ -167,4 +167,23 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertSame('Maria Souza', $kept['receiver_name']);
         self::assertSame('07010-000', $kept['zip_code']);
     }
+
+    public function testReleasedAtIsSetOnlyWhenTheReleaseWasSeen(): void
+    {
+        $ready = ['status' => 'ready_to_ship', 'substatus' => 'ready_to_print', 'logistic' => ['type' => 'self_service']];
+        $printed = ['status' => 'ready_to_ship', 'substatus' => 'printed', 'logistic' => ['type' => 'self_service']];
+
+        $seen = MercadoLivreShipmentSummary::fromRemote('1', $ready, []);
+        self::assertNotEmpty($seen['released_at']);
+        // The label cache made Mercado Livre flip to printed: the mark stays.
+        $later = MercadoLivreShipmentSummary::fromRemote('1', $printed, $seen);
+        self::assertSame($seen['released_at'], $later['released_at']);
+        // Waiting for the invoice, then released straight to printed: the transition counts.
+        $waiting = MercadoLivreShipmentSummary::fromRemote('1', ['status' => 'ready_to_ship', 'substatus' => 'invoice_pending', 'logistic' => ['type' => 'self_service']], []);
+        self::assertArrayNotHasKey('released_at', $waiting);
+        self::assertNotEmpty(MercadoLivreShipmentSummary::fromRemote('1', $printed, $waiting)['released_at']);
+        // First seen already printed (printed elsewhere), or a Mercado Livre read that failed: no mark.
+        self::assertArrayNotHasKey('released_at', MercadoLivreShipmentSummary::fromRemote('1', $printed, []));
+        self::assertArrayNotHasKey('released_at', MercadoLivreShipmentSummary::fromRemote('1', null, $waiting));
+    }
 }
