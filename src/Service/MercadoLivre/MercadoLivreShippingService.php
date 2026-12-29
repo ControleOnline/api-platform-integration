@@ -174,7 +174,8 @@ class MercadoLivreShippingService
             $row = $this->describe($entry['orders'] ?? [$entry['order']], $shipment);
             $row['label_cached'] = !empty($collected['label_cached'][$row['shipment_id']]);
             $rows[] = $row;
-            if ($row['packed'] && str_starts_with((string) $row['packed_at'], $today)) {
+            // Packed and not gone yet stays on the list, even when packed on an earlier day (ui-ppc#185 follow-up).
+            if (MercadoLivreShipmentSummary::onPackedList($row['packed'], $row['packed_at'], $shipment['status'] ?? null, $today)) {
                 $worked[] = $this->workedRow($row);
             }
         }
