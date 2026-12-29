@@ -1,24 +1,24 @@
 {
-  "version": "1.0.134",
+  "version": "1.0.135",
   "rc": 1,
-  "branch": "rc/1.0.134-rc.1",
-  "baseMaster": "5495509bf05968e1e6129d10668165fb815088b9",
+  "branch": "rc/1.0.135-rc.1",
+  "baseMaster": "c77004199bef91842ebde8ce95267efda19652dd",
   "tasks": [
-    660
+    666
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#660"
+    "ControleOnline/api-platform-integration#666"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "5495509bf05968e1e6129d10668165fb815088b9"
+    "ControleOnline/api-platform-integration": "c77004199bef91842ebde8ce95267efda19652dd"
   },
   "sources": {
-    "task-660": [
-      "b41258a"
+    "task-666": [
+      "09eb453"
     ]
   },
-  "validation": "master + cherry-pick -x do merge da task 660 (Embalados mantém envio embalado antes e ainda não coletado). CI verde no PR #661. Urgência do dono: tablet de separação às cegas.",
+  "validation": "master 1.0.134 + cherry-pick -x do merge da task 666 (POST /marketplace/picking/recheck: Reconferir volta pedido para A separar; config display-picking-allow-recheck padrão sim). CI verde no PR #667. Pedido do Kim 29/12 15:13Z.",
   "force_deploy": true
 }

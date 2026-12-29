@@ -45,6 +45,12 @@ final class MercadoLivreShipmentSummary
             'zip_code' => self::receiverField($remote, 'zip_code') ?? ($current['zip_code'] ?? null),
             'synced_at' => $remote !== null ? date('Y-m-d H:i:s') : ($current['synced_at'] ?? null),
         ];
+        // Last "Reconferir" of the picking display, kept across syncs.
+        foreach (['rechecked_at', 'rechecked_by'] as $key) {
+            if (!empty($current[$key])) {
+                $summary[$key] = $current[$key];
+            }
+        }
         $releasedAt = self::releasedAt($summary, $current, $remote !== null);
         if ($releasedAt !== null) {
             $summary['released_at'] = $releasedAt;
