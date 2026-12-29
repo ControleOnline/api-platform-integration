@@ -165,7 +165,7 @@ class MercadoLivreShippingService
         $today = date('Y-m-d');
         $worked = [];
         foreach ($collected['worked_final'] ?? [] as $entry) {
-            $worked[] = $this->workedRow($this->describe($entry['orders'], $entry['shipment']));
+            $worked[] = $this->workedRow($this->describe($entry['orders'], $entry['shipment']), true);
         }
         foreach ($collected['printable'] as $entry) {
             $shipment = $entry['shipment'];
@@ -192,10 +192,18 @@ class MercadoLivreShippingService
         ];
     }
 
-    /** Compact row of a shipment worked today: channel, delivery type and products only. */
-    private function workedRow(array $row): array
+    /**
+     * Compact row of a shipment worked today: order, channel, delivery type and products. The order travels
+     * too, so a parcel that already left (not in `shipments` any more) keeps its number and its label button
+     * on "Embalados" (CON-1814); `left` tells the screen it cannot go back to "A separar".
+     */
+    private function workedRow(array $row, bool $left = false): array
     {
         return [
+            'order_id' => $row['order_id'],
+            'order_ids' => $row['order_ids'],
+            'external_code' => $row['external_code'],
+            'left' => $left,
             'shipment_id' => $row['shipment_id'],
             'channel' => $row['channel'],
             'mode' => $row['mode'],
@@ -223,8 +231,14 @@ class MercadoLivreShippingService
     public function printLabels(People $provider, ?array $orderIds, bool $onlyUnprinted, string $responseType, ?People $printedBy = null, ?callable $deliver = null, bool $refresh = true): array
     {
         // The labels of some orders (one picking line) only sync those shipments (api-platform-integration#584).
-        $pending = $this->listPendingShipments($provider, $refresh, $orderIds);
+        $collected = $this->collectShipments($provider, $refresh, $orderIds);
+        $pending = $collected['printable'];
         if ($orderIds !== null) {
+            // A parcel packed today that already left (Flex collected) prints again when asked by order (CON-1814);
+            // "print everything pending" never takes it.
+            foreach ($collected['worked_final'] ?? [] as $gone) {
+                $pending[] = ['order' => $gone['orders'][0], 'orders' => $gone['orders'], 'shipment' => $gone['shipment']];
+            }
             $wanted = array_flip(array_map('intval', $orderIds));
             $pending = array_values(array_filter($pending, fn (array $entry): bool => MercadoLivreShipmentOrders::hasAny($entry['orders'], $wanted)));
         }
