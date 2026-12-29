@@ -145,7 +145,10 @@ class MercadoLivreLabelCacheService
             return;
         }
         if (in_array((string) ($shipment['status'] ?? ''), self::FINAL_STATUSES, true)) {
-            $this->drop($provider, $shipmentId);
+            // A parcel packed today keeps its label until the day ends: "Embalados" can print it again (CON-1814).
+            if (!MercadoLivreShipmentSummary::leftToday($shipment, date('Y-m-d'))) {
+                $this->drop($provider, $shipmentId);
+            }
 
             return;
         }
@@ -270,12 +273,20 @@ class MercadoLivreLabelCacheService
         return ($cached['signature'] ?? '') === $this->signature($provider, $entry['shipment'], $format) ? $cached : null;
     }
 
-    /** The label changes with the shipment status, the NF-e and the DANFE option; reprinting does not change it. */
+    /**
+     * The label changes with the shipment status, the NF-e and the DANFE option; reprinting does not change it.
+     * Leaving (shipped, delivered) does not change the label printed while ready to ship (CON-1814).
+     */
     private function signature(People $provider, array $shipment, string $format): string
     {
+        $status = (string) ($shipment['status'] ?? '');
+        if (in_array($status, ['shipped', 'delivered', 'not_delivered'], true)) {
+            $status = 'ready_to_ship';
+        }
+
         return md5((string) json_encode([
             (string) ($shipment['id'] ?? ''),
-            (string) ($shipment['status'] ?? ''),
+            $status,
             (string) ($shipment['logistic_type'] ?? ''),
             (string) ($shipment['invoice_key'] ?? ''),
             $this->isDanfeEnabled($provider),
@@ -283,7 +294,10 @@ class MercadoLivreLabelCacheService
         ]));
     }
 
-    /** True when the reference order shows the shipment left; null when the order is gone. */
+    /**
+     * True when the reference order shows the shipment left; null when the order is gone. A parcel packed today
+     * counts as not gone until the day ends, so its label stays for a reprint (CON-1814).
+     */
     private function shipmentLeft(array $item): ?bool
     {
         $orderId = (int) (($item['order_ids'] ?? [])[0] ?? 0);
@@ -291,9 +305,10 @@ class MercadoLivreLabelCacheService
         if (!$order instanceof Order) {
             return null;
         }
-        $status = (string) (MercadoLivreService::readOrderShipment($order)['status'] ?? '');
+        $shipment = MercadoLivreService::readOrderShipment($order);
+        $status = (string) ($shipment['status'] ?? '');
 
-        return in_array($status, self::FINAL_STATUSES, true);
+        return in_array($status, self::FINAL_STATUSES, true) && !MercadoLivreShipmentSummary::leftToday($shipment, date('Y-m-d'));
     }
 
     private function drop(People $provider, string $shipmentId): int
