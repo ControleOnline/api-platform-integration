@@ -278,4 +278,20 @@ final class MercadoLivreShipmentSummary
             $code
         );
     }
+
+    /**
+     * Shipment on the "Embalados" list of the packing display: packed today, or packed on an earlier day and
+     * still waiting to leave (ready to ship). A label packed yesterday and not collected yet is still on the bench.
+     */
+    public static function onPackedList(bool $packed, ?string $packedAt, ?string $status, string $today): bool
+    {
+        if (!$packed) {
+            return false;
+        }
+        if (str_starts_with((string) $packedAt, $today)) {
+            return true;
+        }
+
+        return !in_array((string) $status, ['shipped', 'delivered', 'cancelled', 'not_delivered'], true);
+    }
 }
