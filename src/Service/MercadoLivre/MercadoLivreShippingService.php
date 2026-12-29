@@ -69,7 +69,7 @@ class MercadoLivreShippingService
                 continue;
             }
 
-            $shipment = MercadoLivreService::readOrderShipment($order);
+            $shipment = MercadoLivreOrderShipmentStore::read($order);
             $shipmentId = (string) ($shipment['id'] ?? '');
             if ($shipmentId !== '' && in_array($shipment['status'] ?? '', self::FINAL_STATUSES, true)) {
                 if (($shipment['status'] ?? '') !== 'cancelled' && str_starts_with((string) ($shipment['packed_at'] ?? ''), $today)) {
@@ -98,7 +98,7 @@ class MercadoLivreShippingService
             if (!$refresh || !MercadoLivreShipmentSummary::needsSync($group['shipment'], MercadoLivreShipmentOrders::ids($group['orders']), $refreshWanted)) {
                 continue;
             }
-            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->syncOrderShipment($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
+            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->shipments()->sync($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
             $groups[$shipmentId]['synced'] = true;
             $synced = true;
         }
@@ -112,7 +112,7 @@ class MercadoLivreShippingService
             unset($group['synced']);
             if ($storeSiblings) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $group['shipment']));
+                    $this->mercadoLivreService->shipments()->store($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $group['shipment']));
                 }
             }
 
@@ -316,14 +316,14 @@ class MercadoLivreShippingService
         }
 
         $order = $parsed['type'] === 'invoice_key'
-            ? $this->mercadoLivreService->findOrderByInvoiceKey($parsed['value'])
-            : $this->mercadoLivreService->findOrderByShipmentId($parsed['value']);
+            ? $this->mercadoLivreService->shipments()->findOrderByInvoiceKey($parsed['value'])
+            : $this->mercadoLivreService->shipments()->findOrderByShipmentId($parsed['value']);
 
         if (!$order instanceof Order || $order->getProvider()?->getId() !== $provider->getId()) {
             return ['found' => false, 'reason' => 'not_found', 'code_type' => $parsed['type']];
         }
 
-        $shipment = MercadoLivreService::readOrderShipment($order);
+        $shipment = MercadoLivreOrderShipmentStore::read($order);
         if (!MercadoLivreShipmentSummary::usesLabel($shipment)) {
             return ['found' => false, 'reason' => 'not_a_label_shipment', 'order_id' => (int) $order->getId()];
         }
@@ -331,10 +331,10 @@ class MercadoLivreShippingService
         $orders = $this->mercadoLivreService->findShipmentOrders($order);
         $shipmentId = (string) ($shipment['id'] ?? '');
         if ($shipmentId !== '' && MercadoLivreShipmentSummary::isStale($shipment, self::SCAN_REFRESH_SECONDS)) {
-            $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
+            $shipment = $this->mercadoLivreService->shipments()->sync($order, $shipmentId, $provider) ?? $shipment;
             foreach ($orders as $sibling) {
                 if ($sibling !== $order) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $shipment));
+                    $this->mercadoLivreService->shipments()->store($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $shipment));
                 }
             }
             $this->entityManager->flush();
@@ -366,9 +366,9 @@ class MercadoLivreShippingService
         $now = date('Y-m-d H:i:s');
         $summary = [];
         foreach ($this->mercadoLivreService->findShipmentOrders($order) as $shipmentOrder) {
-            $shipment = MercadoLivreService::readOrderShipment($shipmentOrder);
+            $shipment = MercadoLivreOrderShipmentStore::read($shipmentOrder);
             $shipment['packed_at'] = $now;
-            $this->mercadoLivreService->storeOrderShipment($shipmentOrder, $shipment);
+            $this->mercadoLivreService->shipments()->store($shipmentOrder, $shipment);
             if ($shipmentOrder === $order) {
                 $summary = $shipment;
             }
@@ -418,7 +418,7 @@ class MercadoLivreShippingService
             $shipment = MercadoLivreShipmentOrders::mergeShipment($order, $entry['shipment']);
             $shipment['printed_at'] = $now;
             $shipment['printed_by'] = $printedBy?->getId();
-            $this->mercadoLivreService->storeOrderShipment($order, $shipment);
+            $this->mercadoLivreService->shipments()->store($order, $shipment);
         }
     }
 
@@ -465,7 +465,7 @@ class MercadoLivreShippingService
         // Picking (separação) done before packing, api-platform-integration#274: the packing display shows "separado".
         $picked = $this->pickingLedger->pickedByOrderProduct($orderProductIds);
         foreach ($orders as $order) {
-            $packed = $packed && !empty(MercadoLivreService::readOrderShipment($order)['packed_at']);
+            $packed = $packed && !empty(MercadoLivreOrderShipmentStore::read($order)['packed_at']);
             foreach ($order->getOrderProducts() as $orderProduct) {
                 if (!$orderProduct instanceof OrderProduct) {
                     continue;
@@ -478,7 +478,7 @@ class MercadoLivreShippingService
                     'name' => $product ? (string) $product->getProduct() : '',
                     'sku' => $product ? (string) $product->getSku() : '',
                     'quantity' => (float) $orderProduct->getQuantity(),
-                    'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                    'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                     'picked_quantity' => min((float) $orderProduct->getQuantity(), $picked[(int) $orderProduct->getId()] ?? 0.0),
                 ];
             }
