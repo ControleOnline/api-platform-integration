@@ -164,8 +164,10 @@ class MercadoLivreShippingService
         $byMode = [];
         $today = date('Y-m-d');
         $worked = [];
+        // Packed today and already gone (shipped/delivered): off "Embalados" (CON-1814), listed apart.
+        $left = [];
         foreach ($collected['worked_final'] ?? [] as $entry) {
-            $worked[] = $this->workedRow($this->describe($entry['orders'], $entry['shipment']), true);
+            $left[] = $this->workedRow($this->describe($entry['orders'], $entry['shipment']), true);
         }
         foreach ($collected['printable'] as $entry) {
             $shipment = $entry['shipment'];
@@ -174,8 +176,9 @@ class MercadoLivreShippingService
             $row = $this->describe($entry['orders'] ?? [$entry['order']], $shipment);
             $row['label_cached'] = !empty($collected['label_cached'][$row['shipment_id']]);
             $rows[] = $row;
-            // Packed and not gone yet stays on the list, even when packed on an earlier day (ui-ppc#185 follow-up).
-            if (MercadoLivreShipmentSummary::onPackedList($row['packed'], $row['packed_at'], $shipment['status'] ?? null, $today)) {
+            // Packed and not gone yet stays on the list, even when packed on an earlier day (ui-ppc#185 follow-up);
+            // handed over at the agency/carrier is gone (CON-1814).
+            if (MercadoLivreShipmentSummary::onPackedList($row['packed'], $row['packed_at'], $shipment['status'] ?? null, $today, $shipment['substatus'] ?? null)) {
                 $worked[] = $this->workedRow($row);
             }
         }
@@ -187,15 +190,17 @@ class MercadoLivreShippingService
             'waiting' => (object) ($collected['waiting'] ?? []),
             'print_danfe' => $collected['print_danfe'] ?? null,
             'shipments' => $rows,
-            // Everything packed (scanned) today, grouped by the screen per channel and delivery type (ui-ppc#22).
+            // Packed and still on the bench ("Embalados"), grouped by the screen per channel and delivery type (ui-ppc#22).
             'worked_today' => $worked,
+            // Packed today and already left (Flex collected, shipped, delivered): not on "Embalados" any more.
+            'left_today' => $left,
         ];
     }
 
     /**
      * Compact row of a shipment worked today: order, channel, delivery type and products. The order travels
-     * too, so a parcel that already left (not in `shipments` any more) keeps its number and its label button
-     * on "Embalados" (CON-1814); `left` tells the screen it cannot go back to "A separar".
+     * too, so a parcel that already left (not in `shipments` any more, sent in `left_today`) keeps its number;
+     * `left` tells the screen it cannot go back to "A separar" (CON-1814).
      */
     private function workedRow(array $row, bool $left = false): array
     {

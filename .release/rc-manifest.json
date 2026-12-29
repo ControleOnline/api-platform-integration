@@ -1,24 +1,24 @@
 {
-  "version": "1.0.138",
+  "version": "1.0.139",
   "rc": 1,
-  "branch": "rc/1.0.138-rc.1",
-  "baseMaster": "dacb8774cd4b0a9fd13189f0bbd4eaa7e4b8599d",
+  "branch": "rc/1.0.139-rc.1",
+  "baseMaster": "d61f09c6705167b8ff29f897d5c4d4a9a34e54f2",
   "tasks": [
-    677
+    681
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#677"
+    "ControleOnline/api-platform-integration#681"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "dacb8774cd4b0a9fd13189f0bbd4eaa7e4b8599d"
+    "ControleOnline/api-platform-integration": "d61f09c6705167b8ff29f897d5c4d4a9a34e54f2"
   },
   "sources": {
-    "pr-678": [
-      "534e5a6"
+    "pr-682": [
+      "720bb78"
     ]
   },
-  "validation": "master 1.0.137 + cherry-pick -x de #678 (conflito só no leitor do envio: master usa MercadoLivreService::readOrderShipment): worked_today com pedido/left, reimpressão por pedido do pacote embalado hoje que já saiu, cache mantém a etiqueta até o fim do dia. CI verde no PR. CON-1814 (Kim 29/12 17:45 BRT).",
+  "validation": "master 1.0.138 + cherry-pick -x de #682 (limpo): Embalados (worked_today) tira pacote que já saiu (shipped/delivered/not_delivered, ready_to_ship dropped_off/picked_up/in_hub/in_warehouse, cancelado); embalados hoje que saíram vão para left_today (reimpressão por pedido continua). CI verde no PR. CON-1814 (Kim 29/12 17:47 BRT).",
   "force_deploy": true
 }
