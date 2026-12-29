@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ControleOnline\Integration\Tests\WebhookReceiver;
 
 use ControleOnline\Integration\Tests\Service\WebhookWorker\MemConsolidation;
-use ControleOnline\Integration\Tests\Service\WebhookWorker\MemQueue;
 use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WebhookConsumer;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -15,12 +14,12 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use WebhookReceiver\Receiver;
 
-require_once __DIR__ . '/../../webhook-receiver/src/Receiver.php';
+require_once __DIR__ . '/FakeCloud.php';
 require_once __DIR__ . '/../Service/WebhookWorker/WebhookConsumerTest.php';
 
 /**
  * One case per provider (api-platform-integration#455, coverage of the closed #487–#494):
- * provider ─POST─> webhook-receiver ─> queue (Firestore document) ─> webhooks:consume ─> current handler.
+ * provider ─POST─> webhook-receiver ─> Firestore ─> webhook-worker ─> API batch ─> current handler.
  *
  * The fake kernel stands in for the API handler of each route and checks what the real one checks
  * (HMAC of the raw body, Asaas token, Mercado Livre appDomain): it proves the stored delivery reaches
@@ -66,20 +65,19 @@ final class ProvidersEndToEndTest extends TestCase
     #[DataProvider('providers')]
     public function testDeliveryReachesTheHandlerAndIsConsolidated(string $path, string $query, string $provider, array $headers, string $body, int $handlerStatus): void
     {
-        $queue = new MemQueue([]);
-        $receiver = $this->receiver($queue);
+        $kernel = new ProviderHandlers($handlerStatus);
+        $store = new MemConsolidation();
+        $cloud = new FakeCloud($kernel, $store);
+        $receiver = $this->receiver($cloud);
 
         [$status, $answer] = $receiver->handle('POST', $path, $query, $headers + ['host' => 'webhook.controleonline.com', 'x-forwarded-for' => '1.2.3.4'], $body);
         self::assertContains($status, [200, 202], 'the provider gets 2xx at once');
-        self::assertCount(1, $queue->events);
-        self::assertSame($provider, $queue->events[0]['provider']);
+        self::assertSame([$provider . '/' . $answer['id']], array_keys($cloud->documents));
 
-        $kernel = new ProviderHandlers($handlerStatus);
-        $store = new MemConsolidation();
-        $r = (new WebhookConsumer($queue, new KernelWebhookDispatcher($kernel, self::API), $store))->run(10);
-
-        self::assertSame(1, $r['done'], 'processed by the handler');
-        self::assertSame([], $queue->events, 'Firebase stays empty');
+        // The Firebase trigger announces the event.
+        $summary = $cloud->worker()->one($provider, $answer['id']);
+        self::assertSame(1, $summary['deleted'], 'processed by the handler');
+        self::assertSame([], $cloud->documents, 'Firebase stays empty');
         self::assertSame('done', $store->rows[$provider . ':' . $answer['id']]['status']);
 
         $request = $kernel->requests[0];
@@ -103,35 +101,30 @@ final class ProvidersEndToEndTest extends TestCase
 
             return;
         }
-        $queue = new MemQueue([]);
         // Per-tenant secrets are not known by the receiver: it stores, the handler refuses.
         // Asaas authenticates with a token header instead of a body signature.
-        $provider === 'asaas'
-            ? $this->receiver($queue)->handle('POST', $path, $query, ['asaas-access-token' => 'stolen'] + $headers, $body)
-            : $this->receiver($queue)->handle('POST', $path, $query, $headers, $body . ' ');
         $kernel = new ProviderHandlers($handlerStatus);
         $store = new MemConsolidation();
-        $consumer = new WebhookConsumer($queue, new KernelWebhookDispatcher($kernel, self::API), $store);
+        $cloud = new FakeCloud($kernel, $store);
+        $provider === 'asaas'
+            ? $this->receiver($cloud)->handle('POST', $path, $query, ['asaas-access-token' => 'stolen'] + $headers, $body)
+            : $this->receiver($cloud)->handle('POST', $path, $query, $headers, $body . ' ');
 
-        $r = $consumer->run(10);
-        self::assertSame(1, $r['failed']);
-        self::assertSame(401, $queue->events[0]['lastStatus']);
+        $summary = $cloud->worker()->drain();
+        self::assertSame(1, $summary['retry']);
+        $key = array_key_first($cloud->documents);
+        self::assertSame('401', $cloud->documents[$key]['lastStatus']['integerValue']);
 
-        $queue->events[0]['attempts'] = WebhookConsumer::MAX_ATTEMPTS - 1;
-        unset($queue->events[0]['lastAttemptAt']);
-        self::assertSame(1, $consumer->run(10)['dead']);
-        self::assertSame([], $queue->events);
+        $cloud->documents[$key]['attempts'] = ['integerValue' => (string) (WebhookConsumer::MAX_ATTEMPTS - 1)];
+        unset($cloud->documents[$key]['lastAttemptAt']);
+        self::assertSame(1, $cloud->worker()->drain()['deleted']);
+        self::assertSame([], $cloud->documents);
         self::assertSame('dead', current($store->rows)['status'], 'kept in the central database for webhooks:replay-dead');
     }
 
-    private function receiver(MemQueue $queue): Receiver
+    private function receiver(FakeCloud $cloud): Receiver
     {
-        return new Receiver(
-            static function (string $provider, string $id, array $document) use ($queue): void {
-                $queue->events[] = ['provider' => $provider, 'id' => $id] + $document;
-            },
-            static fn (string $name): string => '',
-        );
+        return new Receiver($cloud->write(...), static fn (string $name): string => '');
     }
 }
 

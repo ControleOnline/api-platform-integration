@@ -82,11 +82,13 @@ jobs:
           composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpListingBuilderTest.php
-      - name: Webhook receiver for shared hosting + worker webhooks:consume / webhooks:replay-dead (api-platform-integration#455)
+      - name: Webhook receiver, worker without database, API batch endpoint (api-platform-integration#455)
         run: |
           set -e
           composer require --dev --no-interaction --no-progress -W guzzlehttp/guzzle:^7.9 google/auth:^1.45 symfony/http-foundation symfony/http-kernel symfony/event-dispatcher doctrine/orm:^3.2 >/dev/null
-          find webhook-receiver -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          find webhook-receiver webhook-worker -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          # The worker has no database credential and no access to one (api-platform-integration#455).
+          if grep -rnE 'DATABASE_URL|TENANCY_SECRET|PDO|mysqli' webhook-worker webhook-receiver; then echo 'the worker/receiver must not reach a database'; exit 1; fi
           # One receiver only: the in-API receiver of #632/#634 must not come back.
           test ! -e src/Service/WebhookInbox && test ! -e src/Listener/WebhookReceiverSubscriber.php && test ! -e src/Command/WebhookInboxReplayCommand.php
           if grep -rnE 'WebhookInbox|WEBHOOK_RECEIVER_MODE|webhook:inbox:replay' src config; then echo 'duplicate in-API webhook receiver is back'; exit 1; fi
@@ -95,6 +97,13 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WebhookConsumerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DeadLetterReplayerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DbalConsolidationStoreTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WorkerApiTest.php
+      - name: Firebase trigger of the webhook worker compiles (TypeScript)
+        run: |
+          set -e
+          cd webhook-trigger
+          npm install --no-audit --no-fund >/dev/null
+          npm run check
       - name: Marketplace client links (SQLite)
         run: |
           set -e

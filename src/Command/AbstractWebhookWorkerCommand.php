@@ -6,7 +6,6 @@ namespace ControleOnline\Command;
 
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookWorker\ConsolidationStore;
-use ControleOnline\Service\WebhookWorker\HttpWebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WorkerEnv;
@@ -16,11 +15,11 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 /**
- * Shared runtime of the webhook worker commands (api-platform-integration#455): flag, target API,
- * dispatcher (kernel in-process or HTTP) and the hook that returns to the central database.
+ * Runtime of the API commands that reprocess webhooks (api-platform-integration#455): flag, target API,
+ * dispatcher (kernel in-process) and the hook that returns to the central database.
  *
  * Env: WEBHOOKS_CONSUME_ENABLED=1 (flag), WEBHOOK_REPLAY_TARGET (API base URL, sets the host the handlers
- * see), WEBHOOK_CONSUME_MODE=kernel|http (default kernel).
+ * see).
  */
 abstract class AbstractWebhookWorkerCommand extends Command
 {
@@ -53,9 +52,7 @@ abstract class AbstractWebhookWorkerCommand extends Command
 
     protected function dispatcher(string $target): WebhookDispatcher
     {
-        return strtolower(WorkerEnv::get('WEBHOOK_CONSUME_MODE')) === 'http'
-            ? new HttpWebhookDispatcher($target)
-            : new KernelWebhookDispatcher($this->kernel, $target);
+        return new KernelWebhookDispatcher($this->kernel, $target);
     }
 
     protected function afterEvent(): \Closure

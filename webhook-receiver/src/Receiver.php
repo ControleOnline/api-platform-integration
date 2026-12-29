@@ -8,8 +8,8 @@ namespace WebhookReceiver;
  * Minimal receiver of webhook.controleonline.com (api-platform-integration#455).
  *
  * Plain PHP 8.1+, no framework, no Composer, no database: it only stores the raw delivery in Firestore
- * (webhooks/{provider}/events/{id}) and answers 2xx at once. All business logic runs in the worker
- * (bin/console webhooks:consume). Signature is checked here only for providers whose secret is global
+ * (webhooks/{provider}/events/{id}) and answers 2xx at once. All business logic runs in the API,
+ * fed by the worker (webhook-worker/). Signature is checked here only for providers whose secret is global
  * (env WEBHOOK_SECRET_*, see SIGNATURES); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
  * database) are checked by the real handler when the worker processes the event.
  */

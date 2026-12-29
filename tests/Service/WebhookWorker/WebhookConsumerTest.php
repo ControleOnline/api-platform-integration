@@ -10,7 +10,7 @@ use ControleOnline\Service\WebhookWorker\WebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WebhookQueue;
 use PHPUnit\Framework\TestCase;
 
-/** webhooks:consume core: process, consolidate, empty the queue, idempotent (api-platform-integration#455). */
+/** Batch processing core: process, consolidate, empty the queue, idempotent (api-platform-integration#455). */
 final class WebhookConsumerTest extends TestCase
 {
     private function event(string $provider, string $id, array $extra = []): array
