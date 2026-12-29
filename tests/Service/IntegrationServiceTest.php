@@ -146,6 +146,67 @@ class IntegrationServiceTest extends TestCase
         self::assertSame($company, $persistedIntegrations[0]->getPeople());
     }
 
+    /** A Mercado Livre sale reaches the web app of the company MANAGER device (no Android app token). */
+    public function testMercadoLivreOrderQueuesPushForWebManagerDevice(): void
+    {
+        [$count, $persisted] = $this->queueOrderPush('{"event":"order.created","orderId":"901"}', 'web');
+
+        self::assertSame(1, $count);
+        self::assertSame('PushNotification', $persisted[0]->getQueueName());
+    }
+
+    /** iFood/99Food and every other channel share the same path: a second dispatch of the order adds nothing. */
+    public function testOrderAlreadyPushedToTheDeviceIsNotQueuedAgain(): void
+    {
+        [$count, $persisted] = $this->queueOrderPush('{"event":"order.created","orderId":"902"}', 'android', null, [31]);
+
+        self::assertSame(0, $count);
+        self::assertSame([], $persisted);
+    }
+
+    public function testCompanyWithNewOrderPushOffQueuesNothing(): void
+    {
+        [$count, $persisted] = $this->queueOrderPush('{"event":"order.created","orderId":"903"}', 'android', '0');
+
+        self::assertSame(0, $count);
+        self::assertSame([], $persisted);
+    }
+
+    /** @return array{0: int, 1: list<Integration>} */
+    private function queueOrderPush(string $message, string $platform, ?string $config = null, array $pushedDevices = []): array
+    {
+        $company = $this->createStub(People::class);
+        $company->method('getId')->willReturn(1);
+        $device = new Device();
+        $device->setDevice('manager');
+        $device->setMetadata(['pushTokens' => ['manager' => [$platform => ['deviceToken' => 'fcm-token-1']]]]);
+        (new \ReflectionProperty(Device::class, 'id'))->setValue($device, 31);
+        $repository = $this->createStub(EntityRepository::class);
+        $repository->method('findBy')->willReturn([
+            (new DeviceConfig())->setPeople($company)->setDevice($device)->setType('MANAGER'),
+        ]);
+        $connection = $this->createStub(Connection::class);
+        $connection->method('fetchOne')->willReturn($config ?? false);
+        $connection->method('fetchFirstColumn')->willReturn($pushedDevices);
+        $persisted = [];
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('isOpen')->willReturn(true);
+        $entityManager->method('getConnection')->willReturn($connection);
+        $entityManager->method('getRepository')->willReturn($repository);
+        $entityManager->method('persist')->willReturnCallback(function (Integration $integration) use (&$persisted): void {
+            $this->setEntityId($integration, 600);
+            $persisted[] = $integration;
+        });
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $m, array $stamps = []): Envelope => new Envelope($m, $stamps));
+
+        $count = $this->buildService($entityManager, $statusService, $bus)->addManagerPushIntegrations($message, $company);
+
+        return [$count, $persisted];
+    }
+
     public function testAddManagerPushIntegrationsRollsBackWhenMessengerDispatchFails(): void
     {
         $company = $this->createStub(People::class);
