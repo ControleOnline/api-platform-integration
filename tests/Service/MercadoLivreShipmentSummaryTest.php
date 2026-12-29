@@ -197,10 +197,32 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertFalse(MercadoLivreShipmentSummary::onPackedList(false, null, 'ready_to_ship', $today));
     }
 
+    public function testPackedListDropsParcelsThatLeftEvenWhenPackedToday(): void
+    {
+        $today = '2026-12-29';
+        // CON-1814: handed over at the agency, collected, shipped or delivered leaves "Embalados".
+        self::assertTrue(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'ready_to_ship', $today, 'printed'));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'ready_to_ship', $today, 'dropped_off'));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-29 10:00:00', 'ready_to_ship', $today, 'picked_up'));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-29 11:37:19', 'shipped', $today, 'out_for_delivery'));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-29 11:37:19', 'delivered', $today));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-29 11:37:19', 'cancelled', $today));
+    }
+
+    public function testHasLeftCoversAgencyCarrierShippedAndDelivered(): void
+    {
+        foreach ([['shipped', 'out_for_delivery'], ['delivered', null], ['not_delivered', null], ['ready_to_ship', 'dropped_off'], ['ready_to_ship', 'picked_up'], ['ready_to_ship', 'in_hub'], ['ready_to_ship', 'in_warehouse']] as [$status, $substatus]) {
+            self::assertTrue(MercadoLivreShipmentSummary::hasLeft($status, $substatus), $status . '/' . $substatus);
+        }
+        foreach ([['ready_to_ship', 'printed'], ['ready_to_ship', 'ready_to_print'], ['ready_to_ship', 'invoice_pending'], ['pending', null], ['cancelled', null], [null, null]] as [$status, $substatus]) {
+            self::assertFalse(MercadoLivreShipmentSummary::hasLeft($status, $substatus), (string) $status . '/' . $substatus);
+        }
+    }
+
     public function testLeftTodayIsAParcelPackedTodayThatAlreadyLeft(): void
     {
         $today = '2026-12-29';
-        // CON-1814: the Flex parcels the driver collected today keep their label on "Embalados".
+        // CON-1814: the Flex parcels the driver collected today keep their label (reprint), off "Embalados".
         self::assertTrue(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped', 'packed_at' => '2026-12-29 11:37:19'], $today));
         self::assertTrue(MercadoLivreShipmentSummary::leftToday(['status' => 'delivered', 'packed_at' => '2026-12-29 08:00:00'], $today));
         self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped', 'packed_at' => '2026-12-28 11:35:28'], $today));
