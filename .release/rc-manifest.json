@@ -1,23 +1,24 @@
 {
-  "version": "1.0.133",
+  "version": "1.0.134",
   "rc": 1,
-  "branch": "rc/1.0.133-rc.1",
-  "baseMaster": "dbde736e85d704dc0d3bc26f21c322e4d39bed05",
+  "branch": "rc/1.0.134-rc.1",
+  "baseMaster": "5495509bf05968e1e6129d10668165fb815088b9",
   "tasks": [
-    655
+    660
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#655"
+    "ControleOnline/api-platform-integration#660"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "dbde736e85d704dc0d3bc26f21c322e4d39bed05"
+    "ControleOnline/api-platform-integration": "5495509bf05968e1e6129d10668165fb815088b9"
   },
   "sources": {
-    "task-655": [
-      "338f743 (PR #656)"
+    "task-660": [
+      "b41258a"
     ]
   },
-  "validation": "master 1.0.130 + (1.0.131 reservado pela RC de #648) + cherry-pick -x das duas migrations pt-BR de ui-default#99 (Version20261229030000, Version20261229060000): upsert parametrizado de linhas de tradução, sem mudança de schema."
+  "validation": "master + cherry-pick -x do merge da task 660 (Embalados mantém envio embalado antes e ainda não coletado). CI verde no PR #661. Urgência do dono: tablet de separação às cegas.",
+  "force_deploy": true
 }

@@ -186,4 +186,14 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertArrayNotHasKey('released_at', MercadoLivreShipmentSummary::fromRemote('1', $printed, []));
         self::assertArrayNotHasKey('released_at', MercadoLivreShipmentSummary::fromRemote('1', null, $waiting));
     }
+
+    public function testPackedListKeepsEarlierDayShipmentsStillWaitingToLeave(): void
+    {
+        $today = '2026-12-29';
+        self::assertTrue(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-29 14:26:34', 'ready_to_ship', $today));
+        self::assertTrue(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'ready_to_ship', $today));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'shipped', $today));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'cancelled', $today));
+        self::assertFalse(MercadoLivreShipmentSummary::onPackedList(false, null, 'ready_to_ship', $today));
+    }
 }
