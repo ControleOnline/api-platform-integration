@@ -1,0 +1,5 @@
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L,QSA]
+# Keep the Authorization/signature headers reachable by PHP on CGI/FastCGI hosting
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

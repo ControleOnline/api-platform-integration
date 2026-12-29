@@ -1,24 +1,25 @@
 {
-  "version": "1.0.129",
+  "version": "1.0.123",
   "rc": 1,
-  "branch": "rc/1.0.129-rc.1",
-  "baseMaster": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a",
+  "branch": "rc/1.0.123-rc.1",
+  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
   "tasks": [
-    637
+    586
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#637"
+    "ControleOnline/api-platform-integration#586"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "eeaeacd636532934d1a9bd96fed0d9aaebc4609a"
+    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
   },
   "sources": {
-    "task-637": [
-      "d92084b (PR #638)"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master + cherry-pick -x do PR #638 (etiqueta liberada e já marcada printed pelo ML volta a imprimir sozinha). CI verde no PR.",
+  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
   "force_deploy": true
 }

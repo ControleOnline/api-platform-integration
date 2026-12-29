@@ -15,6 +15,8 @@ services:
             - '../../src/{DependencyInjection,Entity,Resource,Migrations,Library,Message,EventSubscriber,Tests,Kernel.php}'
             # Exceptions carry scalar constructor arguments and are never injected.
             - '../../src/**/*Exception.php'
+            # Built by MercadoLivreService::shipments() with a Closure argument; not a service (#147, app-community#2182).
+            - '../../src/Service/MercadoLivre/MercadoLivreOrderShipmentStore.php'
     ControleOnline\Repository\:
         resource: '../../src/Repository'
         tags: ['doctrine.repository_service']
@@ -42,6 +44,9 @@ services:
     # Mercado Livre notifications live in the integration table (api-platform-integration#436)
     ControleOnline\Service\MercadoLivre\MercadoLivreNotificationStore:
         alias: ControleOnline\Service\MercadoLivre\MercadoLivreNotificationStoreDbal
+    # Webhook worker (api-platform-integration#455): Firestore queue -> handlers -> consolidation in the central database
+    ControleOnline\Service\WebhookWorker\ConsolidationStore:
+        alias: ControleOnline\Service\WebhookWorker\DbalConsolidationStore
     ControleOnline\Service\McpMercadoLivreProviderInterface:
         alias: ControleOnline\Service\Mcp\MercadoLivreMcpProvider
     # Amazon SP-API tools, tenant-scoped (app-community#1209)
