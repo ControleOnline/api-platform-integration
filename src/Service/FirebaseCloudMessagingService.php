@@ -18,6 +18,8 @@ class FirebaseCloudMessagingService
         private string $projectId,
         private string $serviceAccountSource,
         private string $projectDir,
+        // Key rotated by the api-community firebase-messaging-key workflow (base64 or raw JSON).
+        private string $messagingServiceAccount = '',
     ) {}
 
     public function sendNotificationToToken(
@@ -163,6 +165,13 @@ class FirebaseCloudMessagingService
             return $this->serviceAccount;
         }
 
+        // The rotation workflow only updates FIREBASE_MESSAGING_SERVICE_ACCOUNT and deletes old keys,
+        // so it wins over the (possibly stale) file; invalid values fall back to the file.
+        $fromEnv = $this->decodeMessagingServiceAccount($this->messagingServiceAccount);
+        if ($fromEnv !== null) {
+            return $this->serviceAccount = $fromEnv;
+        }
+
         $source = trim($this->serviceAccountSource);
         if ($source === '') {
             throw new \RuntimeException('FIREBASE_SERVICE_ACCOUNT is not configured.');
@@ -177,6 +186,26 @@ class FirebaseCloudMessagingService
         $this->serviceAccount = $decoded;
 
         return $this->serviceAccount;
+    }
+
+    private function decodeMessagingServiceAccount(string $value): ?array
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+
+        $json = $value[0] === '{' ? $value : base64_decode($value, true);
+        $decoded = is_string($json) ? json_decode($json, true) : null;
+        if (
+            !is_array($decoded)
+            || trim((string) ($decoded['client_email'] ?? '')) === ''
+            || trim((string) ($decoded['private_key'] ?? '')) === ''
+        ) {
+            return null;
+        }
+
+        return $decoded;
     }
 
     private function readServiceAccountJson(string $source): string
