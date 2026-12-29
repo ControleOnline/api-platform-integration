@@ -100,6 +100,29 @@ class MercadoLivreLabelCacheServiceTest extends TestCase
         self::assertSame([], $service->cachedShipments($provider));
     }
 
+    public function testParcelPackedTodayKeepsItsLabelAfterLeaving(): void
+    {
+        $file = $this->createMock(File::class);
+        $file->method('getId')->willReturn(77);
+        $file->method('getContent')->willReturn('%PDF-flex');
+        $client = $this->createMock(MercadoLivreClient::class);
+        $client->expects(self::once())->method('getShipmentLabels')->willReturn(['content' => '%PDF-flex', 'content_type' => 'application/pdf']);
+        $files = $this->createMock(FileService::class);
+        $files->method('addFile')->willReturn($file);
+        $files->expects(self::never())->method('removeFile');
+
+        $provider = $this->provider();
+        $service = $this->service($client, $files, [], $file);
+        $service->onShipmentChanged($provider, $this->order(), $this->shipment());
+
+        // The driver collected the Flex parcel packed today (CON-1814): the label stays and still matches.
+        $left = $this->shipment('shipped') + ['packed_at' => date('Y-m-d') . ' 11:37:19'];
+        $service->onShipmentChanged($provider, $this->order(), $left);
+        self::assertSame(['S1' => true], $service->cachedShipments($provider));
+        $entry = ['order' => $this->order(), 'orders' => [$this->order()], 'shipment' => $left];
+        self::assertSame('%PDF-flex', $service->document($provider, $entry, 'pdf', false)['content']);
+    }
+
     public function testCacheTurnedOffDownloadsNothing(): void
     {
         $client = $this->createMock(MercadoLivreClient::class);

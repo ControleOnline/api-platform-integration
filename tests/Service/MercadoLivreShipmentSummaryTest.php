@@ -195,4 +195,16 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertFalse(MercadoLivreShipmentSummary::onPackedList(true, '2026-12-28 23:23:47', 'cancelled', $today));
         self::assertFalse(MercadoLivreShipmentSummary::onPackedList(false, null, 'ready_to_ship', $today));
     }
+
+    public function testLeftTodayIsAParcelPackedTodayThatAlreadyLeft(): void
+    {
+        $today = '2026-12-29';
+        // CON-1814: the Flex parcels the driver collected today keep their label on "Embalados".
+        self::assertTrue(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped', 'packed_at' => '2026-12-29 11:37:19'], $today));
+        self::assertTrue(MercadoLivreShipmentSummary::leftToday(['status' => 'delivered', 'packed_at' => '2026-12-29 08:00:00'], $today));
+        self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped', 'packed_at' => '2026-12-28 11:35:28'], $today));
+        self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'cancelled', 'packed_at' => '2026-12-29 11:37:19'], $today));
+        self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'ready_to_ship', 'packed_at' => '2026-12-29 11:37:19'], $today));
+        self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped'], $today));
+    }
 }
