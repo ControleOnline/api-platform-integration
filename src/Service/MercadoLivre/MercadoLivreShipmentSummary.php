@@ -300,4 +300,14 @@ final class MercadoLivreShipmentSummary
 
         return !in_array((string) $status, ['shipped', 'delivered', 'cancelled', 'not_delivered'], true);
     }
+
+    /**
+     * Packed today and already gone (a Flex parcel collected by the driver): still on "Embalados", and its
+     * label can be printed again the same day (CON-1814). Cancelled is never in.
+     */
+    public static function leftToday(array $shipment, string $today): bool
+    {
+        return in_array((string) ($shipment['status'] ?? ''), ['shipped', 'delivered', 'not_delivered'], true)
+            && str_starts_with((string) ($shipment['packed_at'] ?? ''), $today);
+    }
 }
