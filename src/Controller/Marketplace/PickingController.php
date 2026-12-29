@@ -2,9 +2,12 @@
 
 namespace ControleOnline\Controller\Marketplace;
 
+use ControleOnline\Entity\Order;
 use ControleOnline\Entity\People;
 use ControleOnline\Service\PeopleService;
 use ControleOnline\Service\Picking\MarketplacePickingService;
+use ControleOnline\Service\Picking\PickingRecheckRules;
+use ControleOnline\Service\Picking\PickingRecheckService;
 use ControleOnline\Service\RequestPayloadService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -28,6 +31,7 @@ class PickingController extends AbstractController
         private readonly PeopleService $peopleService,
         private readonly RequestPayloadService $requestPayloadService,
         private readonly MarketplacePickingService $pickingService,
+        private readonly PickingRecheckService $recheckService,
     ) {}
 
     #[Route('/marketplace/picking', name: 'marketplace_picking_board', methods: ['GET'])]
@@ -101,6 +105,50 @@ class PickingController extends AbstractController
         return $group === null
             ? new JsonResponse(['error' => 'group_not_found'], Response::HTTP_NOT_FOUND)
             : new JsonResponse(['group' => $group]);
+    }
+
+    /**
+     * "Reconferir": sends an order ({order_id}: its whole shipment, packed or not) or one product of the
+     * "Separados" list ({key}) back to "A separar". Sending it again changes nothing.
+     */
+    #[Route('/marketplace/picking/recheck', name: 'marketplace_picking_recheck', methods: ['POST'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function recheck(Request $request): JsonResponse
+    {
+        $payload = $this->parseJsonBody($request);
+        $provider = $this->resolveProvider($request, $payload);
+        if (!$provider instanceof People) {
+            return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
+        }
+
+        $device = trim((string) ($payload['device'] ?? $request->headers->get('DEVICE', '')));
+        if (!$this->recheckService->isAllowed($provider, $device)) {
+            return new JsonResponse(['error' => PickingRecheckRules::NOT_ALLOWED], Response::HTTP_FORBIDDEN);
+        }
+
+        $orderId = $this->requestPayloadService->normalizeOptionalNumericId($payload['order_id'] ?? null);
+        $key = trim((string) ($payload['key'] ?? ''));
+        if ($orderId) {
+            $order = $this->entityManager->getRepository(Order::class)->find($orderId);
+            if (!$order instanceof Order || $order->getProvider()?->getId() !== $provider->getId() || $order->getApp() !== Order::APP_MERCADO_LIVRE) {
+                return new JsonResponse(['error' => 'order_not_found'], Response::HTTP_NOT_FOUND);
+            }
+            $result = $this->recheckService->recheckOrder($provider, $order, $this->getAuthenticatedPeople(), $device);
+        } elseif ($key !== '') {
+            $result = $this->recheckService->recheckGroup($provider, $key, $this->getAuthenticatedPeople(), $device, $this->displayId($request, $payload));
+            if ($result === null) {
+                return new JsonResponse(['error' => 'group_not_found'], Response::HTTP_NOT_FOUND);
+            }
+        } else {
+            return new JsonResponse(['error' => 'order_id_or_key_required'], Response::HTTP_BAD_REQUEST);
+        }
+
+        if ($result['blocked'] !== null) {
+            return new JsonResponse(['error' => $result['blocked'], 'order_ids' => $result['order_ids']], Response::HTTP_CONFLICT);
+        }
+        unset($result['blocked']);
+
+        return new JsonResponse($result);
     }
 
     /** Display whose matrix filters the list (api-platform-queue#24); null = company rule. */
