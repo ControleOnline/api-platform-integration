@@ -1,8 +1,8 @@
 # Webhooks: receptor mínimo → Firebase → worker (arquitetura do Kim, 28/12)
 
-Issue-mãe: api-platform-integration#455. Substitui, no desenho, o receptor-dentro-da-API de #486/#487–#494
-(`WEBHOOK_RECEIVER_MODE`, `webhook:inbox:replay`, projeto Firestore por integração, `expireAt` no Firestore):
-o código antigo continua no repositório, desligado por padrão, até a virada; depois sai.
+Issue-mãe: api-platform-integration#455. **Receptor único** (decisão do Manager, CON-1755): o receptor-dentro-da-API
+de #486/#487–#494 (`WEBHOOK_RECEIVER_MODE`, `webhook:inbox:replay`, `Service/WebhookInbox`, `WebhookReceiverSubscriber`)
+foi removido do código; só existe `webhook-receiver/`.
 
 ```
 provedor ─POST─> webhook.controleonline.com            (Locaweb, PHP puro: webhook-receiver/)
@@ -12,8 +12,11 @@ provedor ─POST─> webhook.controleonline.com            (Locaweb, PHP puro: w
 worker (sem endereço público)                          (webhooks:consume, a cada minuto)
    lê a fila (1 query em todos os provedores) ─> handler atual (mesmo código, em processo)
       ├─ 2xx  ─> grava webhook_consolidation (banco central) ─> APAGA do Firestore   (fila sempre zerada)
-      └─ falha ─> tentativa+1 no evento, com espera 1,4,9… min; na 10ª vira `dead`
+      ├─ API fora (sem resposta, 429, 502/503/504) ─> para a rodada; NÃO conta tentativa (fica na fila)
+      ├─ 500 ─> só conta tentativa se a mesma rodada provou a API saudável (outro evento 2xx/4xx)
+      └─ recusa do handler (4xx) ─> tentativa+1, espera 1,4,9… min; na 10ª vira `dead`
                   no banco central (com o corpo) e sai do Firestore também
+   webhooks:replay-dead [--provider=] [--since=] ─> reprocessa os `dead` a partir do banco central
 
 admin: rotina de manutenção `webhook_consolidation_cleanup` (diária, 03:23)
    apaga a consolidação: processados > 7 dias, mortos > 90 dias
@@ -28,24 +31,42 @@ tempo real (WhatsApp oficial, impressão…): webhook → Firestore → o front 
 |---|---|
 | (a) Receptor | `webhook-receiver/` — `public/index.php`, `src/Receiver.php`, `Firestore.php` (REST + service account, sem Composer), `Spool.php`. Ligado só com `WEBHOOK_RECEIVER_ENABLED=1`. |
 | (b) Consumo | `bin/console webhooks:consume [--provider=] [--limit=] [--dry-run]` → `Service/WebhookWorker/*`. Só roda com `WEBHOOKS_CONSUME_ENABLED=1`. |
+| (b') Reprocessar mortos | `bin/console webhooks:replay-dead [--provider=] [--since="2026-12-29 08:00"] [--limit=] [--dry-run]` → `DeadLetterReplayer`. Mesma flag e mesma trava do consumo. |
 | (c) Limpeza | `WebhookConsolidationCleanupRoutine` (`MaintenanceRoutineInterface`) + migration que a agenda em `maintenance-routines`. |
 | (d) Worker no Google | este documento. |
 
 ### Receptor
-- Provedores/rotas: ifood, food99 (`/webhook/99food`), uber, whatsapp, github, asaas, clicksign, mercadolivre (mesmas rotas de hoje na API; só o host muda). Qualquer outra rota: 404 sem gravar.
-- Assinatura **onde o segredo é global** (`WEBHOOK_SECRET_GITHUB|WHATSAPP|IFOOD|UBER|CLICKSIGN`): HMAC-SHA256 do corpo; inválida → 401 e **não grava**. Onde o segredo é por tenant (token do Asaas, chaves de iFood/Uber no banco do tenant) e no Mercado Livre/99Food o receptor não tem como validar: grava `signature=unchecked` e o handler real valida no worker (evento inválido falha, vira `dead`, nunca é processado).
+- Provedores/rotas: ifood, food99 (`/webhook/99food`), uber, whatsapp, whatsapp_cloud, github, asaas, clicksign, mercadolivre (mesmas rotas de hoje na API; só o host muda). Qualquer outra rota: 404 sem gravar.
+- Assinatura **onde o segredo é global** (`WEBHOOK_SECRET_GITHUB|WHATSAPP|IFOOD|UBER|CLICKSIGN`; o de WhatsApp vale só para `/webhook/whatsapp-cloud`): HMAC-SHA256 do corpo; inválida → 401 e **não grava**. Onde o segredo é por tenant (token do Asaas, chaves de iFood/Uber no banco do tenant) e no Mercado Livre/99Food o receptor não tem como validar: grava `signature=unchecked` e o handler real valida no worker (evento inválido falha, vira `dead`, nunca é processado).
 - Mesmo corpo reenviado = mesmo documento (id = sha256 de provedor+método+rota+query+corpo).
 - Se o Firestore não gravar: com `WEBHOOK_SPOOL_DIR` grava em arquivo (2xx); sem ele, 503 + `Retry-After` (o provedor reenvia).
-- Handshake da Meta (`GET /webhook/whatsapp-cloud?hub.mode=subscribe…`) responde com `WHATSAPP_VERIFY_TOKEN`.
+- Handshake da Meta (`GET /webhook/whatsapp` ou `/webhook/whatsapp-cloud` `?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…`) devolve o `hub.challenge` quando o token confere com `WHATSAPP_CLOUD_VERIFY_TOKEN` (o mesmo valor da API hoje; `WHATSAPP_VERIFY_TOKEN` também aceito), 403 se não confere, 404 sem token configurado.
+
+Rotas (iguais à tabela da virada nos consoles, CON-1757; só o host muda):
+
+| Provedor | Rota | Resposta | Assinatura no receptor |
+|---|---|---|---|
+| iFood | `POST /webhook/ifood` | 202 | `X-IFood-Signature` (hex) com `WEBHOOK_SECRET_IFOOD` |
+| 99Food | `POST /webhook/99food` | 200 | no handler (worker) |
+| Mercado Livre | `POST /oauth/mercadolivre/notifications` e `/{appDomain}/oauth/mercadolivre/notifications` | 200 | no handler |
+| Uber | `POST /webhook/uber` | 200 | `X-Uber-Signature` (hex) com `WEBHOOK_SECRET_UBER` |
+| WhatsApp (gateway autenticado) | `POST /webhook/whatsapp` → provedor `whatsapp` (+ `GET` handshake) | 200 | no handler (rota autenticada, sem assinatura da Meta) |
+| WhatsApp Cloud / Meta | `POST /webhook/whatsapp-cloud` → provedor `whatsapp_cloud` (+ `GET` handshake) | 200 | `X-Hub-Signature-256` (`sha256=`) com `WEBHOOK_SECRET_WHATSAPP` (app secret da Meta) |
+| GitHub | `POST /webhook/github`, `/github/webhook`, `/oauth/github/notifications` | 200 | `X-Hub-Signature-256` (`sha256=`) com `WEBHOOK_SECRET_GITHUB` |
+| Asaas | `POST /webhook/asaas/return/{id}` | 202 | `asaas-access-token` validado no handler |
+| Clicksign | `POST /webhook/clicksign` | 200 | `Content-Hmac` (`sha256=`) com `WEBHOOK_SECRET_CLICKSIGN` |
 
 ### Worker (`webhooks:consume`)
+- **Queda da API não mata evento** (recusa do QA na #486): sem resposta/429/502/503/504 interrompe a rodada sem contar tentativa; 500 só conta quando outro evento da mesma rodada respondeu (API saudável). API fora por qualquer tempo → eventos continuam na fila com `attempts` intacto e são processados quando ela volta (teste `testApiDownForMoreRoundsThanTheLimitKeepsEventsQueued`).
 - Idempotente: grava a consolidação **antes** de apagar do Firestore, com UNIQUE(provedor, id do evento). Queda entre os dois passos só repete o `delete`; o evento nunca é processado duas vezes.
 - Processa com o handler de hoje, em processo (`KernelWebhookDispatcher`: remonta a requisição com corpo e cabeçalhos originais, assinatura inclusa, no host de `WEBHOOK_REPLAY_TARGET`). Quem captura (Mercado Livre, GitHub) grava a linha `integration` do tenant como `WebhookCaptureService::capture` faz hoje, e o Messenger chama `integrate`. `WEBHOOK_CONSUME_MODE=http` faz o mesmo por HTTP para a API.
 - Entre eventos volta ao banco central (`switchBackToOriginalDatabase`) e limpa o EntityManager.
 - Trava de arquivo (um por vez no host); em mais de um host, a idempotência cobre.
-- Variáveis: `WEBHOOKS_CONSUME_ENABLED`, `WEBHOOK_FIRESTORE_PROJECT`, `WEBHOOK_FIRESTORE_CREDENTIALS`, `WEBHOOK_FIRESTORE_DATABASE` (opcional), `WEBHOOK_REPLAY_TARGET`, `WEBHOOK_CONSOLIDATION_DAYS` (7), `WEBHOOK_CONSOLIDATION_DEAD_DAYS` (90). Não definir `WEBHOOK_RECEIVER_MODE` no worker (o comando recusa).
+- Variáveis: `WEBHOOKS_CONSUME_ENABLED`, `WEBHOOK_FIRESTORE_PROJECT`, `WEBHOOK_FIRESTORE_CREDENTIALS`, `WEBHOOK_FIRESTORE_DATABASE` (opcional), `WEBHOOK_REPLAY_TARGET`, `WEBHOOK_CONSOLIDATION_DAYS` (7), `WEBHOOK_CONSOLIDATION_DEAD_DAYS` (90).
 - A tabela `webhook_consolidation` (banco central) é criada no primeiro uso.
-- **Não testado contra Firestore real nem contra os handlers reais**: os testes cobrem a lógica com filas/stores em memória e SQLite. Primeira rodada em dev: `--dry-run`, depois `--provider=github --limit=5`.
+- `webhooks:replay-dead`: lê `status='dead'` (filtro `--provider` e `--since` pela hora de recebimento, UTC), envia ao handler atual; 2xx → `done` (payload apagado); API fora → para sem tocar; outra falha → continua `dead` com tentativa+1 e o novo erro. Sai com código 1 se a API estava fora.
+- Testes: `tests/WebhookReceiver/ReceiverTest.php` (rotas da CON-1757, HMAC por provedor, handshake Meta), `tests/WebhookReceiver/ProvidersEndToEndTest.php` (receptor → fila → `webhooks:consume` → handler por provedor, com assinatura conferida byte a byte no handler), `tests/Service/WebhookWorker/WebhookConsumerTest.php`, `DeadLetterReplayerTest.php`, `DbalConsolidationStoreTest.php` (SQLite).
+- **Ainda não exercitado contra Firestore real nem contra os handlers reais**: os testes usam filas/stores em memória, SQLite e um kernel falso que reproduz o contrato de cada handler. Primeira rodada em dev: `--dry-run`, depois `--provider=github --limit=5`.
 
 ## Passos para pôr no ar (credenciais e recursos — nada disto foi criado)
 
@@ -56,7 +77,7 @@ tempo real (WhatsApp oficial, impressão…): webhook → Firestore → o front 
 3. **Locaweb** (site webhook.controleonline.com): docroot = `webhook-receiver/public`; PHP ≥ 8.1 com curl e openssl; colocar a chave do `webhook-writer` e um `config.php` (ver `src/bootstrap.php`) **fora** do docroot, modo 0600; `WEBHOOK_SPOOL_DIR` fora do docroot; cron de 1 min `php bin/drain-spool.php`; por último `WEBHOOK_RECEIVER_ENABLED=1`. Teste: `curl -i -X POST https://webhook.controleonline.com/webhook/uber -d '{}'` → 200 + `id`, e o documento aparece em `webhooks/uber/events`.
 4. **Worker**: variáveis acima + `WEBHOOKS_CONSUME_ENABLED=1`; agendar `bin/console webhooks:consume` a cada minuto (cron do host ou Cloud Scheduler).
 5. **Em paralelo** (sem perder evento): provedor com URL antiga e nova; `--dry-run` compara a fila; conferir `webhook_consolidation`.
-6. **Virada** (CTO): DNS do `webhook.` para a Locaweb, URLs nos consoles (tabela da #455), `WEBHOOK_SECRET_*`; remover o caminho antigo (`WEBHOOK_RECEIVER_MODE`, `webhook:inbox:replay`, `WebhookInbox*`).
+6. **Virada** (CTO): DNS do `webhook.` para a Locaweb, URLs nos consoles (tabela da #455), `WEBHOOK_SECRET_*`.
 
 ## Worker no Google: desenho e custo
 

@@ -15,8 +15,8 @@ require_once __DIR__ . '/Spool.php';
  *   FIRESTORE_PROJECT        controleonline-integrations
  *   FIRESTORE_CREDENTIALS    path to the service account JSON (outside docroot) or the JSON text
  *   FIRESTORE_DATABASE       optional, "(default)"
- *   WEBHOOK_SECRET_<SLUG>    optional global HMAC secret: GITHUB, WHATSAPP, IFOOD, UBER, CLICKSIGN
- *   WHATSAPP_VERIFY_TOKEN    Meta handshake token
+ *   WEBHOOK_SECRET_<SLUG>    optional global HMAC secret: GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
+ *   WHATSAPP_CLOUD_VERIFY_TOKEN  Meta handshake token, same value as the API (WHATSAPP_VERIFY_TOKEN also accepted)
  *   WEBHOOK_SPOOL_DIR        optional, local fallback directory outside the docroot
  *   WEBHOOK_RECEIVER_ENABLED 1 to receive (flag; anything else answers 503 and nothing is stored)
  */

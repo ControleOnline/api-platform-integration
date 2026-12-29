@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\WebhookWorker;
 
-use ControleOnline\Service\WebhookInbox\WebhookEvent;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
 
@@ -29,7 +28,7 @@ final class HttpWebhookDispatcher implements WebhookDispatcher
         try {
             $response = $this->http->request((string) ($event['method'] ?? 'POST'), rtrim($this->target, '/') . '/' . ltrim((string) ($event['path'] ?? ''), '/') . ($query !== '' ? '?' . $query : ''), [
                 'headers' => $headers,
-                'body' => WebhookEvent::bodyOf($event),
+                'body' => StoredRequest::body($event),
                 'http_errors' => false,
                 'allow_redirects' => false,
             ]);

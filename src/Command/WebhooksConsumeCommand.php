@@ -5,11 +5,8 @@ declare(strict_types=1);
 namespace ControleOnline\Command;
 
 use ControleOnline\Service\DatabaseSwitchService;
-use ControleOnline\Service\WebhookInbox\WebhookInboxConfig;
 use ControleOnline\Service\WebhookWorker\ConsolidationStore;
 use ControleOnline\Service\WebhookWorker\FirestoreWebhookQueue;
-use ControleOnline\Service\WebhookWorker\HttpWebhookDispatcher;
-use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WebhookConsumer;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -24,54 +21,40 @@ use Symfony\Component\Lock\Store\FlockStore;
 /**
  * Worker of the webhooks (api-platform-integration#455): reads the Firestore queue written by
  * webhook.controleonline.com, runs the current handlers, consolidates in the central database and
- * empties the queue. Schedule it every minute (Cloud Scheduler / cron of the worker host).
+ * empties the queue. Schedule it every minute (cron of the worker host).
  *
  *   webhooks:consume                         all providers, 100 events
  *   webhooks:consume --provider=ifood --limit=300
  *   webhooks:consume --dry-run               count what is queued, touch nothing
  *
- * FLAG: does nothing unless WEBHOOKS_CONSUME_ENABLED=1 (the old capture path keeps working meanwhile).
- * Env: WEBHOOK_FIRESTORE_PROJECT, WEBHOOK_FIRESTORE_CREDENTIALS, WEBHOOK_REPLAY_TARGET (API base URL, sets
- * the host the handlers see), WEBHOOK_CONSUME_MODE=kernel|http (default kernel: in-process).
+ * Env: see AbstractWebhookWorkerCommand + WEBHOOK_FIRESTORE_PROJECT, WEBHOOK_FIRESTORE_CREDENTIALS.
  */
 #[AsCommand(name: 'webhooks:consume', description: 'Processa os webhooks gravados no Firebase pelo receptor e esvazia a fila.')]
-class WebhooksConsumeCommand extends Command
+class WebhooksConsumeCommand extends AbstractWebhookWorkerCommand
 {
     public function __construct(
         private readonly FirestoreWebhookQueue $queue,
-        private readonly ConsolidationStore $consolidation,
-        private readonly HttpKernelInterface $kernel,
-        private readonly EntityManagerInterface $entityManager,
-        private readonly ?DatabaseSwitchService $databaseSwitchService = null,
+        ConsolidationStore $consolidation,
+        HttpKernelInterface $kernel,
+        EntityManagerInterface $entityManager,
+        ?DatabaseSwitchService $databaseSwitchService = null,
     ) {
-        parent::__construct();
+        parent::__construct($consolidation, $kernel, $entityManager, $databaseSwitchService);
     }
 
     protected function configure(): void
     {
         $this
-            ->addOption('provider', null, InputOption::VALUE_REQUIRED, 'Um provedor (ifood, food99, uber, whatsapp, github, asaas, clicksign, mercadolivre)')
+            ->addOption('provider', null, InputOption::VALUE_REQUIRED, 'Um provedor (ifood, food99, uber, whatsapp, whatsapp_cloud, github, asaas, clicksign, mercadolivre)')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Eventos por rodada', '100')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'So conta a fila');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        if (!in_array(strtolower(WebhookInboxConfig::env('WEBHOOKS_CONSUME_ENABLED')), ['1', 'true', 'yes', 'on'], true)) {
-            $output->writeln('webhooks:consume desligado (WEBHOOKS_CONSUME_ENABLED != 1).');
-
-            return Command::SUCCESS;
-        }
-        if (WebhookInboxConfig::receiverEnabled()) {
-            $output->writeln('<error>WEBHOOK_RECEIVER_MODE=1 neste host: o worker nao pode ser o receptor.</error>');
-
-            return Command::FAILURE;
-        }
-        $target = WebhookInboxConfig::env('WEBHOOK_REPLAY_TARGET');
-        if ($target === '') {
-            $output->writeln('<error>WEBHOOK_REPLAY_TARGET e obrigatorio (ex.: https://api.controleonline.com).</error>');
-
-            return Command::FAILURE;
+        $target = $this->target($output);
+        if (is_int($target)) {
+            return $target;
         }
 
         $lock = (new LockFactory(new FlockStore()))->createLock('webhooks-consume', 600);
@@ -82,17 +65,13 @@ class WebhooksConsumeCommand extends Command
         }
 
         try {
-            $dispatcher = strtolower(WebhookInboxConfig::env('WEBHOOK_CONSUME_MODE')) === 'http'
-                ? new HttpWebhookDispatcher($target)
-                : new KernelWebhookDispatcher($this->kernel, $target);
-            $consumer = new WebhookConsumer($this->queue, $dispatcher, $this->consolidation, function (): void {
-                // A handler may have switched to a tenant database: come back to the central one before consolidating.
-                $this->databaseSwitchService?->switchBackToOriginalDatabase();
-                $this->entityManager->clear();
-            });
+            $consumer = new WebhookConsumer($this->queue, $this->dispatcher($target), $this->consolidation, $this->afterEvent());
             $only = $input->getOption('provider');
             $r = $consumer->run(max(1, (int) $input->getOption('limit')), is_string($only) && $only !== '' ? $only : null, (bool) $input->getOption('dry-run'));
-            $output->writeln(sprintf('lidos=%d processados=%d falhas=%d mortos=%d adiados=%d (dry=%d)', $r['read'], $r['done'], $r['failed'], $r['dead'], $r['skipped'], $r['dry']));
+            $output->writeln(sprintf(
+                'lidos=%d processados=%d falhas=%d mortos=%d adiados=%d api_indisponivel=%d (dry=%d)',
+                $r['read'], $r['done'], $r['failed'], $r['dead'], $r['skipped'], $r['deferred'], $r['dry'],
+            ));
 
             return Command::SUCCESS;
         } catch (\Throwable $exception) {

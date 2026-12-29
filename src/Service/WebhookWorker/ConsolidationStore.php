@@ -19,6 +19,15 @@ interface ConsolidationStore
     /** Idempotent: a second call for the same provider+id is a no-op. $payload only for dead events. */
     public function record(string $provider, string $id, string $status, int $httpStatus, int $attempts, \DateTimeImmutable $receivedAt, ?string $error, ?string $payload, \DateTimeImmutable $now): void;
 
+    /**
+     * Dead rows to replay, oldest first.
+     * @return list<array{provider: string, id: string, attempts: int, receivedAt: ?string, payload: ?string}>
+     */
+    public function dead(?string $provider, ?\DateTimeImmutable $receivedSince, int $limit): array;
+
+    /** Outcome of replaying a dead row: DONE clears the payload; DEAD keeps it with the new status/error. */
+    public function resolveDead(string $provider, string $id, string $status, int $httpStatus, int $attempts, ?string $error, \DateTimeImmutable $now): void;
+
     /** Deletes done rows older than $doneBefore and dead rows older than $deadBefore. Returns rows deleted. */
     public function purge(\DateTimeImmutable $doneBefore, \DateTimeImmutable $deadBefore, int $limit): int;
 }
