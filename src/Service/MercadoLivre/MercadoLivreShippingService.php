@@ -63,6 +63,8 @@ class MercadoLivreShippingService
         $groups = [];
         // Shipments packed today that already left (shipped): not pending any more, but part of "worked today".
         $workedFinal = [];
+        // Shipped and not delivered yet (or failed today): candidates of "Entregas de hoje" (CON-1814).
+        $finalGroups = [];
         $today = date('Y-m-d');
         foreach ($orders as $order) {
             if (!$order instanceof Order) {
@@ -75,6 +77,10 @@ class MercadoLivreShippingService
                 if (($shipment['status'] ?? '') !== 'cancelled' && str_starts_with((string) ($shipment['packed_at'] ?? ''), $today)) {
                     $workedFinal[$shipmentId]['orders'][] = $order;
                     $workedFinal[$shipmentId]['shipment'] = $shipment;
+                }
+                if (MercadoLivreDeliveryStatus::onList($shipment, $today)) {
+                    $finalGroups[$shipmentId]['orders'][] = $order;
+                    $finalGroups[$shipmentId]['shipment'] = $shipment;
                 }
                 continue;
             }
@@ -137,7 +143,15 @@ class MercadoLivreShippingService
             $this->queueMissingLabels($provider, $printable, $labelCached);
         }
 
+        $deliveries = [];
+        foreach ($groups as $group) {
+            if (MercadoLivreDeliveryStatus::onList($group['shipment'], $today)) {
+                $deliveries[] = ['orders' => $group['orders'], 'shipment' => $group['shipment']];
+            }
+        }
+
         return [
+            'deliveries' => array_merge($deliveries, array_values($finalGroups)),
             'label_cached' => $labelCached,
             'printable' => $printable,
             'waiting' => $waiting,
@@ -183,6 +197,13 @@ class MercadoLivreShippingService
             }
         }
 
+        $deliveries = [];
+        foreach ($collected['deliveries'] ?? [] as $entry) {
+            $deliveries[] = $this->deliveryRow($this->describe($entry['orders'], $entry['shipment']), $entry['shipment']);
+        }
+        // Parcels that already left first (collected, on the way), then by delivery day.
+        usort($deliveries, static fn (array $a, array $b): int => [(int) !$a['left'], (string) $a['delivery_day']] <=> [(int) !$b['left'], (string) $b['delivery_day']]);
+
         return [
             'total' => count($rows),
             'unprinted' => count(array_filter($rows, static fn (array $row): bool => !$row['printed'])),
@@ -194,6 +215,24 @@ class MercadoLivreShippingService
             'worked_today' => $worked,
             // Packed today and already left (Flex collected, shipped, delivered): not on "Embalados" any more.
             'left_today' => $left,
+            // Due today and not delivered yet, with the Mercado Livre status in Portuguese (CON-1814): delivered or
+            // cancelled is off; the `marketplace.shipment.updated` event refreshes it in real time.
+            'delivery_today' => $deliveries,
+        ];
+    }
+
+    /** Card of "Entregas de hoje": the worked row plus the shipment status and the delivery day. */
+    private function deliveryRow(array $row, array $shipment): array
+    {
+        $status = MercadoLivreDeliveryStatus::describe($shipment, (bool) $row['packed']);
+
+        return $this->workedRow($row, MercadoLivreShipmentSummary::hasLeft($shipment['status'] ?? null, $shipment['substatus'] ?? null)) + [
+            'receiver_name' => $row['receiver_name'],
+            'status' => (string) ($shipment['status'] ?? ''),
+            'substatus' => (string) ($shipment['substatus'] ?? ''),
+            'delivery_status' => $status['key'],
+            'delivery_label' => $status['label'],
+            'delivery_day' => MercadoLivreDeliveryStatus::deliveryDay($shipment),
         ];
     }
 

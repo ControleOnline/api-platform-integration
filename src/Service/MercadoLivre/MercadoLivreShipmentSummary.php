@@ -33,8 +33,13 @@ final class MercadoLivreShipmentSummary
             'mode' => (string) ($logistic['mode'] ?? $remote['mode'] ?? $current['mode'] ?? ''),
             'logistic_type' => $logisticType,
             'status' => (string) ($remote['status'] ?? $current['status'] ?? ''),
-            'substatus' => (string) ($remote['substatus'] ?? $current['substatus'] ?? ''),
+            // An answer without substatus clears it: the old one used to stick (`delivered` + `out_for_delivery`).
+            'substatus' => is_array($remote) && array_key_exists('substatus', $remote)
+                ? (string) ($remote['substatus'] ?? '')
+                : (string) ($current['substatus'] ?? ''),
             'handling_limit' => $handling['date'] ?? $current['handling_limit'] ?? null,
+            // Estimated delivery day, for "Entregas de hoje" of the picking display (CON-1814).
+            'delivery_date' => self::deliveryDate($remote) ?? ($current['delivery_date'] ?? null),
             'printed_at' => $current['printed_at'] ?? null,
             'printed_by' => $current['printed_by'] ?? null,
             'packed_at' => $current['packed_at'] ?? null,
@@ -75,6 +80,27 @@ final class MercadoLivreShipmentSummary
         $transition = ($current['status'] ?? '') !== '' && !self::isPrintable($current);
         if ((string) $summary['substatus'] === 'ready_to_print' || $transition) {
             return date('Y-m-d H:i:s');
+        }
+
+        return null;
+    }
+
+    /** Estimated delivery date of the shipment (shipments API v1 lead_time / shipping_option), null when absent. */
+    private static function deliveryDate(?array $remote): ?string
+    {
+        if ($remote === null) {
+            return null;
+        }
+        $candidates = [
+            $remote['lead_time']['estimated_delivery_time']['date'] ?? null,
+            $remote['shipping_option']['estimated_delivery_time']['date'] ?? null,
+            $remote['lead_time']['estimated_delivery_final']['date'] ?? null,
+            $remote['shipping_option']['estimated_delivery_final']['date'] ?? null,
+        ];
+        foreach ($candidates as $date) {
+            if (is_string($date) && trim($date) !== '') {
+                return trim($date);
+            }
         }
 
         return null;
