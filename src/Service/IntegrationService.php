@@ -12,6 +12,7 @@ use ControleOnline\Message\SendIntegrationMessage;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceProviderRegistry;
 use ControleOnline\Service\Doctrine\DoctrinePersistRetryHelper;
+use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface as Security;
@@ -44,6 +45,7 @@ class IntegrationService
         private MessageBusInterface $bus,
         private ?LoggerService $loggerService = null,
         private ?MarketplaceProviderRegistry $marketplaceProviderRegistry = null,
+        private ?RealtimeFirebasePublisher $realtimeFirebase = null,
     ) {
         $this->lock = $this->lockFactory->createLock('integration:start');
         $this->persistRetryHelper = new DoctrinePersistRetryHelper(
@@ -421,6 +423,7 @@ class IntegrationService
         }
 
         $this->persistAndDispatch($integration);
+        $this->realtimeFirebase?->publish($message, $queueNane, [$device]);
 
         return $integration;
     }
@@ -432,7 +435,10 @@ class IntegrationService
             fn (mixed $device): bool => !($device instanceof Device && $this->deferRealtime($message, $queueName, $device))
         ));
 
-        return (new IntegrationBatchDispatcher($this->getManager(), $this->bus))->queueDevices($message, $queueName, $devices, $this->statusService);
+        $integrations = (new IntegrationBatchDispatcher($this->getManager(), $this->bus))->queueDevices($message, $queueName, $devices, $this->statusService);
+        $this->realtimeFirebase?->publish($message, $queueName, $devices);
+
+        return $integrations;
     }
 
     /**

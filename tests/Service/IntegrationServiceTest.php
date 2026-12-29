@@ -2,6 +2,7 @@
 
 namespace ControleOnline\Integration\Tests\Service;
 
+use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
 use ControleOnline\Entity\Integration;
 use ControleOnline\Entity\Device;
 use ControleOnline\Entity\DeviceConfig;
@@ -641,10 +642,31 @@ class IntegrationServiceTest extends TestCase
         return [$this->buildService($entityManager, $statusService, $bus), $company, $persisted];
     }
 
+    public function testWebsocketIntegrationsAreAlsoHandedToTheRealtimeFirebasePublisher(): void
+    {
+        $connection = $this->createStub(Connection::class);
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('getConnection')->willReturn($connection);
+        $entityManager->method('isOpen')->willReturn(true);
+        $entityManager->method('persist')->willReturnCallback(fn (Integration $row) => $this->setEntityId($row, 1));
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $message) => new Envelope($message));
+        $device = $this->createStub(Device::class);
+        $publisher = $this->createMock(RealtimeFirebasePublisher::class);
+        $publisher->expects(self::exactly(2))->method('publish')->with('{"a":1}', 'Websocket', [$device]);
+
+        $service = $this->buildService($entityManager, $statusService, $bus, $publisher);
+        $service->addIntegration('{"a":1}', 'Websocket', $device);
+        $service->addDeviceIntegrations('{"a":1}', 'Websocket', [$device]);
+    }
+
     private function buildService(
         EntityManagerInterface $entityManager,
         StatusService $statusService,
-        ?MessageBusInterface $bus = null
+        ?MessageBusInterface $bus = null,
+        ?RealtimeFirebasePublisher $publisher = null
     ): IntegrationService {
         $lock = $this->createStub(SharedLockInterface::class);
         $lockFactory = $this->createMock(LockFactory::class);
@@ -660,7 +682,8 @@ class IntegrationServiceTest extends TestCase
             $statusService,
             $lockFactory,
             $this->createStub(ContainerInterface::class),
-            $bus ?? $this->createMock(MessageBusInterface::class)
+            $bus ?? $this->createMock(MessageBusInterface::class),
+            realtimeFirebase: $publisher
         );
     }
 
