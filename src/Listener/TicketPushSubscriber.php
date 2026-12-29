@@ -16,17 +16,16 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 
 /**
  * Request pushes (app-community#1598), relationship and support:
- * - new message: the customer (requester) hears of every public answer. The responsible person only hears of
- *   what is stuck with them (api-platform-integration#684): a customer message while no AI attends the request,
- *   an AI that gave up answering, or the AI handing the request over. AI answers, colleagues' messages and
- *   private notes do not reach them;
+ * - new message (api-platform-integration#684): the responsible person hears of everything someone else writes,
+ *   public or private; the customer (requester) hears of public answers only, never of a private note. While the
+ *   AI attends the request the AI is the responsible: nobody of the company is warned;
  * - responsible changed: the responsible person;
  * - new request (created, escalated by the AI from an /ai chat, or out of the triage menu): the responsible
  *   person, whoever answers that context and the company's owners/directors/managers/admins
  *   (api-platform-integration#267). The first message of that request does not repeat the warning;
- * - customer contacts (types ia/triage, the /ia tab): a new contact, a customer message while no AI attends it
- *   and an AI that gave up reach the responsible person, else whoever answers support and the company's admins.
- *   The internal /ai chat (announce channel mcp) never pushes.
+ * - customer contacts (types ia/triage, the /ia tab): a new contact and a customer message while no AI attends
+ *   it reach the responsible person, else whoever answers support and the company's admins. The internal /ai
+ *   chat (announce channel mcp) never pushes.
  */
 class TicketPushSubscriber implements EventSubscriberInterface
 {
@@ -75,9 +74,6 @@ class TicketPushSubscriber implements EventSubscriberInterface
                     $this->onNewTicket($entity, $this->me());
                 } elseif ($old instanceof Task && $old->getTaskFor()?->getId() !== $entity->getTaskFor()?->getId()) {
                     $this->onResponsible($entity, $this->me(), 'Chamado atribuído a você');
-                } elseif ($old instanceof Task && self::aiAttends($old) && !self::aiAttends($entity) && !self::isClosed($entity)) {
-                    // The AI left a request that already had a responsible person: it now waits for them.
-                    $this->onResponsible($entity, $this->me(), 'Chamado aguardando você');
                 }
             }
         } catch (\Throwable) {
@@ -126,52 +122,19 @@ class TicketPushSubscriber implements EventSubscriberInterface
         return trim((string) $task->getAiAgent()) !== '';
     }
 
-    private static function isClosed(Task $task): bool
-    {
-        return $task->getTaskStatus()?->getRealStatus() === 'closed';
-    }
-
-    /** Private note the AI leaves after its last failed attempt (McpChatService): the customer has no answer. */
-    private static function isAiFailure(TaskInteration $interaction): bool
-    {
-        return $interaction->getVisibility() === 'private' && $interaction->getStatus() === 'error';
-    }
-
-    /** The conversation is stuck with a person: the customer wrote and no AI answers, or the AI gave up. */
-    private function waitsForPerson(TaskInteration $interaction): bool
-    {
-        if (self::isAiFailure($interaction)) {
-            return true;
-        }
-        $task = $interaction->getTask();
-        $author = $interaction->getRegisteredBy();
-
-        return $author instanceof People && !self::aiAttends($task) && $this->ticketRules->isCustomerSide($task, $author);
-    }
-
-    /** A customer message in a contact no AI attends, or an AI that gave up: the company hears of it. */
+    /** A customer message in a contact no AI attends: the company hears of it (the attendants' own replies do not push). */
     private function onContactMessage(TaskInteration $interaction): void
     {
         $task = $interaction->getTask();
         $author = $interaction->getRegisteredBy();
-        if ($interaction->getType() !== 'comment' || !$this->waitsForPerson($interaction)) {
-            return;
-        }
-        if (self::isAiFailure($interaction)) {
-            $this->onAiFailure($task, $this->contactRecipients($task));
-
+        if ($interaction->getType() !== 'comment' || self::aiAttends($task) || !$author instanceof People
+            || !$this->ticketRules->isCustomerSide($task, $author)) {
             return;
         }
         $from = $author->getAlias() ?: $author->getName();
         $body = trim((string) $interaction->getBody());
         $body = $body !== '' ? mb_substr($body, 0, 140) : ($interaction->getFile() ? 'Anexo' : 'Nova mensagem');
         $this->dispatch($task, $this->contactRecipients($task), $author, trim($from . ' · ' . $this->label($task), ' ·'), $body, true);
-    }
-
-    /** @param array<People|null> $recipients */
-    private function onAiFailure(Task $task, array $recipients): void
-    {
-        $this->dispatch($task, $recipients, null, 'A IA não respondeu o cliente', $this->label($task));
     }
 
     private function onMessage(TaskInteration $interaction): void
@@ -187,18 +150,14 @@ class TicketPushSubscriber implements EventSubscriberInterface
         }
         $author = $interaction->getRegisteredBy();
         $recipients = [];
-        if ($this->waitsForPerson($interaction)) {
+        if (!self::aiAttends($task)) {
             $recipients = [$task->getTaskFor()];
             // No responsible yet (e.g. a WhatsApp message and no responder configured for the rule):
             // whoever may answer that context is warned, so the customer is never left unseen.
-            if (!$task->getTaskFor() && $task->getProvider()) {
+            if (!$task->getTaskFor() && $task->getProvider() && $author instanceof People
+                && $this->ticketRules->isCustomerSide($task, $author)) {
                 $recipients = $this->ticketRules->responders($task->getProvider(), (string) $task->getType());
             }
-        }
-        if (self::isAiFailure($interaction)) {
-            $this->onAiFailure($task, $recipients);
-
-            return;
         }
         if ($interaction->getVisibility() !== 'private') {
             $recipients[] = $this->requester($task);
