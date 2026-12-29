@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ControleOnline\Service\WebhookWorker;
 
 use ControleOnline\Service\MaintenanceRoutineInterface;
-use ControleOnline\Service\WebhookInbox\WebhookInboxConfig;
 
 /**
  * Admin maintenance cron (app:maintenance:run): deletes the webhook consolidation of the central
@@ -38,8 +37,8 @@ class WebhookConsolidationCleanupRoutine implements MaintenanceRoutineInterface
     public function run(): array
     {
         $now = new \DateTimeImmutable();
-        $done = max(1, (int) (WebhookInboxConfig::env('WEBHOOK_CONSOLIDATION_DAYS') ?: 7));
-        $dead = max(1, (int) (WebhookInboxConfig::env('WEBHOOK_CONSOLIDATION_DEAD_DAYS') ?: 90));
+        $done = max(1, (int) (WorkerEnv::get('WEBHOOK_CONSOLIDATION_DAYS') ?: 7));
+        $dead = max(1, (int) (WorkerEnv::get('WEBHOOK_CONSOLIDATION_DEAD_DAYS') ?: 90));
 
         try {
             return ['deleted' => $this->consolidation->purge($now->modify("-$done days"), $now->modify("-$dead days"), 5000)];

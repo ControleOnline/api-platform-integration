@@ -58,6 +58,28 @@ final class DbalConsolidationStoreTest extends TestCase
         self::assertFalse($store->has('uber', str_repeat('4', 64)));
     }
 
+    public function testDeadRowsAreListedAndResolvedForReplay(): void
+    {
+        $store = $this->store();
+        $t = new \DateTimeImmutable('2026-12-29 10:00:00');
+        $store->record('ifood', str_repeat('6', 64), ConsolidationStore::DEAD, 401, 10, $t->modify('-2 hours'), 'bad', '{"path":"/webhook/ifood"}', $t);
+        $store->record('ifood', str_repeat('7', 64), ConsolidationStore::DEAD, 500, 10, $t->modify('-10 minutes'), 'boom', '{"path":"/webhook/ifood"}', $t);
+        $store->record('uber', str_repeat('8', 64), ConsolidationStore::DEAD, 401, 10, $t, 'bad', '{"path":"/webhook/uber"}', $t);
+        $store->record('ifood', str_repeat('9', 64), ConsolidationStore::DONE, 202, 1, $t, null, null, $t);
+
+        self::assertCount(3, $store->dead(null, null, 10));
+        $ifood = $store->dead('ifood', null, 10);
+        self::assertSame([str_repeat('6', 64), str_repeat('7', 64)], array_column($ifood, 'id'), 'oldest first, done rows excluded');
+        self::assertSame('{"path":"/webhook/ifood"}', $ifood[0]['payload']);
+        self::assertSame([str_repeat('7', 64)], array_column($store->dead('ifood', $t->modify('-1 hour'), 10), 'id'), '--since filters by received_at');
+
+        $store->resolveDead('ifood', str_repeat('6', 64), ConsolidationStore::DONE, 202, 11, null, $t);
+        $store->resolveDead('ifood', str_repeat('7', 64), ConsolidationStore::DEAD, 404, 11, 'still bad', $t);
+        self::assertSame([str_repeat('7', 64)], array_column($store->dead('ifood', null, 10), 'id'));
+        self::assertSame(11, $store->dead('ifood', null, 10)[0]['attempts']);
+        self::assertTrue($store->has('ifood', str_repeat('6', 64)), 'replayed row stays as done (idempotence key kept)');
+    }
+
     public function testMaintenanceRoutine(): void
     {
         $store = $this->store();

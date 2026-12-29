@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\WebhookWorker;
 
-use ControleOnline\Service\WebhookInbox\WebhookEvent;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
@@ -31,7 +30,7 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
         $target = rtrim($this->target, '/');
         $query = (string) ($event['query'] ?? '');
         $uri = $target . '/' . ltrim((string) ($event['path'] ?? ''), '/') . ($query !== '' ? '?' . $query : '');
-        $request = Request::create($uri, (string) ($event['method'] ?? 'POST'), [], [], [], [], WebhookEvent::bodyOf($event));
+        $request = Request::create($uri, (string) ($event['method'] ?? 'POST'), [], [], [], [], StoredRequest::body($event));
         foreach ((array) ($event['headers'] ?? []) as $name => $value) {
             $request->headers->set((string) $name, (string) $value);
         }

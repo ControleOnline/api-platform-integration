@@ -69,6 +69,62 @@ final class WebhookConsumerTest extends TestCase
         self::assertNotNull($store->rows['uber:u']['payload']);
     }
 
+    public function testApiDownForMoreRoundsThanTheLimitKeepsEventsQueued(): void
+    {
+        // QA of #486: an outage longer than MAX_ATTEMPTS minutes must not turn the queue into dead letters.
+        $queue = new MemQueue([$this->event('ifood', 'a'), $this->event('ifood', 'b'), $this->event('uber', 'c')]);
+        $store = new MemConsolidation();
+        $dispatcher = new FakeDispatcher([]);
+        $consumer = new WebhookConsumer($queue, $dispatcher, $store);
+        $now = new \DateTimeImmutable('2026-12-29 10:00:00');
+
+        foreach ([0, 502, 503, 504, 429] as $i => $down) {
+            for ($round = 0; $round < WebhookConsumer::MAX_ATTEMPTS; ++$round) {
+                $dispatcher->statuses = [$down];
+                $r = $consumer->run(10, null, false, $now->modify('+' . ($i * 100 + $round) . ' minutes'));
+                self::assertSame(1, $r['deferred'], "status $down defers");
+                self::assertSame(0, $r['failed'] + $r['dead']);
+            }
+        }
+        self::assertSame(5 * WebhookConsumer::MAX_ATTEMPTS, $dispatcher->calls, 'the round stops at the first unreachable answer');
+        self::assertCount(3, $queue->events);
+        self::assertSame([0, 0, 0], array_column($queue->events, 'attempts'), 'no attempt consumed');
+
+        $dispatcher->statuses = [202, 202, 200];
+        $r = $consumer->run(10, null, false, $now->modify('+1 day'));
+        self::assertSame(3, $r['done'], 'API back: everything is processed');
+        self::assertSame([], $queue->events);
+    }
+
+    public function testError500OnlyCountsWhenTheApiProvedHealthy(): void
+    {
+        $queue = new MemQueue([$this->event('ifood', 'a'), $this->event('ifood', 'b')]);
+        $dispatcher = new FakeDispatcher([], 'Internal error');
+        $consumer = new WebhookConsumer($queue, $dispatcher, new MemConsolidation());
+
+        // every event 500: database/API down, nothing counted
+        $dispatcher->statuses = [500, 500];
+        self::assertSame(['failed' => 0, 'deferred' => 2], array_intersect_key($consumer->run(10), ['failed' => 1, 'deferred' => 1]));
+        self::assertSame([0, 0], array_column($queue->events, 'attempts'));
+
+        // one event 500 while the other is processed: the 500 is a handler bug for that event
+        $dispatcher->statuses = [500, 202];
+        $r = $consumer->run(10);
+        self::assertSame([1, 1, 0], [$r['done'], $r['failed'], $r['deferred']]);
+        self::assertSame('a', $queue->events[0]['id']);
+        self::assertSame(1, $queue->events[0]['attempts']);
+    }
+
+    public function testHandlerRefusal4xxStillCountsAndProvesTheApiHealthy(): void
+    {
+        $queue = new MemQueue([$this->event('ifood', 'a'), $this->event('ifood', 'b')]);
+        $dispatcher = new FakeDispatcher([500, 401], 'x');
+        $r = (new WebhookConsumer($queue, $dispatcher, new MemConsolidation()))->run(10);
+
+        self::assertSame(2, $r['failed'], '4xx is a real refusal and makes the 500 count too');
+        self::assertSame([1, 1], array_column($queue->events, 'attempts'));
+    }
+
     public function testProviderFilterAndDryRun(): void
     {
         $queue = new MemQueue([$this->event('ifood', 'a'), $this->event('github', 'g')]);
@@ -125,14 +181,17 @@ final class MemQueue implements WebhookQueue
 final class FakeDispatcher implements WebhookDispatcher
 {
     public int $calls = 0;
+    /** @var list<array{0: string, 1: array}> */
+    public array $seen = [];
 
-    public function __construct(private array $statuses, private string $error = '')
+    public function __construct(public array $statuses, private string $error = '')
     {
     }
 
     public function dispatch(string $id, array $event): array
     {
         ++$this->calls;
+        $this->seen[] = [$id, $event];
         $status = array_shift($this->statuses) ?? 200;
 
         return [$status, $status >= 200 && $status < 300 ? '' : $this->error];
@@ -157,7 +216,25 @@ final class MemConsolidation implements ConsolidationStore
         if ($this->queue !== null) {
             $this->queue->log[] = "consolidate:$provider:$id";
         }
-        $this->rows["$provider:$id"] ??= ['status' => $status, 'error' => $error, 'payload' => $payload];
+        $this->rows["$provider:$id"] ??= ['status' => $status, 'error' => $error, 'payload' => $payload, 'attempts' => $attempts];
+    }
+
+    public function dead(?string $provider, ?\DateTimeImmutable $receivedSince, int $limit): array
+    {
+        $rows = [];
+        foreach ($this->rows as $key => $row) {
+            [$p, $id] = explode(':', $key, 2);
+            if ($row['status'] === self::DEAD && ($provider === null || $provider === $p)) {
+                $rows[] = ['provider' => $p, 'id' => $id, 'attempts' => $row['attempts'] ?? 10, 'receivedAt' => null, 'payload' => $row['payload']];
+            }
+        }
+
+        return array_slice($rows, 0, $limit);
+    }
+
+    public function resolveDead(string $provider, string $id, string $status, int $httpStatus, int $attempts, ?string $error, \DateTimeImmutable $now): void
+    {
+        $this->rows["$provider:$id"] = ['status' => $status, 'error' => $error, 'payload' => $status === self::DONE ? null : $this->rows["$provider:$id"]['payload'], 'attempts' => $attempts, 'httpStatus' => $httpStatus];
     }
 
     public function purge(\DateTimeImmutable $doneBefore, \DateTimeImmutable $deadBefore, int $limit): int
