@@ -1,0 +1,10 @@
+{
+  "name": "controleonline-webhook-worker-trigger",
+  "private": true,
+  "main": "index.js",
+  "engines": { "node": "20" },
+  "dependencies": {
+    "firebase-functions": "^6.1.0",
+    "firebase-admin": "^13.0.0"
+  }
+}

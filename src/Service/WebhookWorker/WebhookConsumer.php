@@ -52,7 +52,6 @@ final class WebhookConsumer
                 continue;
             }
             ++$result['read'];
-            $attempts = (int) ($event['attempts'] ?? 0);
 
             if ($dryRun) {
                 ++$result['dry'];
@@ -63,7 +62,7 @@ final class WebhookConsumer
                 ++$result['skipped'];
                 continue;
             }
-            if ($attempts > 0 && !$this->due($event, $attempts, $now)) {
+            if (!self::isDue($event, $now)) {
                 ++$result['skipped'];
                 continue;
             }
@@ -116,11 +115,15 @@ final class WebhookConsumer
         }
     }
 
-    /** Back-off: attempt n waits n^2 minutes after the last try (1, 4, 9, ... 81 min). */
-    private function due(array $event, int $attempts, \DateTimeImmutable $now): bool
+    /**
+     * Back-off: attempt n waits n^2 minutes after the last try (1, 4, 9, ... 81 min). Public so the separate
+     * worker (api-community#1086) skips events still waiting before sending them to the API.
+     */
+    public static function isDue(array $event, \DateTimeImmutable $now): bool
     {
+        $attempts = (int) ($event['attempts'] ?? 0);
         $last = isset($event['lastAttemptAt']) ? strtotime((string) $event['lastAttemptAt']) : false;
 
-        return $last === false || $now->getTimestamp() >= $last + $attempts * $attempts * 60;
+        return $attempts <= 0 || $last === false || $now->getTimestamp() >= $last + $attempts * $attempts * 60;
     }
 }

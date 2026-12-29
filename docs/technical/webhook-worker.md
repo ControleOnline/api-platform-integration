@@ -34,6 +34,7 @@ tempo real (WhatsApp oficial, impressão…): webhook → Firestore → o front 
 | (b') Reprocessar mortos | `bin/console webhooks:replay-dead [--provider=] [--since="2026-12-29 08:00"] [--limit=] [--dry-run]` → `DeadLetterReplayer`. Mesma flag e mesma trava do consumo. |
 | (c) Limpeza | `WebhookConsolidationCleanupRoutine` (`MaintenanceRoutineInterface`) + migration que a agenda em `maintenance-routines`. |
 | (d) Worker no Google | este documento. |
+| (e) Worker separado (VPS, sem banco) | `webhook-worker/` + `POST /webhook/internal/v1/events` (api-community#1086). |
 
 ### Receptor
 - Provedores/rotas: ifood, food99 (`/webhook/99food`), uber, whatsapp, whatsapp_cloud, github, asaas, clicksign, mercadolivre (mesmas rotas de hoje na API; só o host muda). Qualquer outra rota: 404 sem gravar.
@@ -67,6 +68,26 @@ Rotas (iguais à tabela da virada nos consoles, CON-1757; só o host muda):
 - `webhooks:replay-dead`: lê `status='dead'` (filtro `--provider` e `--since` pela hora de recebimento, UTC), envia ao handler atual; 2xx → `done` (payload apagado); API fora → para sem tocar; outra falha → continua `dead` com tentativa+1 e o novo erro. Sai com código 1 se a API estava fora.
 - Testes: `tests/WebhookReceiver/ReceiverTest.php` (rotas da CON-1757, HMAC por provedor, handshake Meta), `tests/WebhookReceiver/ProvidersEndToEndTest.php` (receptor → fila → `webhooks:consume` → handler por provedor, com assinatura conferida byte a byte no handler), `tests/Service/WebhookWorker/WebhookConsumerTest.php`, `DeadLetterReplayerTest.php`, `DbalConsolidationStoreTest.php` (SQLite).
 - **Ainda não exercitado contra Firestore real nem contra os handlers reais**: os testes usam filas/stores em memória, SQLite e um kernel falso que reproduz o contrato de cada handler. Primeira rodada em dev: `--dry-run`, depois `--provider=github --limit=5`.
+
+## Worker separado (api-community#1086, Luiz 29/12 00:16–00:44)
+
+`webhook-worker/` é o serviço separado do worker: roda no VPS Locaweb, **sem credencial de banco**, e chama a
+API em lote. Mesmo `WebhookConsumer`, um só caminho de código:
+
+```
+Firestore ──gatilho do Firebase (POST /run assinado) / cron de conferência──> webhook-worker (VPS)
+   webhook-worker: lê a fila, pula back-off ──POST /webhook/internal/v1/events (lote ≤ 50, HMAC)──> API
+   API: WebhookBatchProcessor = WebhookConsumer(BatchWebhookQueue) → handler, consolidação, dead
+   <── {result, operations: delete | markFailed} ── webhook-worker aplica no Firestore
+```
+
+- Contrato v1: docblock de `WebhookBatchProcessor`. Assinatura: `WorkerSignature` (`X-Worker-Timestamp` +
+  `X-Worker-Signature: sha256=hmac(segredo, "ts.corpo")`, janela de 5 min). Rota 404 sem
+  `WEBHOOK_WORKER_API_SECRET` (≥ 32 caracteres).
+- `webhooks:consume` (na API) e o worker separado **não rodam juntos**: liga um, desliga o outro
+  (`WEBHOOKS_CONSUME_ENABLED`).
+- O que entrou no serviço e por quê, configuração, passos no VPS e medição de consumo:
+  `webhook-worker/README.md`. Relatório: `php webhook-worker/bin/metrics-report.php <metrics.jsonl>`.
 
 ## Passos para pôr no ar (credenciais e recursos — nada disto foi criado)
 

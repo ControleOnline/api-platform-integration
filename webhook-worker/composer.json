@@ -1,0 +1,25 @@
+{
+    "name": "controleonline/webhook-worker",
+    "description": "Separate webhook worker (api-community#1086): Firestore queue -> API internal endpoint, no database credential",
+    "license": "MIT",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-openssl": "*",
+        "google/auth": "^1.45",
+        "guzzlehttp/guzzle": "^7.9"
+    },
+    "autoload": {
+        "psr-4": {
+            "WebhookWorkerService\\": "src/",
+            "ControleOnline\\Service\\WebhookWorker\\": "../src/Service/WebhookWorker/"
+        },
+        "files": ["src/bootstrap.php"]
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

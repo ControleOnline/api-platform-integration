@@ -6,9 +6,8 @@ namespace ControleOnline\Command;
 
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookWorker\ConsolidationStore;
-use ControleOnline\Service\WebhookWorker\HttpWebhookDispatcher;
-use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WebhookDispatcher;
+use ControleOnline\Service\WebhookWorker\WebhookWorkerRuntime;
 use ControleOnline\Service\WebhookWorker\WorkerEnv;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Command\Command;
@@ -24,13 +23,16 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  */
 abstract class AbstractWebhookWorkerCommand extends Command
 {
+    private readonly WebhookWorkerRuntime $runtime;
+
     public function __construct(
         protected readonly ConsolidationStore $consolidation,
-        private readonly HttpKernelInterface $kernel,
-        private readonly EntityManagerInterface $entityManager,
-        private readonly ?DatabaseSwitchService $databaseSwitchService = null,
+        HttpKernelInterface $kernel,
+        EntityManagerInterface $entityManager,
+        ?DatabaseSwitchService $databaseSwitchService = null,
     ) {
         parent::__construct();
+        $this->runtime = new WebhookWorkerRuntime($kernel, $entityManager, $databaseSwitchService);
     }
 
     /** Returns the target API, or the exit code after printing why the command must not run (flag off = success). */
@@ -53,17 +55,11 @@ abstract class AbstractWebhookWorkerCommand extends Command
 
     protected function dispatcher(string $target): WebhookDispatcher
     {
-        return strtolower(WorkerEnv::get('WEBHOOK_CONSUME_MODE')) === 'http'
-            ? new HttpWebhookDispatcher($target)
-            : new KernelWebhookDispatcher($this->kernel, $target);
+        return $this->runtime->dispatcher($target);
     }
 
     protected function afterEvent(): \Closure
     {
-        return function (): void {
-            // A handler may have switched to a tenant database: come back to the central one before consolidating.
-            $this->databaseSwitchService?->switchBackToOriginalDatabase();
-            $this->entityManager->clear();
-        };
+        return $this->runtime->afterEvent();
     }
 }

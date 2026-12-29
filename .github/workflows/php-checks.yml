@@ -83,7 +83,7 @@ jobs:
           composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpListingBuilderTest.php
-      - name: Webhook receiver for shared hosting + worker webhooks:consume / webhooks:replay-dead (api-platform-integration#455)
+      - name: Webhook receiver for shared hosting + worker webhooks:consume / webhooks:replay-dead (api-platform-integration#455) + separate worker (api-community#1086)
         run: |
           set -e
           composer require --dev --no-interaction --no-progress -W guzzlehttp/guzzle:^7.9 google/auth:^1.45 symfony/http-foundation symfony/http-kernel symfony/event-dispatcher doctrine/orm:^3.2 >/dev/null
@@ -96,6 +96,13 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WebhookConsumerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DeadLetterReplayerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DbalConsolidationStoreTest.php
+          # Separate worker (api-community#1086): no database, calls the API internal endpoint in batches.
+          find webhook-worker -name '*.php' -not -path '*/vendor/*' -print0 | xargs -0 -n1 php -l > /dev/null
+          node --check webhook-worker/firebase-trigger/index.js
+          if grep -rnE 'Doctrine|PDO|mysqli|DATABASE_URL|EntityManager' webhook-worker --include='*.php' --include='*.json'; then echo 'the separate worker must not touch a database'; exit 1; fi
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WorkerSignatureTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WebhookBatchProcessorTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/WebhookWorkerService/WorkerTest.php
       - name: Marketplace client links (SQLite)
         run: |
           set -e
