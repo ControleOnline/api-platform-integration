@@ -65,7 +65,9 @@ final class WebhookInboxReplayerTest extends TestCase
         ]);
 
         self::assertSame(['read' => 1, 'consolidated' => 0, 'failed' => 1], $replayer->replay('uber', 'https://webhook.controleonline.com', 't', 'https://api.controleonline.com'));
-        self::assertSame(0, json_decode((string) $this->history[1]['request']->getBody(), true)['status']);
+        // history: [0] inbox read, [1] replay that failed to connect, [2] failure report
+        self::assertStringEndsWith('/failure', (string) $this->history[2]['request']->getUri());
+        self::assertSame(0, json_decode((string) $this->history[2]['request']->getBody(), true)['status']);
     }
 
     public function testRefusesToReplayIntoTheReceiverItself(): void
