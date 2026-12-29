@@ -76,6 +76,7 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         private readonly ?MercadoLivre\MercadoLivreLabelCacheService $labelCache = null,
         private readonly ?MercadoLivre\MercadoLivreBuyerRegistry $buyerRegistry = null,
         private readonly ?MercadoLivreNotificationReactor $notificationReactor = null,
+        private readonly ?MercadoLivre\MercadoLivreShipmentRealtimeNotifier $shipmentRealtime = null,
     ) {
         self::$logger = $this->loggerService->getLogger(self::APP_CONTEXT);
         // Every ML API call (orders, webhooks, stock, labels) renews an expired
@@ -2144,12 +2145,48 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
      * Shipments webhook: refreshes the shipment and the status of the order it belongs to, importing the order
      * when it is not in the ERP yet.
      */
+    /**
+     * Refreshes the order of a shipment notification. When the shipment status changed, the company devices get
+     * `marketplace.shipment.updated` ("Entregas de hoje" of the picking display, CON-1814).
+     */
     public function syncShipmentById(string $shipmentId, ?People $provider): ?Order
     {
         $shipmentId = trim($shipmentId);
         if ($shipmentId === '') {
             return null;
         }
+
+        $known = $this->shipments()->findOrderByShipmentId($shipmentId);
+        $before = $known instanceof Order ? MercadoLivreOrderShipmentStore::read($known) : [];
+        $order = $this->importShipmentById($shipmentId, $provider);
+        if ($order instanceof Order && $before !== []) {
+            $this->publishShipmentChange($order, $before);
+        }
+
+        return $order;
+    }
+
+    private function publishShipmentChange(Order $order, array $before): void
+    {
+        $after = MercadoLivreOrderShipmentStore::read($order);
+        $company = $order->getProvider();
+        if ($this->shipmentRealtime === null || !$company instanceof People || !MercadoLivre\MercadoLivreDeliveryStatus::changed($before, $after)) {
+            return;
+        }
+        try {
+            $orderIds = array_map(static fn (Order $item): int => (int) $item->getId(), $this->findShipmentOrders($order));
+            $this->shipmentRealtime->notify($company, $orderIds ?: [(int) $order->getId()], $after, !empty($after['packed_at']));
+        } catch (\Throwable $exception) {
+            // The display still gets it on the next poll.
+            self::$logger?->warning('Mercado Livre shipment realtime event failed', [
+                'order_id' => $order->getId(),
+                'error' => $exception->getMessage(),
+            ]);
+        }
+    }
+
+    private function importShipmentById(string $shipmentId, ?People $provider): ?Order
+    {
 
         $order = $this->shipments()->findOrderByShipmentId($shipmentId);
         if ($order instanceof Order) {
