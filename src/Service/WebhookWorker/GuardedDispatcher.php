@@ -20,6 +20,7 @@ final class GuardedDispatcher implements WebhookDispatcher
         '#^/(webhook/github|github/webhook|oauth/github/notifications)$#' => 'github',
         '#^/webhook/asaas/return/[^/]+$#' => 'asaas',
         '#^/webhook/clicksign$#' => 'clicksign',
+        '#^/webhook/transcription$#' => 'transcription',
         '#^/oauth/mercadolivre/notifications$#' => 'mercadolivre',
         '#^/[^/]+/oauth/mercadolivre/notifications$#' => 'mercadolivre',
     ];
