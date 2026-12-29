@@ -308,24 +308,37 @@ final class MercadoLivreShipmentSummary
     }
 
     /**
-     * Shipment on the "Embalados" list of the packing display: packed today, or packed on an earlier day and
-     * still waiting to leave (ready to ship). A label packed yesterday and not collected yet is still on the bench.
+     * Substatus of a shipment still `ready_to_ship` whose parcel is already out of the seller's hands: left at the
+     * agency / drop-off point, collected by the carrier, or already at a carrier hub or Mercado Livre warehouse.
      */
-    public static function onPackedList(bool $packed, ?string $packedAt, ?string $status, string $today): bool
+    private const LEFT_SUBSTATUSES = ['dropped_off', 'picked_up', 'in_hub', 'in_warehouse'];
+
+    /**
+     * The parcel already left the bench: shipped, delivered, not delivered, or handed over at the agency/carrier
+     * (CON-1814). Cancelled is not "left": it never went anywhere.
+     */
+    public static function hasLeft(?string $status, ?string $substatus = null): bool
     {
-        if (!$packed) {
-            return false;
-        }
-        if (str_starts_with((string) $packedAt, $today)) {
+        $status = (string) $status;
+        if (in_array($status, ['shipped', 'delivered', 'not_delivered'], true)) {
             return true;
         }
 
-        return !in_array((string) $status, ['shipped', 'delivered', 'cancelled', 'not_delivered'], true);
+        return $status === 'ready_to_ship' && in_array((string) $substatus, self::LEFT_SUBSTATUSES, true);
     }
 
     /**
-     * Packed today and already gone (a Flex parcel collected by the driver): still on "Embalados", and its
-     * label can be printed again the same day (CON-1814). Cancelled is never in.
+     * Shipment on the "Embalados" list of the packing display: packed (today or on an earlier day) and still on
+     * the bench. Once it left (agency, carrier, shipped, delivered) or was cancelled it is off the list (CON-1814).
+     */
+    public static function onPackedList(bool $packed, ?string $packedAt, ?string $status, string $today, ?string $substatus = null): bool
+    {
+        return $packed && (string) $status !== 'cancelled' && !self::hasLeft($status, $substatus);
+    }
+
+    /**
+     * Packed today and already gone (a Flex parcel collected by the driver): off "Embalados" (sent in
+     * `left_today`), but its label can still be printed again the same day (CON-1814). Cancelled is never in.
      */
     public static function leftToday(array $shipment, string $today): bool
     {
