@@ -804,8 +804,59 @@ class MercadoLivreInvoiceService
         if (empty($data['tax_information']['ncm']) && $sku !== '') {
             $data = MercadoLivreInvoiceData::fiscalEntry($this->client->requestApi('GET', '/items/fiscal_information/' . rawurlencode($sku), [], $provider), $variationId) ?? $data;
         }
+        if (empty($data['tax_information']['ncm']) && $itemId !== '') {
+            $data = MercadoLivreInvoiceData::withErpNcm($data, $this->erpNcms($itemId, $provider));
+            if (($data['ncm_source'] ?? null) === 'erp') {
+                $this->logger?->info('NCM do anúncio vindo do ERP (sem dados fiscais no Mercado Livre)', ['item' => $itemId, 'ncm' => $data['tax_information']['ncm'] ?? null]);
+            }
+        }
 
         return $this->fiscalCache[$cacheKey] = $data;
+    }
+
+    /**
+     * NCMs the ERP knows for the product linked to the listing, in order of preference: the product NCM
+     * (extra_data Fiscal/ncm, api-platform-integration#611), then the latest purchase NF-e items linked to the
+     * product or with one of its barcodes (invoice_tax_item, api-platform-accounting#68).
+     *
+     * @return list<string>
+     */
+    private function erpNcms(string $itemId, People $provider): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $company = (int) $provider->getId();
+        $out = [];
+        try {
+            $productIds = array_map('intval', $connection->fetchFirstColumn(
+                "SELECT DISTINCT de.entity_id FROM extra_data de
+                   JOIN extra_fields ef ON ef.id = de.extra_fields_id
+                   JOIN product p ON p.id = de.entity_id
+                  WHERE ef.context = 'MercadoLivre' AND ef.field_name = 'id' AND de.entity_name = 'Product'
+                    AND de.data_value = :item AND p.company_id = :company",
+                ['item' => $itemId, 'company' => $company]
+            ));
+            foreach ($productIds as $productId) {
+                $out = array_merge($out, $connection->fetchFirstColumn(
+                    "SELECT de.data_value FROM extra_data de JOIN extra_fields ef ON ef.id = de.extra_fields_id
+                      WHERE ef.context = 'Fiscal' AND ef.field_name = 'ncm' AND de.entity_name = 'Product' AND de.entity_id = :product",
+                    ['product' => $productId]
+                ));
+            }
+            foreach ($productIds as $productId) {
+                $out = array_merge($out, $connection->fetchFirstColumn(
+                    "SELECT i.ncm FROM invoice_tax_item i
+                      WHERE i.company_id = :company AND i.ncm IS NOT NULL AND i.ncm <> ''
+                        AND (i.product_id = :p1
+                             OR (i.ean IS NOT NULL AND i.ean <> '' AND i.ean IN (SELECT b.code FROM product_barcode b WHERE b.product_id = :p2)))
+                      ORDER BY (i.product_id = :p3) DESC, i.id DESC LIMIT 5",
+                    ['company' => $company, 'p1' => $productId, 'p2' => $productId, 'p3' => $productId]
+                ));
+            }
+        } catch (\Throwable $exception) {
+            $this->logger?->warning('NCM do ERP indisponível para o anúncio', ['item' => $itemId, 'error' => $exception->getMessage()]);
+        }
+
+        return array_values(array_map('strval', $out));
     }
 
     /** Shape of the fiscal data Mercado Livre returns for an item (no personal data): keys and tax information. */
