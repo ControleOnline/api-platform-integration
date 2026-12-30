@@ -105,6 +105,41 @@ class ProductNcmService
         $this->extraData->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, self::FIELD, $ncm, 'text', $source);
     }
 
+    /**
+     * Resolves one product of the review list: stores the NCM approved by the operator (source "operator") and
+     * clears "ncm_review", so the propagation stops skipping it.
+     *
+     * @return array{status: string, product_id: int, ncm?: string, review?: string, message?: string}
+     */
+    public function approveReview(int $companyId, int $productId, ?string $ncm, ?string $accept, bool $apply): array
+    {
+        $review = $this->reviewList($companyId)[$productId] ?? null;
+        if ($review === null) {
+            return ['status' => 'not_in_review', 'product_id' => $productId, 'message' => 'Produto não está na lista de revisão desta empresa.'];
+        }
+        $approved = NcmRules::resolveReview($review, $ncm, $accept);
+        if ($approved === null) {
+            return ['status' => 'invalid', 'product_id' => $productId, 'review' => $review, 'message' => 'Informe --ncm com 8 dígitos ou --accept=nfe|ml (se os dois, iguais).'];
+        }
+        if (!$apply) {
+            return ['status' => 'would_approve', 'product_id' => $productId, 'ncm' => $approved, 'review' => $review];
+        }
+        $this->store($productId, $approved, 'operator');
+        $this->clearReview($productId);
+
+        return ['status' => 'approved', 'product_id' => $productId, 'ncm' => $approved, 'review' => $review];
+    }
+
+    /** Removes the review flag of a product (upsertExtraDataValue ignores empty values, so it cannot clear it). */
+    public function clearReview(int $productId): void
+    {
+        $this->connection()->executeStatement(
+            "DELETE de FROM extra_data de JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE ef.context = :context AND ef.field_name = :field AND de.entity_name = 'Product' AND de.entity_id = :id",
+            ['context' => self::CONTEXT, 'field' => self::FIELD_REVIEW, 'id' => $productId]
+        );
+    }
+
     /** NCM stored in the ERP: product id => ncm. @return array<int, string> */
     public function storedNcms(int $companyId): array
     {
@@ -149,7 +184,7 @@ class ProductNcmService
         );
         $index = ['notes' => 0, 'items' => 0, 'supplier' => [], 'gtin' => []];
         foreach ($notes as $note) {
-            $content = $this->connection()->fetchOne('SELECT content FROM file WHERE id = :id', ['id' => (int) $note['file_id']]);
+            $content = $this->connection()->fetchOne('SELECT content FROM files WHERE id = :id', ['id' => (int) $note['file_id']]);
             $items = is_string($content) ? NcmRules::purchaseItems($content) : [];
             if ($items === []) {
                 continue;
