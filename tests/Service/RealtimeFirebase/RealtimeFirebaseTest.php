@@ -4,6 +4,7 @@ namespace ControleOnline\Integration\Tests\Service\RealtimeFirebase;
 
 use ControleOnline\Command\RealtimeFirebaseCleanupCommand;
 use ControleOnline\Service\RealtimeFirebase\FirebaseMessagingAccount;
+use ControleOnline\Service\RealtimeFirebase\RealtimeChannel;
 use ControleOnline\Service\RealtimeFirebase\RealtimeDatabaseClient;
 use ControleOnline\Service\RealtimeFirebase\RealtimeFirebaseKeys;
 use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
@@ -21,6 +22,46 @@ use Symfony\Component\Console\Tester\CommandTester;
 final class RealtimeFirebaseTest extends TestCase
 {
     private array $history = [];
+
+    protected function setUp(): void
+    {
+        RealtimeChannel::override(true);
+    }
+
+    protected function tearDown(): void
+    {
+        RealtimeChannel::override(null);
+    }
+
+    public function testFirebaseOnlyIgnoresTheCompanyOptOut(): void
+    {
+        RealtimeChannel::override(false);
+        $publisher = $this->publisher(['1'], false, [new Response(204)]);
+        $publisher->publish('{}', 'Websocket', [$this->device(1, 'a')]);
+
+        self::assertCount(1, $this->history, 'Firebase is the only channel: the opt-out would silence the device');
+    }
+
+    public function testChannelFollowsTheEnvSwitch(): void
+    {
+        RealtimeChannel::override(null);
+        $previous = $_SERVER[RealtimeChannel::ENV] ?? null;
+        try {
+            $_SERVER[RealtimeChannel::ENV] = '0';
+            self::assertFalse(RealtimeChannel::websocketQueueEnabled());
+            self::assertTrue(RealtimeChannel::firebaseOnly('websocket'));
+            self::assertFalse(RealtimeChannel::firebaseOnly('PushNotification'));
+
+            $_SERVER[RealtimeChannel::ENV] = '1';
+            self::assertSame(class_exists(RealtimeChannel::WEBSOCKET_SERVER_CLASS), RealtimeChannel::websocketQueueEnabled());
+        } finally {
+            if ($previous === null) {
+                unset($_SERVER[RealtimeChannel::ENV]);
+            } else {
+                $_SERVER[RealtimeChannel::ENV] = $previous;
+            }
+        }
+    }
 
     public function testKeysAreSafeAndPushIdsSortByTime(): void
     {
