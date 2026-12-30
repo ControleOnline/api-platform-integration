@@ -27,6 +27,7 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
     public function __construct(
         private readonly MercadoLivreService $mercadoLivreService,
         private readonly ?MercadoLivreInvoiceService $invoiceService = null,
+        private readonly ?MercadoLivreStockService $stockService = null,
     ) {
     }
 
@@ -44,7 +45,8 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
     {
         return 'Importa os pedidos dos últimos 3 dias e atualiza o status (pagamento, envio, Full, entrega, devolução, '
             . 'cancelamento) dos pedidos ainda em aberto, para não depender só do webhook. Se o estoque mestre for o ERP, '
-            . 'envia o estoque do galpão aos anúncios (pausa sem estoque, reativa quando volta).';
+            . 'envia o estoque do galpão aos anúncios (pausa sem estoque, reativa quando volta). De hora em hora, o '
+            . 'estoque do Full no ERP segue o disponível do Full no Mercado Livre.';
     }
 
     public function run(): array
@@ -84,6 +86,16 @@ class MercadoLivreOrdersSyncRoutine implements MaintenanceRoutineInterface
                 if (($stock['skipped'] ?? null) !== 'stock_master_is_marketplace') {
                     $summary[$id] = ['orders' => $summary[$id], 'stock' => $stock];
                 }
+            }
+
+            // The Full warehouse follows Mercado Livre once an hour (api-platform-integration#694).
+            try {
+                $full = $this->stockService?->reconcileFulfillmentIfDue($provider);
+            } catch (\Throwable $exception) {
+                $full = ['success' => false, 'error' => $exception->getMessage()];
+            }
+            if ($full !== null) {
+                $summary[$id] = ['orders' => $summary[$id], 'full_stock' => ['success' => $full['success'] ?? false, 'error' => $full['error'] ?? null, 'changed' => count($full['changes'] ?? [])]];
             }
         }
 

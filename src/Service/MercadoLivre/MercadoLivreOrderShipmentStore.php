@@ -56,6 +56,12 @@ final class MercadoLivreOrderShipmentStore
     {
         $remote = $this->mercadoLivreClient->getShipment($shipmentId, $provider);
         $summary = MercadoLivreShipmentSummary::fromRemote($shipmentId, is_array($remote) ? $remote : null, self::read($order));
+        if (is_array($remote) && MercadoLivreShipmentSummary::needsSla($summary)) {
+            $summary = MercadoLivreShipmentSummary::withSla(
+                $summary,
+                $this->mercadoLivreClient->requestApi('GET', '/shipments/' . rawurlencode($shipmentId) . '/sla', [], $provider)
+            );
+        }
 
         if (empty($summary['invoice_key']) && MercadoLivreShipmentSummary::isPrintable($summary)) {
             $summary['invoice_key'] = $this->fetchInvoiceKey($shipmentId, $provider);
