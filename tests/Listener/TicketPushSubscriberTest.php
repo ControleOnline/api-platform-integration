@@ -148,13 +148,103 @@ final class TicketPushSubscriberTest extends TestCase
         self::assertSame([[26]], array_map(static fn($m) => $m->peopleIds, $this->sent));
     }
 
-    private function message(Task $task, People $author, string $body): TaskInteration
+    /** While the AI attends, it is the responsible (api-platform-integration#684). */
+    public function testAttendantIsNotWarnedWhileTheAiAttendsButTheCustomerGetsTheAnswer(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $attendant = $this->people(26);
+        $ai = $this->people(90);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(910, 'support', $company, $client, $client, $attendant, aiAgent: 'auto');
+
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+        self::assertSame([], $this->sent, 'the AI answers this customer message');
+
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $ai, 'Resposta da IA'), EntityChangedEvent::POST_PERSIST));
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $company, 'Nota', 'private'), EntityChangedEvent::POST_PERSIST));
+        self::assertSame([[50]], array_map(static fn($m) => $m->peopleIds, $this->sent));
+    }
+
+    public function testCustomerMessageReachesTheAttendantWhenNoAiAttends(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+
+        $task = $this->task(911, 'support', $company, $client, $client, $this->people(26));
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+        $task = $this->task(912, 'support', $company, $client, $client);
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+
+        self::assertSame([[26], [20]], array_map(static fn($m) => $m->peopleIds, $this->sent), 'without a responsible, the responders');
+    }
+
+    public function testAttendantHearsOfEverythingSomeoneElseWritesButNotOfTheirOwn(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $attendant = $this->people(26);
+        $subscriber = $this->subscriber(responders: [], admins: []);
+        $task = $this->task(913, 'support', $company, $client, $client, $attendant);
+        $push = function (People $author, string $visibility) use ($subscriber, $task): array {
+            $this->sent = [];
+            $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $author, 'Texto', $visibility), EntityChangedEvent::POST_PERSIST));
+
+            return array_merge(...array_map(static fn($m) => $m->peopleIds, $this->sent));
+        };
+
+        self::assertSame([26], $push($this->people(27), 'private'), 'internal note of a colleague');
+        self::assertSame([26, 50], $push($this->people(27), 'public'), 'answer of a colleague: attendant and customer');
+        self::assertSame([], $push($attendant, 'private'));
+        self::assertSame([50], $push($attendant, 'public'), 'only the customer');
+    }
+
+    /** The customer hears of every public answer, whoever wrote it, and never of an internal message. */
+    public function testCustomerGetsPublicAnswersOfAnyoneAndNeverInternalMessages(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $responsible = $this->people(26);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(919, 'support', $company, $client, $client, $responsible);
+
+        foreach ([$responsible, $this->people(27), $company] as $author) {
+            foreach (['done', 'error'] as $status) {
+                $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $author, 'Interna', 'private', $status), EntityChangedEvent::POST_PERSIST));
+            }
+        }
+        foreach ($this->sent as $push) {
+            self::assertNotContains(50, $push->peopleIds);
+        }
+
+        $this->sent = [];
+        foreach ([$responsible, $this->people(27)] as $author) {
+            $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $author, 'Resposta'), EntityChangedEvent::POST_PERSIST));
+        }
+        self::assertSame([[50], [26, 50]], array_map(static fn($m) => $m->peopleIds, $this->sent));
+    }
+
+    public function testContactAttendedByTheAiDoesNotPushItsMessages(): void
+    {
+        $company = $this->people(1);
+        $client = $this->people(50);
+        $subscriber = $this->subscriber(responders: [$this->people(20)], admins: [$this->people(7)]);
+        $task = $this->task(918, 'ia', $company, $client, $client, aiAgent: 'auto');
+
+        $subscriber->onEntityChanged(new EntityChangedEvent($this->message($task, $client, 'Oi'), EntityChangedEvent::POST_PERSIST));
+
+        self::assertSame([], $this->sent);
+    }
+
+    private function message(Task $task, People $author, string $body, string $visibility = 'public', string $status = 'done'): TaskInteration
     {
         $message = $this->createStub(TaskInteration::class);
+        $message->method('getStatus')->willReturn($status);
         $message->method('getTask')->willReturn($task);
         $message->method('getType')->willReturn('comment');
         $message->method('getRegisteredBy')->willReturn($author);
-        $message->method('getVisibility')->willReturn('public');
+        $message->method('getVisibility')->willReturn($visibility);
         $message->method('getBody')->willReturn($body);
 
         return $message;
@@ -196,7 +286,7 @@ final class TicketPushSubscriberTest extends TestCase
         return $people;
     }
 
-    private function task(int $id, string $type, People $provider, People $registeredBy, ?People $client, ?People $taskFor = null, array $announce = []): Task
+    private function task(int $id, string $type, People $provider, People $registeredBy, ?People $client, ?People $taskFor = null, array $announce = [], ?string $aiAgent = null): Task
     {
         $task = $this->createStub(Task::class);
         $task->method('getId')->willReturn($id);
@@ -205,6 +295,7 @@ final class TicketPushSubscriberTest extends TestCase
         $task->method('getRegisteredBy')->willReturn($registeredBy);
         $task->method('getClient')->willReturn($client);
         $task->method('getTaskFor')->willReturn($taskFor);
+        $task->method('getAiAgent')->willReturn($aiAgent);
         $task->method('getName')->willReturn('Empresa: ajuda');
         $task->method('getAnnounce')->willReturnCallback(static fn(bool $decode = false) => $decode ? $announce : (string) json_encode($announce));
 
