@@ -135,6 +135,56 @@ final class ProductNcmTest extends TestCase
         self::assertSame(1, $report['channels']['mercadolivre']['failed']);
     }
 
+    public function testReviewResolutionPicksExplicitNcmOrOneSide(): void
+    {
+        $review = 'nfe:42029200;ml:85176277';
+
+        self::assertSame(['nfe' => '42029200', 'ml' => '85176277'], NcmRules::reviewCandidates($review));
+        self::assertSame('42029200', NcmRules::resolveReview($review, null, 'nfe'));
+        self::assertSame('85176277', NcmRules::resolveReview($review, null, 'ml'));
+        self::assertSame('39269090', NcmRules::resolveReview($review, '3926.90.90', null), 'operator may approve a third NCM');
+        self::assertSame('42029200', NcmRules::resolveReview($review, '42029200', 'nfe'));
+        self::assertNull(NcmRules::resolveReview($review, '85176277', 'nfe'), 'explicit and accepted side differ');
+        self::assertNull(NcmRules::resolveReview($review, '123', null), 'invalid explicit NCM');
+        self::assertNull(NcmRules::resolveReview($review, null, null));
+        self::assertNull(NcmRules::resolveReview('nfe:42029200;ml:', null, 'ml'), 'empty side cannot be accepted');
+    }
+
+    public function testApproveReviewStoresOperatorNcmAndClearsReviewOnlyWithApply(): void
+    {
+        $ncm = $this->createPartialMock(ProductNcmService::class, ['reviewList', 'store', 'clearReview']);
+        $ncm->method('reviewList')->willReturn([10 => 'nfe:42029200;ml:85176277']);
+        $ncm->expects(self::once())->method('store')->with(10, '42029200', 'operator');
+        $ncm->expects(self::once())->method('clearReview')->with(10);
+
+        self::assertSame('would_approve', $ncm->approveReview(1, 10, null, 'nfe', false)['status']);
+        self::assertSame('not_in_review', $ncm->approveReview(1, 11, '42029200', null, true)['status']);
+        self::assertSame('invalid', $ncm->approveReview(1, 10, '85176277', 'nfe', true)['status']);
+        self::assertSame(['status' => 'approved', 'product_id' => 10, 'ncm' => '42029200', 'review' => 'nfe:42029200;ml:85176277'], $ncm->approveReview(1, 10, null, 'nfe', true));
+    }
+
+    public function testApprovedProductLeavesReviewAndIsPropagated(): void
+    {
+        $channel = $this->createMock(NcmChannelInterface::class);
+        $channel->method('channel')->willReturn('mercadolivre');
+        $channel->method('listings')->willReturn([10 => 'MLB10']);
+        $channel->method('remoteNcm')->willReturn('85176277');
+        $channel->expects(self::once())->method('push')->willReturn(['status' => 'sent']);
+
+        $ncm = $this->createMock(ProductNcmService::class);
+        // After approveReview: the NCM is stored and the review flag is gone.
+        $ncm->method('storedNcms')->willReturn([10 => '42029200']);
+        $ncm->method('reviewList')->willReturn([]);
+        $ncm->method('pushedNcms')->willReturn([]);
+        $ncm->method('products')->willReturn([['id' => 10, 'sku' => 'S10', 'product' => 'P10']]);
+        $ncm->method('channels')->willReturn([$channel]);
+
+        $report = (new ProductNcmPropagationService($ncm))->propagate($this->company(), null, true);
+
+        self::assertSame(0, $report['channels']['mercadolivre']['in_review']);
+        self::assertSame(1, $report['channels']['mercadolivre']['sent']);
+    }
+
     private function company(): People
     {
         $company = $this->createStub(People::class);
