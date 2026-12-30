@@ -12,6 +12,7 @@ use ControleOnline\Message\SendIntegrationMessage;
 use ControleOnline\Service\Marketplace\MarketplaceIntegrationHandlerInterface;
 use ControleOnline\Service\Marketplace\MarketplaceProviderRegistry;
 use ControleOnline\Service\Doctrine\DoctrinePersistRetryHelper;
+use ControleOnline\Service\RealtimeFirebase\RealtimeChannel;
 use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -422,6 +423,13 @@ class IntegrationService
             return $integration;
         }
 
+        if (RealtimeChannel::firebaseOnly($queueNane)) {
+            // No WebSocket server reads the queue any more: the event goes only to Firebase (not persisted).
+            $this->realtimeFirebase?->publish($message, $queueNane, [$device]);
+
+            return $integration;
+        }
+
         $this->persistAndDispatch($integration);
         $this->realtimeFirebase?->publish($message, $queueNane, [$device]);
 
@@ -435,10 +443,28 @@ class IntegrationService
             fn (mixed $device): bool => !($device instanceof Device && $this->deferRealtime($message, $queueName, $device))
         ));
 
+        if (RealtimeChannel::firebaseOnly($queueName)) {
+            $this->realtimeFirebase?->publish($message, $queueName, $devices);
+
+            return array_map(fn (mixed $device): Integration => $this->transientIntegration($message, $queueName, $device), $devices);
+        }
+
         $integrations = (new IntegrationBatchDispatcher($this->getManager(), $this->bus))->queueDevices($message, $queueName, $devices, $this->statusService);
         $this->realtimeFirebase?->publish($message, $queueName, $devices);
 
         return $integrations;
+    }
+
+    /** Firebase-only realtime event: same shape callers got before, never persisted. */
+    private function transientIntegration(string $message, string $queueName, mixed $device): Integration
+    {
+        $integration = new Integration();
+        $integration->setDevice($device instanceof Device ? $device : null);
+        $integration->setStatus($this->statusService->discoveryStatus('open', 'open', 'integration'));
+        $integration->setQueueName($queueName);
+        $integration->setBody($message);
+
+        return $integration;
     }
 
     /**

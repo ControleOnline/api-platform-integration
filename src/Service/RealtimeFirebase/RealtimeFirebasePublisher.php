@@ -49,7 +49,7 @@ class RealtimeFirebasePublisher implements EventSubscriberInterface
     /** @param iterable<object|null> $devices Device entities */
     public function publish(string $message, string $queueName, iterable $devices): void
     {
-        if (strcasecmp($queueName, 'Websocket') !== 0) {
+        if (!RealtimeChannel::isRealtimeQueue($queueName)) {
             return;
         }
 
@@ -119,6 +119,11 @@ class RealtimeFirebasePublisher implements EventSubscriberInterface
     {
         if ($deviceIds === []) {
             return [];
+        }
+
+        if (!RealtimeChannel::websocketQueueEnabled()) {
+            // Firebase is the only realtime channel now: the per-company opt-out would silence the device.
+            return array_values(array_map('intval', $deviceIds));
         }
 
         // On for every company by default (Luiz 29/12); a company turns it off with "realtime-firebase" = false/0.
