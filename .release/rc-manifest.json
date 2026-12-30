@@ -1,24 +1,24 @@
 {
-  "version": "1.0.140",
+  "version": "1.0.141",
   "rc": 1,
-  "branch": "rc/1.0.140-rc.1",
-  "baseMaster": "020d0f766b05e08610c931cde1e3f844154468d7",
+  "branch": "rc/1.0.141-rc.1",
+  "baseMaster": "76503dc2d89ccd8db00e3044413cefa5c575911f",
   "tasks": [
-    696
+    611
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#696"
+    "ControleOnline/api-platform-integration#611"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "020d0f766b05e08610c931cde1e3f844154468d7"
+    "ControleOnline/api-platform-integration": "76503dc2d89ccd8db00e3044413cefa5c575911f"
   },
   "sources": {
-    "pr-697": [
-      "551c9b2"
+    "pr-702": [
+      "6891c49"
     ]
   },
-  "validation": "master 1.0.139 + cherry-pick -x de #697 (limpo): WebsocketClient passa a viver na integration (mesmo FQCN); REALTIME_WEBSOCKET_QUEUE=0 => fila Websocket so vai para o Firebase, sem gravar integration. CI verde no PR. Desligamento do WebSocket (Luiz Kim 29/12 22:20 BRT).",
+  "validation": "master 1.0.140 + cherry-pick -x de #702 (limpo): NF-e automatica do ML usa o NCM do ERP (produto, depois NF-e de compra) quando o anuncio nao tem dados fiscais no ML; products:ncm:sync le a tabela files. CI verde no PR. Pedido 74623 do Jaguncos parado em invoice_pending (Luiz Kim 29/12 21:50 BRT).",
   "force_deploy": true
 }

@@ -149,7 +149,7 @@ class ProductNcmService
         );
         $index = ['notes' => 0, 'items' => 0, 'supplier' => [], 'gtin' => []];
         foreach ($notes as $note) {
-            $content = $this->connection()->fetchOne('SELECT content FROM file WHERE id = :id', ['id' => (int) $note['file_id']]);
+            $content = $this->connection()->fetchOne('SELECT content FROM files WHERE id = :id', ['id' => (int) $note['file_id']]);
             $items = is_string($content) ? NcmRules::purchaseItems($content) : [];
             if ($items === []) {
                 continue;
