@@ -120,6 +120,32 @@ final class MercadoLivreShipmentSummary
         return $value !== '' ? mb_substr($value, 0, 120) : null;
     }
 
+    /** Label shipments the seller hands over (agency, collection, post office) whose limit comes from /shipments/{id}/sla. */
+    private const SLA_LOGISTIC_TYPES = ['xd_drop_off', 'cross_docking', 'drop_off'];
+
+    /**
+     * Mercado Livre sends no `lead_time.estimated_handling_limit` on agency shipments, so "Despachar até" was empty
+     * (api-platform-integration#694). The limit is `expected_date` of GET /shipments/{id}/sla: read it while the
+     * shipment is still to be handed over and the summary has no limit yet.
+     */
+    public static function needsSla(array $summary): bool
+    {
+        return in_array((string) ($summary['logistic_type'] ?? ''), self::SLA_LOGISTIC_TYPES, true)
+            && in_array((string) ($summary['status'] ?? ''), ['pending', 'handling', 'ready_to_ship'], true)
+            && empty($summary['handling_limit']);
+    }
+
+    /** Summary with `handling_limit` = sla `expected_date` (unchanged when the answer has none). */
+    public static function withSla(array $summary, mixed $sla): array
+    {
+        $date = is_array($sla) && is_string($sla['expected_date'] ?? null) ? trim($sla['expected_date']) : '';
+        if ($date !== '' && strtotime($date) !== false) {
+            $summary['handling_limit'] = $date;
+        }
+
+        return $summary;
+    }
+
     public static function usesLabel(array $summary): bool
     {
         return in_array((string) ($summary['logistic_type'] ?? ''), self::LABEL_LOGISTIC_TYPES, true);
