@@ -55,4 +55,40 @@ class MercadoLivreInvoiceDataTest extends TestCase
         self::assertNull(MercadoLivreInvoiceData::fiscalEntry(['message' => 'Item not found.']));
         self::assertNull(MercadoLivreInvoiceData::fiscalEntry(null));
     }
+
+    public function testErpNcmFillsAListingWithoutFiscalDataInMercadoLivre(): void
+    {
+        // Listing without "dados fiscais" in Mercado Livre (fiscal_information 404): the ERP product NCM is used.
+        $fiscal = MercadoLivreInvoiceData::withErpNcm(null, ['', '8517.62.77', '85183000']);
+        self::assertSame('85176277', $fiscal['tax_information']['ncm']);
+        self::assertSame('erp', $fiscal['ncm_source']);
+        self::assertSame('single', $fiscal['type']);
+
+        $item = MercadoLivreInvoiceData::item(
+            ['item' => ['id' => 'MLB8090517872', 'title' => 'Capacete'], 'quantity' => 1, 'unit_price' => 199.9],
+            $fiscal, '2000010', 'MG', 'MG', ['csosn' => '102']
+        );
+        self::assertSame('85176277', $item['NCM']);
+        self::assertSame('5102', $item['CFOP']);
+        self::assertSame('MLB8090517872', $item['cProd']);
+    }
+
+    public function testMercadoLivreNcmWinsAndErpOnlyCompletesTheEntry(): void
+    {
+        $ml = ['type' => 'single', 'tax_information' => ['ncm' => '42029200', 'origin_detail' => '2']];
+        self::assertSame($ml, MercadoLivreInvoiceData::withErpNcm($ml, ['85176277']));
+
+        $partial = MercadoLivreInvoiceData::withErpNcm(['type' => 'single', 'sku' => 'X', 'tax_information' => ['ncm' => '', 'origin_detail' => '2', 'csosn' => '500']], ['85176277']);
+        self::assertSame(['ncm' => '85176277', 'origin_detail' => '2', 'csosn' => '500'], $partial['tax_information']);
+        self::assertSame('X', $partial['sku']);
+    }
+
+    public function testWithoutNcmAnywhereTheItemStillFails(): void
+    {
+        self::assertNull(MercadoLivreInvoiceData::withErpNcm(null, ['', '00000000', '1234', null]));
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('sem NCM nos dados fiscais do Mercado Livre nem no produto do ERP');
+        MercadoLivreInvoiceData::item(['item' => ['id' => 'MLB1'], 'quantity' => 1, 'unit_price' => 10], null, '1', 'MG', 'SP');
+    }
 }

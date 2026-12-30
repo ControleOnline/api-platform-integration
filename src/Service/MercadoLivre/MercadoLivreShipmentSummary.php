@@ -33,8 +33,13 @@ final class MercadoLivreShipmentSummary
             'mode' => (string) ($logistic['mode'] ?? $remote['mode'] ?? $current['mode'] ?? ''),
             'logistic_type' => $logisticType,
             'status' => (string) ($remote['status'] ?? $current['status'] ?? ''),
-            'substatus' => (string) ($remote['substatus'] ?? $current['substatus'] ?? ''),
+            // An answer without substatus clears it: the old one used to stick (`delivered` + `out_for_delivery`).
+            'substatus' => is_array($remote) && array_key_exists('substatus', $remote)
+                ? (string) ($remote['substatus'] ?? '')
+                : (string) ($current['substatus'] ?? ''),
             'handling_limit' => $handling['date'] ?? $current['handling_limit'] ?? null,
+            // Estimated delivery day, for "Entregas de hoje" of the picking display (CON-1814).
+            'delivery_date' => self::deliveryDate($remote) ?? ($current['delivery_date'] ?? null),
             'printed_at' => $current['printed_at'] ?? null,
             'printed_by' => $current['printed_by'] ?? null,
             'packed_at' => $current['packed_at'] ?? null,
@@ -80,6 +85,27 @@ final class MercadoLivreShipmentSummary
         return null;
     }
 
+    /** Estimated delivery date of the shipment (shipments API v1 lead_time / shipping_option), null when absent. */
+    private static function deliveryDate(?array $remote): ?string
+    {
+        if ($remote === null) {
+            return null;
+        }
+        $candidates = [
+            $remote['lead_time']['estimated_delivery_time']['date'] ?? null,
+            $remote['shipping_option']['estimated_delivery_time']['date'] ?? null,
+            $remote['lead_time']['estimated_delivery_final']['date'] ?? null,
+            $remote['shipping_option']['estimated_delivery_final']['date'] ?? null,
+        ];
+        foreach ($candidates as $date) {
+            if (is_string($date) && trim($date) !== '') {
+                return trim($date);
+            }
+        }
+
+        return null;
+    }
+
     /** A field of the shipment's receiver address (shipments API v1 or the destination of the newer one). */
     private static function receiverField(?array $remote, string $field): ?string
     {
@@ -92,6 +118,32 @@ final class MercadoLivreShipmentSummary
         $value = is_scalar($value) ? trim((string) $value) : '';
 
         return $value !== '' ? mb_substr($value, 0, 120) : null;
+    }
+
+    /** Label shipments the seller hands over (agency, collection, post office) whose limit comes from /shipments/{id}/sla. */
+    private const SLA_LOGISTIC_TYPES = ['xd_drop_off', 'cross_docking', 'drop_off'];
+
+    /**
+     * Mercado Livre sends no `lead_time.estimated_handling_limit` on agency shipments, so "Despachar até" was empty
+     * (api-platform-integration#694). The limit is `expected_date` of GET /shipments/{id}/sla: read it while the
+     * shipment is still to be handed over and the summary has no limit yet.
+     */
+    public static function needsSla(array $summary): bool
+    {
+        return in_array((string) ($summary['logistic_type'] ?? ''), self::SLA_LOGISTIC_TYPES, true)
+            && in_array((string) ($summary['status'] ?? ''), ['pending', 'handling', 'ready_to_ship'], true)
+            && empty($summary['handling_limit']);
+    }
+
+    /** Summary with `handling_limit` = sla `expected_date` (unchanged when the answer has none). */
+    public static function withSla(array $summary, mixed $sla): array
+    {
+        $date = is_array($sla) && is_string($sla['expected_date'] ?? null) ? trim($sla['expected_date']) : '';
+        if ($date !== '' && strtotime($date) !== false) {
+            $summary['handling_limit'] = $date;
+        }
+
+        return $summary;
     }
 
     public static function usesLabel(array $summary): bool
