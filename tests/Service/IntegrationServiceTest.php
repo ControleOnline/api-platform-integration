@@ -2,7 +2,9 @@
 
 namespace ControleOnline\Integration\Tests\Service;
 
+use ControleOnline\Service\RealtimeFirebase\RealtimeChannel;
 use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
+use ControleOnline\Service\Client\WebsocketClient;
 use ControleOnline\Entity\Integration;
 use ControleOnline\Entity\Device;
 use ControleOnline\Entity\DeviceConfig;
@@ -30,6 +32,62 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 
 class IntegrationServiceTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        RealtimeChannel::override(true);
+    }
+
+    protected function tearDown(): void
+    {
+        RealtimeChannel::override(null);
+    }
+
+    public function testFirebaseOnlyRealtimeEventsAreNotPersistedNorQueued(): void
+    {
+        RealtimeChannel::override(false);
+        $entityManager = $this->createMock(EntityManagerInterface::class);
+        $entityManager->expects(self::never())->method('persist');
+        $entityManager->method('isOpen')->willReturn(true);
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+        $bus = $this->createMock(MessageBusInterface::class);
+        $bus->expects(self::never())->method('dispatch');
+        $device = $this->createStub(Device::class);
+        $other = $this->createStub(Device::class);
+        $publisher = $this->createMock(RealtimeFirebasePublisher::class);
+        $publisher->expects(self::exactly(2))->method('publish');
+
+        $client = new WebsocketClient($this->buildService($entityManager, $statusService, $bus, $publisher));
+        $single = $client->push($device, '{"a":1}');
+        $many = $client->pushMany([$device, $other], '{"a":2}');
+
+        self::assertNull($single->getId());
+        self::assertSame('Websocket', $single->getQueueName());
+        self::assertCount(2, $many);
+        self::assertSame($other, $many[1]->getDevice());
+        self::assertSame('{"a":2}', $many[1]->getBody());
+    }
+
+    public function testFirebaseOnlyKeepsOtherQueuesPersisted(): void
+    {
+        RealtimeChannel::override(false);
+        $entityManager = $this->createStub(EntityManagerInterface::class);
+        $entityManager->method('getConnection')->willReturn($this->createStub(Connection::class));
+        $entityManager->method('isOpen')->willReturn(true);
+        $persisted = 0;
+        $entityManager->method('persist')->willReturnCallback(function (Integration $row) use (&$persisted): void {
+            $this->setEntityId($row, ++$persisted);
+        });
+        $statusService = $this->createStub(StatusService::class);
+        $statusService->method('discoveryStatus')->willReturn($this->createStub(Status::class));
+        $bus = $this->createStub(MessageBusInterface::class);
+        $bus->method('dispatch')->willReturnCallback(static fn (object $message) => new Envelope($message));
+
+        $service = $this->buildService($entityManager, $statusService, $bus);
+        $service->addIntegration('{"a":1}', 'PushNotification', $this->createStub(Device::class));
+
+        self::assertSame(1, $persisted);
+    }
     public function testAddManagerPushIntegrationsQueuesOnlyManagerDevicesWithToken(): void
     {
         $company = $this->createStub(People::class);
