@@ -22,13 +22,14 @@ use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
  * involved (never execute those integrations here: that would close them before the server sends them).
  * Changes made by workers (WhatsApp/e-mail queue, menu, AI replies) are sent when each Messenger message
  * or console command ends, since those have no HTTP response. Both sides are told: the provider company (analysts, CRM) and the client's
- * companies (the customer in /support). Collected during the flush, sent after it (never inside it).
+ * companies (the customer in /support). An internal message is announced only to the provider: the customer
+ * side does not even learn that it exists (api-platform-integration#684). Collected during the flush, sent after it (never inside it).
  */
 class TicketRealtimeSubscriber implements EventSubscriberInterface
 {
     private const TYPES = ['relationship', 'support', 'ia', 'triage'];
 
-    /** @var array<int, array{task: Task, interaction: ?int}> */
+    /** @var array<int, array{task: Task, interaction: ?int, client: bool, public: ?int}> client = tell the customer side too */
     private array $pending = [];
 
     public function __construct(
@@ -54,13 +55,24 @@ class TicketRealtimeSubscriber implements EventSubscriberInterface
         if ($entity instanceof TaskInteration && in_array($phase, ['postPersist', EntityChangedEvent::POST_PERSIST], true)) {
             $task = $entity->getTask();
             if ($task instanceof Task && in_array($task->getType(), self::TYPES, true) && $task->getId()) {
-                $this->pending[$task->getId()] = ['task' => $task, 'interaction' => $entity->getId()];
+                $this->collect($task);
+                $this->pending[$task->getId()]['interaction'] = $entity->getId();
+                if ($entity->getVisibility() !== 'private') {
+                    $this->pending[$task->getId()]['client'] = true;
+                    $this->pending[$task->getId()]['public'] = $entity->getId();
+                }
             }
         } elseif ($entity instanceof Task && in_array($phase, ['postUpdate', EntityChangedEvent::POST_UPDATE], true)) {
             if (in_array($entity->getType(), self::TYPES, true) && $entity->getId()) {
-                $this->pending[$entity->getId()] ??= ['task' => $entity, 'interaction' => null];
+                $this->collect($entity);
+                $this->pending[$entity->getId()]['client'] = true;
             }
         }
+    }
+
+    private function collect(Task $task): void
+    {
+        $this->pending[$task->getId()] ??= ['task' => $task, 'interaction' => null, 'client' => false, 'public' => null];
     }
 
     public function flush(): void
@@ -69,25 +81,33 @@ class TicketRealtimeSubscriber implements EventSubscriberInterface
         $this->pending = [];
         foreach ($pending as $item) {
             try {
-                $this->announce($item['task'], $item['interaction']);
+                $this->announce($item);
             } catch (\Throwable) {
                 // Realtime is best effort: the screens also reload on their own.
             }
         }
     }
 
-    private function announce(Task $task, ?int $interactionId): void
+    /** @param array{task: Task, interaction: ?int, client: bool, public: ?int} $item */
+    private function announce(array $item): void
     {
-        $event = ['event' => 'conversation_message', 'status' => 'received', 'interaction_id' => $interactionId];
-        $companies = [];
-        if ($task->getProvider() instanceof People) {
-            $companies[$task->getProvider()->getId()] = $task->getProvider();
+        $task = $item['task'];
+        $event = ['event' => 'conversation_message', 'status' => 'received'];
+        $provider = $task->getProvider();
+        if ($provider instanceof People) {
+            $this->realtime->notify($provider, $task, $event + ['interaction_id' => $item['interaction']]);
         }
+        if (!$item['client']) {
+            return;
+        }
+        $companies = [];
         foreach ($this->clientCompanies($task) as $company) {
-            $companies[$company->getId()] = $company;
+            if ($company->getId() !== $provider?->getId()) {
+                $companies[$company->getId()] = $company;
+            }
         }
         foreach ($companies as $company) {
-            $this->realtime->notify($company, $task, $event);
+            $this->realtime->notify($company, $task, $event + ['interaction_id' => $item['public']]);
         }
     }
 

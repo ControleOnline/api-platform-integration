@@ -50,6 +50,7 @@ final class TicketAiResumeServiceTest extends TestCase
         $task->setType('support');
         $task->setProvider($company);
         $task->setClient($client);
+        $task->setTaskFor(new People());
 
         $now = new \DateTime();
         $messages = [];
@@ -86,6 +87,7 @@ final class TicketAiResumeServiceTest extends TestCase
 
         self::assertTrue($service->onCustomerMessage($messages[1], $company));
         self::assertSame('auto', $task->getAiAgent());
+        self::assertNull($task->getTaskFor(), 'the AI is the responsible now (api-platform-integration#684)');
     }
 
     public function testOneUnansweredMessageDoesNotResumeYet(): void
@@ -128,6 +130,9 @@ final class TicketAiResumeServiceTest extends TestCase
         $task->setType('support');
         $task->setProvider($company);
         $task->setClient($client);
+        $responsible = new People();
+        $responsible->setName('Alexandre');
+        $task->setTaskFor($responsible);
         $row = new TaskInteration();
         $row->setTask($task);
         $row->setRegisteredBy($client);
@@ -146,7 +151,7 @@ final class TicketAiResumeServiceTest extends TestCase
         $rules->method('isCustomerSide')->willReturn(true);
         $push = $this->createMock(TicketPushService::class);
         $push->expects(self::once())->method('send')
-            ->with([7, 10], self::stringContains('sem resposta'), self::anything(), self::anything(), 'ticketEscalation')
+            ->with([7, 10], self::stringContains('sem resposta'), self::stringContains('responsável Alexandre não respondeu'), self::anything(), 'ticketEscalation')
             ->willReturn(2);
 
         $service = new TicketAiResumeService($em, $attendance, $rules, $this->createStub(IntegrationService::class), $push);

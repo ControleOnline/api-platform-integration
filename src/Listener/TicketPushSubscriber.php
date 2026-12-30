@@ -16,15 +16,16 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 
 /**
  * Request pushes (app-community#1598), relationship and support:
- * - new message: the responsible person and the customer (requester), never the author;
- *   private notes only reach the responsible person;
+ * - new message (api-platform-integration#684): the responsible person hears of everything someone else writes,
+ *   public or private; the customer (requester) hears of public answers only, never of a private note. While the
+ *   AI attends the request the AI is the responsible: nobody of the company is warned;
  * - responsible changed: the responsible person;
  * - new request (created, escalated by the AI from an /ai chat, or out of the triage menu): the responsible
  *   person, whoever answers that context and the company's owners/directors/managers/admins
  *   (api-platform-integration#267). The first message of that request does not repeat the warning;
- * - customer contacts the AI is triaging (types ia/triage, the /ia tab): a new contact and every new customer
- *   message reach the responsible person, else whoever answers support and the company's admins. The internal
- *   /ai chat (announce channel mcp) never pushes.
+ * - customer contacts (types ia/triage, the /ia tab): a new contact and a customer message while no AI attends
+ *   it reach the responsible person, else whoever answers support and the company's admins. The internal /ai
+ *   chat (announce channel mcp) never pushes.
  */
 class TicketPushSubscriber implements EventSubscriberInterface
 {
@@ -115,12 +116,19 @@ class TicketPushSubscriber implements EventSubscriberInterface
         $this->dispatch($task, $recipients, $task->getRegisteredBy(), 'Novo contato', $this->label($task), true, true);
     }
 
-    /** A customer message in a contact: the company hears of it (the AI and the attendants' own replies do not push). */
+    /** The AI answers this conversation: nobody of the company is waited for. */
+    private static function aiAttends(Task $task): bool
+    {
+        return trim((string) $task->getAiAgent()) !== '';
+    }
+
+    /** A customer message in a contact no AI attends: the company hears of it (the attendants' own replies do not push). */
     private function onContactMessage(TaskInteration $interaction): void
     {
         $task = $interaction->getTask();
         $author = $interaction->getRegisteredBy();
-        if ($interaction->getType() !== 'comment' || !$author instanceof People || !$this->ticketRules->isCustomerSide($task, $author)) {
+        if ($interaction->getType() !== 'comment' || self::aiAttends($task) || !$author instanceof People
+            || !$this->ticketRules->isCustomerSide($task, $author)) {
             return;
         }
         $from = $author->getAlias() ?: $author->getName();
@@ -141,12 +149,15 @@ class TicketPushSubscriber implements EventSubscriberInterface
             return;
         }
         $author = $interaction->getRegisteredBy();
-        $recipients = [$task->getTaskFor()];
-        // No responsible yet (e.g. a WhatsApp message and no responder configured for the rule):
-        // whoever may answer that context is warned, so the customer is never left unseen.
-        if (!$task->getTaskFor() && $task->getProvider() && $author instanceof People
-            && $this->ticketRules->isCustomerSide($task, $author)) {
-            $recipients = array_merge($recipients, $this->ticketRules->responders($task->getProvider(), (string) $task->getType()));
+        $recipients = [];
+        if (!self::aiAttends($task)) {
+            $recipients = [$task->getTaskFor()];
+            // No responsible yet (e.g. a WhatsApp message and no responder configured for the rule):
+            // whoever may answer that context is warned, so the customer is never left unseen.
+            if (!$task->getTaskFor() && $task->getProvider() && $author instanceof People
+                && $this->ticketRules->isCustomerSide($task, $author)) {
+                $recipients = $this->ticketRules->responders($task->getProvider(), (string) $task->getType());
+            }
         }
         if ($interaction->getVisibility() !== 'private') {
             $recipients[] = $this->requester($task);
