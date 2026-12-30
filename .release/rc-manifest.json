@@ -1,24 +1,24 @@
 {
-  "version": "1.0.139",
+  "version": "1.0.140",
   "rc": 1,
-  "branch": "rc/1.0.139-rc.1",
-  "baseMaster": "d61f09c6705167b8ff29f897d5c4d4a9a34e54f2",
+  "branch": "rc/1.0.140-rc.1",
+  "baseMaster": "020d0f766b05e08610c931cde1e3f844154468d7",
   "tasks": [
-    681
+    696
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#681"
+    "ControleOnline/api-platform-integration#696"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d61f09c6705167b8ff29f897d5c4d4a9a34e54f2"
+    "ControleOnline/api-platform-integration": "020d0f766b05e08610c931cde1e3f844154468d7"
   },
   "sources": {
-    "pr-682": [
-      "720bb78"
+    "pr-697": [
+      "551c9b2"
     ]
   },
-  "validation": "master 1.0.138 + cherry-pick -x de #682 (limpo): Embalados (worked_today) tira pacote que já saiu (shipped/delivered/not_delivered, ready_to_ship dropped_off/picked_up/in_hub/in_warehouse, cancelado); embalados hoje que saíram vão para left_today (reimpressão por pedido continua). CI verde no PR. CON-1814 (Kim 29/12 17:47 BRT).",
+  "validation": "master 1.0.139 + cherry-pick -x de #697 (limpo): WebsocketClient passa a viver na integration (mesmo FQCN); REALTIME_WEBSOCKET_QUEUE=0 => fila Websocket so vai para o Firebase, sem gravar integration. CI verde no PR. Desligamento do WebSocket (Luiz Kim 29/12 22:20 BRT).",
   "force_deploy": true
 }
