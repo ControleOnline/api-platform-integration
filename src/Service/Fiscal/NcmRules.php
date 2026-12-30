@@ -119,6 +119,50 @@ final class NcmRules
     }
 
     /**
+     * The two candidates kept on the review list ("nfe:<ncm>;ml:<ncm>"); a missing or invalid side is null.
+     *
+     * @return array{nfe: ?string, ml: ?string}
+     */
+    public static function reviewCandidates(string $review): array
+    {
+        $out = ['nfe' => null, 'ml' => null];
+        foreach (explode(';', $review) as $part) {
+            [$key, $value] = array_pad(explode(':', $part, 2), 2, '');
+            $key = trim($key);
+            if (array_key_exists($key, $out)) {
+                $out[$key] = self::normalize($value);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * NCM approved by the operator for a product on the review list: either an explicit NCM or one side of the
+     * divergence ($accept = "nfe" | "ml"). Null when nothing valid was chosen, or when both are given and differ.
+     */
+    public static function resolveReview(string $review, ?string $ncm, ?string $accept): ?string
+    {
+        $hasExplicit = $ncm !== null && trim($ncm) !== '';
+        $explicit = $hasExplicit ? self::normalize($ncm) : null;
+        if ($hasExplicit && $explicit === null) {
+            return null;
+        }
+        $picked = null;
+        if ($accept !== null && trim($accept) !== '') {
+            $picked = self::reviewCandidates($review)[trim($accept)] ?? null;
+            if ($picked === null) {
+                return null;
+            }
+        }
+        if ($explicit !== null && $picked !== null && $explicit !== $picked) {
+            return null;
+        }
+
+        return $explicit ?? $picked;
+    }
+
+    /**
      * NCM carried by a listing payload: item.ncm, item.fiscal_information.ncm or item.tax_information.ncm
      * (accepted spellings of the same field). Null when absent or invalid.
      *

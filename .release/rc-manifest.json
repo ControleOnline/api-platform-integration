@@ -1,8 +1,8 @@
 {
-  "version": "1.0.141",
+  "version": "1.0.142",
   "rc": 1,
-  "branch": "rc/1.0.141-rc.1",
-  "baseMaster": "76503dc2d89ccd8db00e3044413cefa5c575911f",
+  "branch": "rc/1.0.142-rc.1",
+  "baseMaster": "9625b6502c4928b75f12a98e69b53414690fdd27",
   "tasks": [
     611
   ],
@@ -12,13 +12,17 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "76503dc2d89ccd8db00e3044413cefa5c575911f"
+    "ControleOnline/api-platform-integration": "9625b6502c4928b75f12a98e69b53414690fdd27"
   },
   "sources": {
-    "pr-702": [
-      "6891c49"
+    "pr-705": [
+      "77b31cc8e84b5775d19cce1a049686c75a8d5e79"
     ]
   },
-  "validation": "master 1.0.140 + cherry-pick -x de #702 (limpo): NF-e automatica do ML usa o NCM do ERP (produto, depois NF-e de compra) quando o anuncio nao tem dados fiscais no ML; products:ncm:sync le a tabela files. CI verde no PR. Pedido 74623 do Jaguncos parado em invoice_pending (Luiz Kim 29/12 21:50 BRT).",
+  "alreadyInMaster": {
+    "pr-616": "a2e1cfb",
+    "pr-702": "6891c49 (v1.0.141-rc.1)"
+  },
+  "validation": "master 1.0.141-rc.1 + cherry-pick -x of 77b31cc (#705, clean): products:ncm:review approves the NCM and clears ncm_review; maintenance routine products_ncm_propagate (off until scheduled) sends only approved NCM. Files identical to dev@38d86bc. QA accepted dev@38d86bc, Security accepted dev@38d86bc.",
   "force_deploy": true
 }
