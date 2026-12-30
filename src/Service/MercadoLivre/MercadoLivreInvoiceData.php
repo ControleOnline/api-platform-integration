@@ -170,8 +170,35 @@ final class MercadoLivreInvoiceData
     }
 
     /**
+     * Fiscal data of the listing completed with the NCM kept in the ERP (product NCM, then purchase NF-e) when
+     * Mercado Livre has none: a listing without "dados fiscais" in Mercado Livre must not block the sale NF-e
+     * when the ERP knows the product's NCM. The NCM registered in Mercado Livre always wins.
+     *
+     * @param list<mixed> $erpCandidates NCMs from the ERP, in order of preference
+     */
+    public static function withErpNcm(?array $fiscal, array $erpCandidates): ?array
+    {
+        $tax = is_array($fiscal['tax_information'] ?? null) ? $fiscal['tax_information'] : [];
+        if (strlen((string) preg_replace('/\D+/', '', (string) ($tax['ncm'] ?? ''))) === 8) {
+            return $fiscal;
+        }
+        foreach ($erpCandidates as $candidate) {
+            $ncm = (string) preg_replace('/\D+/', '', is_scalar($candidate) ? (string) $candidate : '');
+            if (strlen($ncm) === 8 && $ncm !== '00000000') {
+                $fiscal = is_array($fiscal) ? $fiscal : ['type' => 'single'];
+                $fiscal['tax_information'] = ['ncm' => $ncm] + $tax;
+                $fiscal['ncm_source'] = 'erp';
+
+                return $fiscal;
+            }
+        }
+
+        return $fiscal;
+    }
+
+    /**
      * Item of the invoice from an order item and the fiscal data registered for it in Mercado Livre
-     * (GET /items/{id}/fiscal_information/detail). Throws when the NCM is missing.
+     * (GET /items/{id}/fiscal_information/detail), completed with the ERP NCM. Throws when the NCM is missing.
      */
     public static function item(array $orderItem, ?array $fiscal, string $orderId, string $emitUf, string $destUf, array $defaults = []): array
     {
@@ -180,7 +207,7 @@ final class MercadoLivreInvoiceData
         $title = trim((string) ($item['title'] ?? $fiscal['title'] ?? 'Produto'));
         $ncm = (string) preg_replace('/\D+/', '', (string) ($tax['ncm'] ?? ''));
         if (strlen($ncm) !== 8) {
-            throw new \RuntimeException(sprintf('Anúncio %s sem NCM nos dados fiscais do Mercado Livre.', (string) ($item['id'] ?? '?')));
+            throw new \RuntimeException(sprintf('Anúncio %s sem NCM nos dados fiscais do Mercado Livre nem no produto do ERP (NCM do produto ou NF-e de compra).', (string) ($item['id'] ?? '?')));
         }
         if (($fiscal['type'] ?? 'single') === 'bundle') {
             throw new \RuntimeException(sprintf('Anúncio %s é um kit nos dados fiscais do ML: emita esta nota no Faturador.', (string) ($item['id'] ?? '?')));
