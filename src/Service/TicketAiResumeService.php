@@ -163,7 +163,12 @@ class TicketAiResumeService
         $first = $streak[0] ?? null;
         $waitingMinutes = $first ? intdiv(max(0, $now->getTimestamp() - $first->getCreatedAt()->getTimestamp()), 60) : 0;
 
+        $responsible = $task->getTaskFor();
         $task->setAiAgent('auto');
+        // Same rule as "Acionar IA": the AI is the responsible now; an opportunity keeps its salesman.
+        if ($task->getType() !== TicketRulesService::RELATIONSHIP) {
+            $task->setTaskFor(null);
+        }
         $task->setAlterDate(new \DateTime('now'));
         $note = new TaskInteration();
         $note->setTask($task);
@@ -216,7 +221,7 @@ class TicketAiResumeService
         return $this->ticketPush->send(
             $recipients,
             sprintf('Chamado sem resposta há %d minutos', $waitingMinutes),
-            self::escalationText($task, $first, $waitingMinutes),
+            self::escalationText($task, $first, $waitingMinutes, $responsible),
             (int) $task->getId(),
             'ticketEscalation',
             (string) $task->getType(),
@@ -224,11 +229,11 @@ class TicketAiResumeService
     }
 
     /** Clear escalation text (Luiz, 17/12 20:52): who, when, responsible, how long. Link rides in the push. */
-    public static function escalationText(Task $task, ?TaskInteration $firstUnanswered, int $waitingMinutes): string
+    public static function escalationText(Task $task, ?TaskInteration $firstUnanswered, int $waitingMinutes, ?People $responsible = null): string
     {
         $client = $task->getClient();
         $clientName = $client instanceof People ? trim((string) ($client->getAlias() ?: $client->getName())) : '';
-        $responsible = $task->getTaskFor();
+        $responsible ??= $task->getTaskFor();
         $responsibleName = $responsible instanceof People
             ? trim((string) ($responsible->getAlias() ?: $responsible->getName()))
             : '';
