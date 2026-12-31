@@ -8,8 +8,8 @@ namespace WebhookWorker;
  * Webhook worker (api-platform-integration#455). It has no database credential: it takes events from
  * Firebase, sends them in batches to the internal endpoint of the API (which processes and records them)
  * and applies the answer: delete the event, register a failed attempt or leave it for later.
- * An event only leaves Firebase after the API stored it in MySQL. Then the worker asks the API to execute what was
- * stored, waits for the end and finishes: nothing depends on a schedule.
+ * An event only leaves Firebase after the API stored it in MySQL. Messenger executes it
+ * there; the worker waits for the end and finishes: nothing depends on a schedule.
  */
 final class Worker
 {
