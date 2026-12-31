@@ -3,7 +3,7 @@
 // Copy to config.php OUTSIDE the docroot (chmod 600). Never commit the filled file.
 return [
     'WEBHOOK_RECEIVER_ENABLED' => '0', // '1' only after the Firestore test
-    'FIRESTORE_PROJECT' => 'controleonline-integrations',
+    'FIRESTORE_PROJECT' => 'controle-online',
     'FIRESTORE_CREDENTIALS' => __DIR__ . '/secrets/webhook-writer.json',
     'WEBHOOK_SPOOL_DIR' => __DIR__ . '/spool',
     'WHATSAPP_CLOUD_VERIFY_TOKEN' => '', // same value as the API
