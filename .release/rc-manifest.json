@@ -1,8 +1,8 @@
 {
-  "version": "1.0.155",
+  "version": "1.0.156",
   "rc": 1,
-  "branch": "rc/1.0.155-rc.1",
-  "baseMaster": "27567b4f56b26ac57d3d6a534989be1159c6875a",
+  "branch": "rc/1.0.156-rc.1",
+  "baseMaster": "05e742393178ab06f24c51a1b083c1232b9c1871",
   "tasks": [
     455
   ],
@@ -12,12 +12,12 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "27567b4f56b26ac57d3d6a534989be1159c6875a"
+    "ControleOnline/api-platform-integration": "05e742393178ab06f24c51a1b083c1232b9c1871"
   },
   "sources": {
     "task-455": [
-      "f9126a78bef3e479b9c16c1a2ebe3b4d4f4d897d"
+      "acc0ce5187c21c04c6f24238596f75e49d2922d3"
     ]
   },
-  "validation": "master + commit do vigia da task #455, testado na DD"
+  "validation": "master + um commit, com testes. Producao autorizada pelo solicitante."
 }
