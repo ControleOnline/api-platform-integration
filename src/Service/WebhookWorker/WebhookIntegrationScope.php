@@ -7,7 +7,7 @@ namespace ControleOnline\Service\WebhookWorker;
 /**
  * While a stored webhook is handed to its handler (KernelWebhookDispatcher), knows which `integration` rows belong
  * to the event: they get a key made of the event, so an event tried again finds the row of its first try, and the
- * worker executes them right after deleting the event from Firebase (api-platform-integration#455). Outside a
+ * worker waits for them right after deleting the event from Firebase (api-platform-integration#455). Outside a
  * scope nothing changes for the callers of IntegrationService.
  */
 final class WebhookIntegrationScope
