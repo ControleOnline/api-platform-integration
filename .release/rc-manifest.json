@@ -1,8 +1,8 @@
 {
-  "version": "1.0.147",
+  "version": "1.0.148",
   "rc": 1,
-  "branch": "rc/1.0.147-rc.1",
-  "baseMaster": "fd397828635783717c19227ea46051555672f09a",
+  "branch": "rc/1.0.148-rc.1",
+  "baseMaster": "ecfff7d69699a9bd27dfebf13f51734c56768393",
   "tasks": [
     455
   ],
@@ -12,12 +12,12 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "fd397828635783717c19227ea46051555672f09a"
+    "ControleOnline/api-platform-integration": "ecfff7d69699a9bd27dfebf13f51734c56768393"
   },
   "sources": {
     "task-455": [
-      "5226168b64a57e422a59f45cd72bf31972deaaa8"
+      "9cf31d710f0a5d4d46013d8bb6b04a302bc42e6b"
     ]
   },
-  "validation": "master + um commit da task #455, so receptor e listener. A API nao muda."
+  "validation": "master + um commit da task #455, com teste. Sem migration."
 }
