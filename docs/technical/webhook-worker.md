@@ -21,7 +21,7 @@ worker (webhook-worker/, sem credencial de banco)
    lê o evento ─POST /webhook/internal/v1/batch─> API   (segredo + IP de origem ou identidade do Google)
       API: handler atual → linha em `integration` gravada (commit) → consolidação no banco central → "delete"
    o worker apaga o evento do Firebase
-   o worker chama POST /webhook/internal/v1/execute {domain, rows}, espera a execução terminar e encerra
+   o Messenger executa a linha; o worker espera o fim em POST /webhook/internal/v1/execute e encerra
 ```
 
 | Integração | Projeto |
@@ -43,9 +43,11 @@ worker (webhook-worker/, sem credencial de banco)
 ## Regras de processamento (na API)
 
 - `delete` só depois do commit da linha. Resposta perdida: o evento volta e encontra a mesma linha.
-- **Execução**: pedida pelo worker logo depois de apagar o evento, no contexto do worker do Messenger (banco e
-  `APP_DOMAIN` do tenant, sem requisição nem usuário) e com a mesma trava por linha. Linha ocupada ou API fora: o
-  worker insiste por cerca de 1 min.
+- **Execução**: sempre pelo Messenger, em linha de comando, no banco do tenant. O worker chama
+  `POST /webhook/internal/v1/execute` só para esperar o fim: nada é executado por HTTP, porque há serviços que mudam de
+  comportamento quando existe uma requisição (o `OrderProductService` recalcula o pedido).
+- **Linhas paradas**: `POST /webhook/internal/v1/stopped` conta, por tenant, as linhas de webhook abertas ou em
+  `processing` há mais de N minutos. O vigia avisa; linha velha nunca é executada sozinha.
 - **Reserva sem cron**: junto com a linha saem mensagens atrasadas do Messenger (3 min, 20 min e 2 h). Linha já
   terminada ignora; linha perdida num deploy ou presa em `processing` por um processo que morreu é retomada sem gastar
   tentativa; na última, se continuar derrubando o processo, vira `error`.
