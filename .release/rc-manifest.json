@@ -1,26 +1,23 @@
 {
-  "version": "1.0.154",
+  "version": "1.0.155",
   "rc": 1,
-  "branch": "rc/1.0.154-rc.1",
-  "baseMaster": "fb326ac07a9023c81e28decc00951bbc0812104e",
+  "branch": "rc/1.0.155-rc.1",
+  "baseMaster": "27567b4f56b26ac57d3d6a534989be1159c6875a",
   "tasks": [
-    2343
+    455
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#586"
+    "ControleOnline/api-platform-integration#455"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "fafc6d7c13d20b5b664595ce547c1bf7cff5cb4e"
+    "ControleOnline/api-platform-integration": "27567b4f56b26ac57d3d6a534989be1159c6875a"
   },
   "sources": {
-    "task-586": [
-      "839b5ab",
-      "0b635a6"
+    "task-455": [
+      "f9126a78bef3e479b9c16c1a2ebe3b4d4f4d897d"
     ]
   },
-  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
-  "force_deploy": true,
-  "baseTag": "v1.0.123-rc.1"
+  "validation": "master + commit do vigia da task #455, testado na DD"
 }
