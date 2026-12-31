@@ -24,4 +24,15 @@ final class WebhookBaseUrl
             ? self::PRODUCTION_WEBHOOK_BASE
             : rtrim($fallbackBase, '/');
     }
+
+    /**
+     * True when a URL registered at a provider still points to the production API host and the same
+     * path now belongs to the production webhook host. Never true from dev/staging or a custom base.
+     */
+    public static function isLegacyUrl(string $registered, string $target): bool
+    {
+        return str_starts_with($target, self::PRODUCTION_WEBHOOK_BASE . '/')
+            && strtolower((string) parse_url($registered, PHP_URL_HOST)) === self::PRODUCTION_API_HOST
+            && parse_url($registered, PHP_URL_PATH) === parse_url($target, PHP_URL_PATH);
+    }
 }

@@ -28,4 +28,18 @@ class WebhookBaseUrlTest extends TestCase
 
         self::assertSame('https://hooks.example.test', WebhookBaseUrl::resolve('https://api.controleonline.com'));
     }
+
+    public function testOnlyProductionApiRegistrationsOfTheSamePathAreMoved(): void
+    {
+        $target = 'https://webhook.controleonline.com/webhook/asaas/return/7';
+
+        self::assertTrue(WebhookBaseUrl::isLegacyUrl('https://api.controleonline.com/webhook/asaas/return/7', $target));
+        self::assertFalse(WebhookBaseUrl::isLegacyUrl($target, $target));
+        self::assertFalse(WebhookBaseUrl::isLegacyUrl('https://api.controleonline.com/webhook/asaas/return/8', $target));
+        self::assertFalse(WebhookBaseUrl::isLegacyUrl('https://other.example.test/webhook/asaas/return/7', $target));
+        self::assertFalse(WebhookBaseUrl::isLegacyUrl(
+            'https://api.controleonline.com/webhook/asaas/return/7',
+            'https://dd.controleonline.com/webhook/asaas/return/7',
+        ));
+    }
 }
