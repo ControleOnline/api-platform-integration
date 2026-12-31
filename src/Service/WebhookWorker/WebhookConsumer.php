@@ -9,7 +9,7 @@ namespace ControleOnline\Service\WebhookWorker;
  * For each event:
  *
  *   1. already consolidated (a previous run died after consolidating, before deleting)  -> delete from the queue
- *   2. dispatch to the current handler (writes the tenant `integration` row / processes)
+ *   2. dispatch to the current handler (writes the tenant `integration` row) and process that row
  *   3. 2xx  -> consolidation row (central database) first, then delete from the queue
  *      API unavailable (DispatchOutcome::isTransient: unreachable, 429, 502/503/504) -> the round stops
  *               right there and nothing is counted: the events stay queued without consuming attempts,
@@ -18,6 +18,8 @@ namespace ControleOnline\Service\WebhookWorker;
  *      500   -> ambiguous (API/database down or a handler bug for this event): it only counts as an
  *               attempt when the same round proved the API healthy (another event got 2xx/4xx);
  *               otherwise it is deferred, untouched.
+ *      processing failed   -> attempt counted, the row runs again (Messenger or the next attempt); once the
+ *               row has no retries left the event is dead at once; busy -> untouched, the others go on
  *      other (4xx: handler refused, e.g. invalid signature) -> attempt counted in the queue with a growing
  *               back-off; at MAX_ATTEMPTS the event is moved to the central database as `dead` (with its
  *               payload, replayable with webhooks:replay-dead) and deleted, so the queue is always empty
@@ -85,6 +87,10 @@ final class WebhookConsumer
                 ++$result['deferred'];
                 break;
             }
+            if ($status === DispatchOutcome::PROCESSING_BUSY) {
+                ++$result['deferred'];
+                continue;
+            }
             if ($status === 500) {
                 $ambiguous[] = [$event, $status, $error];
                 continue;
@@ -115,7 +121,7 @@ final class WebhookConsumer
             $this->consolidation->record($provider, $id, ConsolidationStore::DONE, $status, $attempts, $received, null, null, $now);
             $this->queue->delete($provider, $id);
             ++$result['done'];
-        } elseif ($attempts >= self::MAX_ATTEMPTS) {
+        } elseif ($attempts >= self::MAX_ATTEMPTS || $status === DispatchOutcome::PROCESSING_FAILED) {
             $this->consolidation->record($provider, $id, ConsolidationStore::DEAD, $status, $attempts, $received, $error, StoredRequest::payload($event), $now);
             $this->queue->delete($provider, $id);
             ++$result['dead'];

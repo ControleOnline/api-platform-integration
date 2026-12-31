@@ -124,10 +124,17 @@ final class ReceiverTest extends TestCase
         $hex = hash_hmac('sha256', $body, 's3cret');
         $good = $scheme === 'hex' ? $hex : 'sha256=' . $hex;
 
-        self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [$header => $scheme === 'hex' ? str_repeat('0', 64) : 'sha256=bad'], $body)[0]);
-        self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [], $body)[0], 'missing signature');
-        self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [$header => $good], $body . ' ')[0], 'body changed by one byte');
-        self::assertSame([], $this->stored, 'forged events are never stored');
+        if ($provider === 'ifood') {
+            // An order signed with a secret this host does not know is kept for the API to decide.
+            self::assertSame(202, $this->receiver($secrets)->handle('POST', $path, '', [$header => 'bad'], $body)[0]);
+            self::assertSame('invalid', $this->stored[0][2]['signature']);
+            $this->stored = [];
+        } else {
+            self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [$header => $scheme === 'hex' ? str_repeat('0', 64) : 'sha256=bad'], $body)[0]);
+            self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [], $body)[0], 'missing signature');
+            self::assertSame(401, $this->receiver($secrets)->handle('POST', $path, '', [$header => $good], $body . ' ')[0], 'body changed by one byte');
+            self::assertSame([], $this->stored, 'forged events are never stored');
+        }
 
         self::assertSame($ok, $this->receiver($secrets)->handle('POST', $path, '', [$header => $good], $body)[0]);
         self::assertSame([$provider, 'ok'], [$this->stored[0][0], $this->stored[0][2]['signature']]);
@@ -135,6 +142,71 @@ final class ReceiverTest extends TestCase
 
         self::assertSame($ok, $this->receiver()->handle('POST', $path, '', [], $body)[0], 'no global secret: stored unchecked, the handler validates');
         self::assertSame('unchecked', $this->stored[1][2]['signature']);
+    }
+
+    /** The API answers a KEEPALIVE with the stores that stay online (iFoodController): same answer here. */
+    public function testIfoodKeepaliveIsAnsweredLikeTheApi(): void
+    {
+        $env = ['WEBHOOK_SECRET_IFOOD' => 'app-one, app-two'];
+        $sign = static fn (string $body, string $secret = 'app-two'): array => ['x-ifood-signature' => hash_hmac('sha256', $body, $secret)];
+        $post = fn (string $body, array $headers): array => $this->receiver($env)->handle('POST', '/webhook/ifood', '', $headers, $body, 1_700_000_100);
+
+        $one = '{"code":"KEEPALIVE","fullCode":"KEEPALIVE","id":"k1","merchantIds":["m-1","m-2","m-1",""]}';
+        self::assertSame([202, ['merchantIds' => ['m-1', 'm-2']], []], $post($one, $sign($one)));
+        self::assertSame([202, ['merchantIds' => ['m-1', 'm-2']], []], $post($one, $sign($one, 'app-one')));
+
+        $app = '{"code":"KEEPALIVE","id":"k2"}';
+        self::assertSame([202, ['accepted' => true, 'queued' => 0], []], $post($app, $sign($app)));
+
+        self::assertSame(401, $post($one, ['x-ifood-signature' => 'bad'])[0]);
+        self::assertSame(401, $post($one, [])[0]);
+        self::assertSame(503, $this->receiver()->handle('POST', '/webhook/ifood', '', $sign($one), $one)[0], 'no secret: never a wrong 2xx');
+    }
+
+    public function testKeepaliveGoesToFirebaseOncePerIntervalAndNeverDependsOnIt(): void
+    {
+        $body = '{"code":"KEEPALIVE","merchantIds":["m-1"]}';
+        $env = ['WEBHOOK_SECRET_IFOOD' => 's'];
+        $headers = ['x-ifood-signature' => hash_hmac('sha256', $body, 's')];
+        $seen = [];
+        $receiver = new Receiver(
+            function (string $p, string $id, array $doc): void {
+                $this->stored[] = [$p, $id, $doc];
+            },
+            static fn (string $name): string => $env[$name] ?? '',
+            null,
+            static function (string $key) use (&$seen): bool {
+                $new = !isset($seen[$key]);
+                $seen[$key] = true;
+
+                return $new;
+            },
+        );
+        foreach ([0, 30, 60, 290, 300] as $second) {
+            self::assertSame(['merchantIds' => ['m-1']], $receiver->handle('POST', '/webhook/ifood', '', $headers, $body, 1_700_000_100 + $second)[1]);
+        }
+        self::assertCount(2, $this->stored);
+        self::assertSame($body, $this->stored[0][2]['body']);
+
+        self::assertSame([202, ['merchantIds' => ['m-1']], []], $this->receiver($env, true)->handle('POST', '/webhook/ifood', '', $headers, $body), 'Firestore down');
+    }
+
+    public function testOrderDeliveredTogetherWithAKeepaliveIsStored(): void
+    {
+        $body = '[{"code":"KEEPALIVE","merchantIds":["m-1"]},{"code":"PLC","fullCode":"PLACED","orderId":"o-1"}]';
+        $r = $this->receiver(['WEBHOOK_SECRET_IFOOD' => 's']);
+        $headers = ['x-ifood-signature' => hash_hmac('sha256', $body, 's')];
+
+        self::assertSame([202, ['merchantIds' => ['m-1']], []], $r->handle('POST', '/webhook/ifood', '', $headers, $body));
+        self::assertSame($body, $this->stored[0][2]['body']);
+        self::assertSame(401, $r->handle('POST', '/webhook/ifood', '', ['x-ifood-signature' => 'bad'], $body)[0]);
+        self::assertCount(1, $this->stored);
+    }
+
+    public function test99FoodReadsErrno(): void
+    {
+        $answer = $this->receiver()->handle('POST', '/webhook/99food', '', [], '{"type":"orderNew"}')[1];
+        self::assertSame([0, 'ok'], [$answer['errno'], $answer['errmsg']]);
     }
 
     public static function signedProviders(): array

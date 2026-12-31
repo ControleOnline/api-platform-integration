@@ -12,6 +12,9 @@ namespace WebhookReceiver;
  * fed by the worker (webhook-worker/). Signature is checked here only for providers whose secret is global
  * (env WEBHOOK_SECRET_*, see SIGNATURES); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
  * database) are checked by the real handler when the worker processes the event.
+ *
+ * iFood KEEPALIVE is the only delivery answered with content: iFood keeps online the stores listed in the
+ * answer (see ifoodKeepalive).
  */
 final class Receiver
 {
@@ -51,9 +54,18 @@ final class Receiver
         'clicksign' => ['content-hmac', 'sha256=', 'WEBHOOK_SECRET_CLICKSIGN'],
     ];
 
+    /** One KEEPALIVE per interval still goes to the API: its monitor alerts after 15 minutes without iFood (#390). */
+    private const KEEPALIVE_SAMPLE_SECONDS = 300;
+
     /** @param \Closure(string $provider, string $id, array $document): void $store throws on failure
-     *  @param \Closure(string $name): string $env */
-    public function __construct(private readonly \Closure $store, private readonly \Closure $env, private readonly ?\Closure $spool = null)
+     *  @param \Closure(string $name): string $env
+     *  @param (\Closure(string $key): bool)|null $firstTime true once per key; spares a Firestore write per KEEPALIVE */
+    public function __construct(
+        private readonly \Closure $store,
+        private readonly \Closure $env,
+        private readonly ?\Closure $spool = null,
+        private readonly ?\Closure $firstTime = null,
+    )
     {
     }
 
@@ -100,10 +112,63 @@ final class Receiver
         }
 
         $signature = $this->checkSignature($provider, $headers, $body);
-        if ($signature === 'invalid') {
+        $keepalive = $provider === 'ifood' ? $this->ifoodKeepalive($signature, $body) : null;
+        if ($keepalive !== null && $keepalive['only'] && $keepalive['status'] === 202) {
+            $bucket = 'keepalive-' . intdiv($now, self::KEEPALIVE_SAMPLE_SECONDS);
+            if ($this->firstTime === null || ($this->firstTime)($bucket)) {
+                try {
+                    ($this->store)($provider, hash('sha256', $provider . "\n" . $bucket), self::document($provider, $method, $path, $query, $headers, $body, $signature, $now));
+                } catch (\Throwable $exception) {
+                    // Only the monitor misses it; the stores must stay online.
+                    error_log('[webhook-receiver] ifood keepalive not stored: ' . $exception->getMessage());
+                }
+            }
+        }
+        if ($keepalive !== null && ($keepalive['only'] || $keepalive['status'] !== 202)) {
+            return [$keepalive['status'], $keepalive['answer'], []];
+        }
+        // iFood orders: a secret this host does not know must not lose the order. The API knows every secret
+        // and decides; a forged one is refused there and never processed.
+        if ($signature === 'invalid' && $provider !== 'ifood') {
             return [401, ['error' => 'invalid signature'], []];
         }
 
+        // Identical redelivery (provider retry) collapses into the same document.
+        $id = hash('sha256', implode("\n", [$provider, strtoupper($method), $path, $query, $body]));
+        $document = self::document($provider, $method, $path, $query, $headers, $body, $signature, $now);
+
+        try {
+            ($this->store)($provider, $id, $document);
+        } catch (\Throwable $exception) {
+            if ($this->spool !== null) {
+                try {
+                    // Firestore down: keep the event on local disk (drained by bin/drain-spool.php) and still answer 2xx.
+                    ($this->spool)($provider, $id, $document);
+
+                    return [in_array($provider, self::ACCEPTED_202, true) ? 202 : 200, self::accepted($provider, $id, $keepalive) + ['spooled' => true], []];
+                } catch (\Throwable) {
+                }
+            }
+            error_log('[webhook-receiver] ' . $provider . ' not stored: ' . $exception->getMessage());
+
+            return [503, ['accepted' => false, 'error' => 'temporarily unavailable'], ['Retry-After' => '30']];
+        }
+
+        return [in_array($provider, self::ACCEPTED_202, true) ? 202 : 200, self::accepted($provider, $id, $keepalive), []];
+    }
+
+    /** Body the provider expects: 99Food reads errno; a mixed iFood delivery still lists the stores online. */
+    private static function accepted(string $provider, string $id, ?array $keepalive): array
+    {
+        return match (true) {
+            $keepalive !== null => $keepalive['answer'],
+            $provider === 'food99' => ['errno' => 0, 'errmsg' => 'ok', 'id' => $id],
+            default => ['accepted' => true, 'id' => $id],
+        };
+    }
+
+    private static function document(string $provider, string $method, string $path, string $query, array $headers, string $body, string $signature, int $now): array
+    {
         $clean = [];
         foreach ($headers as $name => $value) {
             $name = strtolower($name);
@@ -113,9 +178,8 @@ final class Receiver
         }
         ksort($clean);
         $binary = !mb_check_encoding($body, 'UTF-8');
-        // Identical redelivery (provider retry) collapses into the same document.
-        $id = hash('sha256', implode("\n", [$provider, strtoupper($method), $path, $query, $body]));
-        $document = [
+
+        return [
             'integration' => $provider,
             'method' => strtoupper($method),
             'path' => $path,
@@ -127,25 +191,52 @@ final class Receiver
             'attempts' => 0,
             'receivedAt' => gmdate('Y-m-d\TH:i:s\Z', $now),
         ];
+    }
 
-        try {
-            ($this->store)($provider, $id, $document);
-        } catch (\Throwable $exception) {
-            if ($this->spool !== null) {
-                try {
-                    // Firestore down: keep the event on local disk (drained by bin/drain-spool.php) and still answer 2xx.
-                    ($this->spool)($provider, $id, $document);
-
-                    return [in_array($provider, self::ACCEPTED_202, true) ? 202 : 200, ['accepted' => true, 'id' => $id, 'spooled' => true], []];
-                } catch (\Throwable) {
+    /**
+     * Same answer as the API (iFoodController): 202 with the merchantIds received, or the default body when
+     * the KEEPALIVE has none. The signature is mandatory here because nobody checks it later for this answer;
+     * without WEBHOOK_SECRET_IFOOD it answers 503, never a wrong 2xx that would take the stores offline.
+     *
+     * @return array{only: bool, status: int, answer: array<string, mixed>}|null null = no KEEPALIVE inside
+     */
+    private function ifoodKeepalive(string $signature, string $body): ?array
+    {
+        $payload = json_decode($body, true);
+        if (!is_array($payload)) {
+            return null;
+        }
+        $merchants = [];
+        $keepalives = 0;
+        $events = array_is_list($payload) ? $payload : [$payload];
+        foreach ($events as $event) {
+            $code = is_array($event) ? ($event['fullCode'] ?? $event['code'] ?? '') : '';
+            if (!is_scalar($code) || strtoupper(trim((string) $code)) !== 'KEEPALIVE') {
+                continue;
+            }
+            ++$keepalives;
+            foreach (is_array($event['merchantIds'] ?? null) ? $event['merchantIds'] : [] as $merchant) {
+                if (is_string($merchant) && $merchant !== '') {
+                    $merchants[$merchant] = true;
                 }
             }
-            error_log('[webhook-receiver] ' . $provider . ' not stored: ' . $exception->getMessage());
-
-            return [503, ['accepted' => false, 'error' => 'temporarily unavailable'], ['Retry-After' => '30']];
+        }
+        if ($keepalives === 0) {
+            return null;
+        }
+        $only = $keepalives === count($events);
+        if ($signature === 'unchecked') {
+            return ['only' => $only, 'status' => 503, 'answer' => ['accepted' => false, 'error' => 'ifood secret not configured']];
+        }
+        if ($signature === 'invalid') {
+            return ['only' => $only, 'status' => 401, 'answer' => ['error' => 'invalid signature']];
         }
 
-        return [in_array($provider, self::ACCEPTED_202, true) ? 202 : 200, ['accepted' => true, 'id' => $id], []];
+        return [
+            'only' => $only,
+            'status' => 202,
+            'answer' => $merchants !== [] ? ['merchantIds' => array_keys($merchants)] : ['accepted' => true, 'queued' => count($events) - $keepalives],
+        ];
     }
 
     /** @return 'ok'|'unchecked'|'invalid' */
@@ -155,15 +246,19 @@ final class Receiver
             return 'unchecked';
         }
         [$header, $scheme, $secretEnv] = self::SIGNATURES[$provider];
-        $secret = ($this->env)($secretEnv);
-        if ($secret === '') {
+        // More than one application (e.g. two iFood apps): comma separated.
+        $secrets = array_filter(array_map('trim', explode(',', ($this->env)($secretEnv))));
+        if ($secrets === []) {
             return 'unchecked';
         }
-        $given = trim($headers[$header] ?? '');
-        $expected = hash_hmac('sha256', $body, $secret);
-        $expected = $scheme === 'hex' ? $expected : $scheme . $expected;
+        $given = strtolower(trim($headers[$header] ?? ''));
+        foreach ($secrets as $secret) {
+            if ($given !== '' && hash_equals(($scheme === 'hex' ? '' : $scheme) . hash_hmac('sha256', $body, $secret), $given)) {
+                return 'ok';
+            }
+        }
 
-        return $given !== '' && hash_equals($expected, strtolower($given)) ? 'ok' : 'invalid';
+        return 'invalid';
     }
 
     /**

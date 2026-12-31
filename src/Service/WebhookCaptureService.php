@@ -4,6 +4,7 @@ namespace ControleOnline\Service;
 
 use ControleOnline\Entity\Integration;
 use ControleOnline\Service\MercadoLivre\MercadoLivreNotifications;
+use ControleOnline\Service\WebhookWorker\WebhookIntegrationScope;
 use Symfony\Component\HttpFoundation\Request;
 
 class WebhookCaptureService
@@ -35,6 +36,8 @@ class WebhookCaptureService
             try {
                 $this->databaseSwitchService->switchDatabaseByDomain($domain);
                 if ($this->mercadoLivreService->canHandleWebhookPayload($payload)) {
+                    WebhookIntegrationScope::useDomain($domain);
+
                     return $this->capture($request, 'MercadoLivre');
                 }
             } catch (\Throwable $exception) {

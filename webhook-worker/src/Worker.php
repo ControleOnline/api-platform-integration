@@ -13,6 +13,7 @@ namespace WebhookWorker;
 final class Worker
 {
     private const PAGE = 100;
+    private const IDENTITY = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?format=full&audience=';
     private const BATCH_EVENTS = 20;
     private const BATCH_BYTES = 4_000_000;
 
@@ -85,10 +86,12 @@ final class Worker
         if ($api === '' || $token === '') {
             throw new \RuntimeException('WEBHOOK_API_URL and WEBHOOK_WORKER_TOKEN are required');
         }
-        [$status, $body] = ($this->http)('POST', $api . '/webhook/internal/v1/batch', (string) json_encode(['events' => $events], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), [
-            'Content-Type: application/json',
-            'X-Webhook-Worker-Token: ' . $token,
-        ], 90);
+        $headers = ['Content-Type: application/json', 'X-Webhook-Worker-Token: ' . $token];
+        $audience = ($this->env)('WEBHOOK_API_AUDIENCE');
+        if ($audience !== '') {
+            $headers[] = 'X-Webhook-Worker-Identity: ' . $this->identity($audience);
+        }
+        [$status, $body] = ($this->http)('POST', $api . '/webhook/internal/v1/batch', (string) json_encode(['events' => $events], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $headers, 90);
         $answer = json_decode($body, true);
         if ($status !== 200 || !is_array($answer['results'] ?? null)) {
             throw new \RuntimeException('API batch failed: HTTP ' . $status);
@@ -115,6 +118,17 @@ final class Worker
                     ++$summary[($attempts["$provider/$id"] ?? 0) > 0 ? 'waiting' : 'kept'];
             }
         }
+    }
+
+    /** Google-signed token of the service account of the runtime (Cloud Run); there is none outside Google. */
+    private function identity(string $audience): string
+    {
+        [$status, $body] = ($this->http)('GET', self::IDENTITY . rawurlencode($audience), '', ['Metadata-Flavor: Google'], 5);
+        if ($status !== 200 || trim($body) === '') {
+            throw new \RuntimeException('Could not get the identity token: HTTP ' . $status);
+        }
+
+        return trim($body);
     }
 
     private static function emptySummary(): array
