@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace ControleOnline\Service\ApiCatalog;
 
 /** Shopee endpoints (Controller\Shopee\ShopController): the single declaration of their input. */
-final class ShopeeApiCatalog implements ApiCatalogContributorInterface
+final class ShopeeApiCatalog extends CompanyApiCatalog
 {
+    protected const AREA = 'marketplaces';
+    protected const RESOURCE = 'Shopee';
+
     public const BASE = '/marketplace/integrations/shopee';
 
-    private const COMPANY = ['company_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Company id from GET /my-companies.']];
     private const ITEM = ['item_id' => ['type' => 'integer', 'minimum' => 1]];
     private const MODEL = ['model_id' => ['type' => 'integer', 'minimum' => 0, 'description' => 'Variation id; 0 (default) for items without variations.']];
     private const ORDER = ['order_sn' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 64]];
@@ -88,35 +90,6 @@ final class ShopeeApiCatalog implements ApiCatalogContributorInterface
                     'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 2000],
                 ],
             ),
-        ];
-    }
-
-    private static function read(string $description, array $query = [], array $params = []): array
-    {
-        return [
-            'area' => 'marketplaces',
-            'resource' => 'Shopee',
-            'description' => $description,
-            'params' => $params,
-            'query' => self::COMPANY + $query,
-            'required' => ['company_id'],
-        ];
-    }
-
-    private static function write(string $description, array $fields, array $required = [], array $params = []): array
-    {
-        return [
-            'area' => 'marketplaces',
-            'resource' => 'Shopee',
-            'description' => $description,
-            'write' => true,
-            'params' => $params,
-            'body' => [
-                'type' => 'object',
-                'properties' => self::COMPANY + $fields,
-                'required' => ['company_id', ...$required],
-                'additionalProperties' => false,
-            ],
         ];
     }
 }
