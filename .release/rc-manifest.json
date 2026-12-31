@@ -1,10 +1,10 @@
 {
-  "version": "1.0.123",
+  "version": "1.0.154",
   "rc": 1,
-  "branch": "rc/1.0.123-rc.1",
-  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
+  "branch": "rc/1.0.154-rc.1",
+  "baseMaster": "fb326ac07a9023c81e28decc00951bbc0812104e",
   "tasks": [
-    586
+    2343
   ],
   "coveredIssues": [
     "ControleOnline/api-platform-integration#586"
@@ -12,7 +12,7 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
+    "ControleOnline/api-platform-integration": "fafc6d7c13d20b5b664595ce547c1bf7cff5cb4e"
   },
   "sources": {
     "task-586": [
@@ -20,6 +20,7 @@
       "0b635a6"
     ]
   },
-  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
-  "force_deploy": true
+  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
+  "force_deploy": true,
+  "baseTag": "v1.0.123-rc.1"
 }
