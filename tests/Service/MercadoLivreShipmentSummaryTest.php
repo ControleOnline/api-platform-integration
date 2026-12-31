@@ -3,7 +3,6 @@
 namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
-use ControleOnline\Service\MercadoLivreService;
 use PHPUnit\Framework\TestCase;
 
 class MercadoLivreShipmentSummaryTest extends TestCase
@@ -123,12 +122,12 @@ class MercadoLivreShipmentSummaryTest extends TestCase
 
     public function testSoldVariationIsDescribedForThePackPanel(): void
     {
-        self::assertSame('Cor: Preto · Tamanho: M', MercadoLivreService::describeVariation([
+        self::assertSame('Cor: Preto · Tamanho: M', MercadoLivreShipmentSummary::describeVariation([
             ['id' => 'COLOR', 'name' => 'Cor', 'value_id' => '52049', 'value_name' => 'Preto'],
             ['id' => 'SIZE', 'name' => 'Tamanho', 'value_name' => 'M'],
             ['id' => 'EMPTY', 'name' => 'Vazio', 'value_name' => ''],
         ]));
-        self::assertSame('', MercadoLivreService::describeVariation(null));
+        self::assertSame('', MercadoLivreShipmentSummary::describeVariation(null));
     }
 
     public function testLogisticLabelNamesFullWithoutChangingModeLabel(): void
@@ -229,5 +228,47 @@ class MercadoLivreShipmentSummaryTest extends TestCase
         self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'cancelled', 'packed_at' => '2026-12-29 11:37:19'], $today));
         self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'ready_to_ship', 'packed_at' => '2026-12-29 11:37:19'], $today));
         self::assertFalse(MercadoLivreShipmentSummary::leftToday(['status' => 'shipped'], $today));
+    }
+
+    /** api-platform-integration#694: agency shipments carry no handling limit; "Despachar até" comes from /sla. */
+    public function testAgencyShipmentTakesTheSlaExpectedDate(): void
+    {
+        $remote = [
+            'status' => 'ready_to_ship',
+            'substatus' => 'printed',
+            'logistic' => ['mode' => 'me2', 'type' => 'xd_drop_off'],
+            'lead_time' => ['estimated_delivery_time' => ['date' => '2027-01-02T00:00:00.000-03:00']],
+        ];
+        $summary = MercadoLivreShipmentSummary::fromRemote('48949466472', $remote);
+        self::assertNull($summary['handling_limit']);
+        self::assertTrue(MercadoLivreShipmentSummary::needsSla($summary));
+
+        $summary = MercadoLivreShipmentSummary::withSla($summary, ['status' => 'on_time', 'expected_date' => '2026-12-29T19:00:00-03:00']);
+        self::assertSame('2026-12-29T19:00:00-03:00', $summary['handling_limit']);
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla($summary));
+
+        // Kept on the next sync, without reading /sla again.
+        $again = MercadoLivreShipmentSummary::fromRemote('48949466472', $remote, $summary);
+        self::assertSame('2026-12-29T19:00:00-03:00', $again['handling_limit']);
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla($again));
+    }
+
+    public function testSlaIsReadOnlyForShipmentsTheSellerStillHandsOver(): void
+    {
+        foreach (['xd_drop_off', 'cross_docking', 'drop_off'] as $type) {
+            self::assertTrue(MercadoLivreShipmentSummary::needsSla(['logistic_type' => $type, 'status' => 'ready_to_ship', 'handling_limit' => null]), $type);
+        }
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla(['logistic_type' => 'fulfillment', 'status' => 'ready_to_ship']));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla(['logistic_type' => 'self_service', 'status' => 'ready_to_ship']));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla(['logistic_type' => 'xd_drop_off', 'status' => 'shipped']));
+        self::assertFalse(MercadoLivreShipmentSummary::needsSla(['logistic_type' => 'xd_drop_off', 'status' => 'ready_to_ship', 'handling_limit' => '2026-12-30T12:00:00-03:00']));
+    }
+
+    public function testSlaWithoutExpectedDateKeepsTheSummary(): void
+    {
+        $summary = ['logistic_type' => 'xd_drop_off', 'status' => 'ready_to_ship', 'handling_limit' => null];
+        self::assertSame($summary, MercadoLivreShipmentSummary::withSla($summary, null));
+        self::assertSame($summary, MercadoLivreShipmentSummary::withSla($summary, ['status' => 404, 'error' => 'not_found']));
+        self::assertSame($summary, MercadoLivreShipmentSummary::withSla($summary, ['expected_date' => 'not a date']));
     }
 }

@@ -1,23 +1,25 @@
 {
-  "version": "1.0.153",
+  "version": "1.0.123",
   "rc": 1,
-  "branch": "rc/1.0.153-rc.1",
-  "baseMaster": "52adb2b30f06148cfc67cdf05249a6d68b838baf",
+  "branch": "rc/1.0.123-rc.1",
+  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
   "tasks": [
-    455
+    586
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#455"
+    "ControleOnline/api-platform-integration#586"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "52adb2b30f06148cfc67cdf05249a6d68b838baf"
+    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
   },
   "sources": {
-    "task-455": [
-      "e6dbe49ed41724abc55435a3ae530f4414bef798"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master + commits da task #455, com testes. Sem migration. O endpoint do worker so e chamado pela DD."
+  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
+  "force_deploy": true
 }
