@@ -8,6 +8,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\Product;
 use ControleOnline\Entity\ProductBarcode;
 use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreOrderShipmentStore;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShipmentSummary;
 use ControleOnline\Service\MercadoLivre\MercadoLivreShippingService;
 use ControleOnline\Service\DisplayRoutingRules;
@@ -195,6 +196,8 @@ class MarketplacePickingService
     /**
      * Teaches a code to a group of the list (e.g. an EAN shared by several colours, or a product whose
      * listing has no GTIN): the next scan opens it directly.
+     *
+     * @throws \DomainException when the code belongs to another product of the company
      */
     public function learnBarcode(People $provider, string $key, string $code, ?int $displayId = null): ?array
     {
@@ -204,7 +207,10 @@ class MarketplacePickingService
             return null;
         }
 
-        $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
+        $conflict = $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
+        if ($conflict !== null) {
+            throw new \DomainException(sprintf('Este código de barras já está no produto #%d %s.', $conflict['id'], $conflict['name']));
+        }
 
         return $this->findGroup($provider, $key, $displayId);
     }
@@ -276,8 +282,8 @@ class MarketplacePickingService
                         'order_product_id' => (int) $orderProduct->getId(),
                         'original_product_id' => (int) $product->getId(),
                         'product_id' => $this->productMerge->canonicalProductId((int) $product->getId()),
-                        'variation_id' => $this->mercadoLivreService->getOrderProductVariationId($orderProduct),
-                        'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                        'variation_id' => $this->mercadoLivreService->shipments()->getVariationId($orderProduct),
+                        'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                         'name' => (string) $product->getProduct(),
                         'sku' => (string) $product->getSku(),
                         'quantity' => (float) $orderProduct->getQuantity(),
@@ -336,7 +342,7 @@ class MarketplacePickingService
     private function allPacked(array $orders): bool
     {
         foreach ($orders as $order) {
-            if (empty(MercadoLivreService::readOrderShipment($order)['packed_at'])) {
+            if (empty(MercadoLivreOrderShipmentStore::read($order)['packed_at'])) {
                 return false;
             }
         }

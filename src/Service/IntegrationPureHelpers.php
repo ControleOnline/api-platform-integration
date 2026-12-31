@@ -13,6 +13,17 @@ class IntegrationPureHelpers
     public const EPHEMERAL_QUEUE_NAMES = ['Websocket', 'PushNotification'];
 
     /**
+     * Queues whose closed rows expire with the ephemeral ones: the result already lives in its own table
+     * (api-platform-accounting#66: invoice_tax keeps the XML). Open and error rows are never removed.
+     */
+    public const PROCESSED_QUEUE_NAMES = ['FiscalDfePurchase', 'FiscalPurchaseItems'];
+
+    /** WHERE of the expired rows; parameters :queueNames, :processedQueueNames and :cutoff. */
+    public const EXPIRED_ROWS_SQL = 'created_at < :cutoff AND (queue_name IN (:queueNames)
+        OR (queue_name IN (:processedQueueNames)
+            AND queue_status_id IN (SELECT id FROM status WHERE status = \'closed\' AND real_status = \'closed\')))';
+
+    /**
      * While a deploy replaces the code and the compiled container, files and classes are missing for a minute
      * or two. That is the API being out, not a failure of the integration: it must not use its retries.
      */

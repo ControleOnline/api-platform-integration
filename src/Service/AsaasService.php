@@ -73,9 +73,25 @@ class AsaasService
     {
         $response = $this->client->request('GET', 'webhooks');
         $webhook =  json_decode($response->getBody()->getContents(), true);
-        $url = WebhookBaseUrl::resolve("https://" . $this->domainService->getMainDomain()) . "/webhook/asaas/return/" . $people->getId();
+        $url = WebhookBaseUrl::url("https://" . $this->domainService->getMainDomain(), '/asaas/return/' . $people->getId());
 
-        if ($webhook['totalCount'] != 0 || $webhook['data'][0]['url'] == $url)
+        // Registrations made on an older address move to the short webhook URL (api-platform-integration#493);
+        // only the URL changes, Asaas keeps token and events.
+        foreach ($webhook['data'] ?? [] as $registered) {
+            if (WebhookBaseUrl::isLegacyUrl((string) ($registered['url'] ?? ''), $url)) {
+                try {
+                    $this->client->request('PUT', 'webhooks/' . rawurlencode((string) $registered['id']), [
+                        'json' => ['url' => $url],
+                    ]);
+                } catch (\GuzzleHttp\Exception\GuzzleException $e) {
+                    // The old address still receives; a failed move must not block the payment.
+                    error_log('Asaas webhook not moved to ' . $url . ': ' . $e->getMessage());
+                }
+                return;
+            }
+        }
+
+        if (($webhook['totalCount'] ?? 0) != 0)
             return;
 
         $response = $this->client->request('POST', 'webhooks', [

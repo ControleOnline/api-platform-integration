@@ -1,23 +1,26 @@
 {
-  "version": "1.0.153",
+  "version": "1.0.154",
   "rc": 1,
-  "branch": "rc/1.0.153-rc.1",
-  "baseMaster": "52adb2b30f06148cfc67cdf05249a6d68b838baf",
+  "branch": "rc/1.0.154-rc.1",
+  "baseMaster": "fb326ac07a9023c81e28decc00951bbc0812104e",
   "tasks": [
-    455
+    2343
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#455"
+    "ControleOnline/api-platform-integration#586"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "52adb2b30f06148cfc67cdf05249a6d68b838baf"
+    "ControleOnline/api-platform-integration": "fafc6d7c13d20b5b664595ce547c1bf7cff5cb4e"
   },
   "sources": {
-    "task-455": [
-      "e6dbe49ed41724abc55435a3ae530f4414bef798"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master + commits da task #455, com testes. Sem migration. O endpoint do worker so e chamado pela DD."
+  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
+  "force_deploy": true,
+  "baseTag": "v1.0.123-rc.1"
 }

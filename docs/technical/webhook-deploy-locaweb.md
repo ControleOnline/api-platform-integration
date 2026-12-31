@@ -71,6 +71,9 @@ Também só existem no receptor as rotas dos provedores do bloco; `/webhook/N8N`
 
 ## Base das URLs geradas pela API (#648)
 
+No host de webhook o padrão é `https://webhook.controleonline.com/{provedor}` (o fork webhook-community aceita a URL
+curta e a grava como `/webhook/...`). Em outro host (API de dev/staging) a URL gerada continua `/webhook/...`.
+
 Notificação do Mercado Livre, registro do Asaas e callback de transcrição usam `WEBHOOK_BASE_URL`; sem a variável,
 a API de produção usa `https://webhook.controleonline.com` e os demais ambientes o próprio host.
 `/webhook/transcription` (api-whisper) é aceito pelo receptor; com `WHISPER_CALLBACK_TOKEN` no `config.php` o token é
