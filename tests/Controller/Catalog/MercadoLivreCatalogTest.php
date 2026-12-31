@@ -44,8 +44,8 @@ final class MercadoLivreCatalogTest extends TestCase
     public function testEveryToolHasOneDeclaredEndpointAndEveryDeclarationHasARoute(): void
     {
         $declared = self::declared();
-        // Labels: printing, scan and settings are declared too, and were never mercadolivre_* tools.
-        self::assertCount(count(McpBusinessTools::mercadoLivreDefinitions(true)) + 3, $declared);
+        // The 106 tools of the MCP plus label printing, scan and settings, which were never mercadolivre_* tools.
+        self::assertCount(109, $declared);
         self::assertSame([], array_values(array_diff(array_keys($declared), array_keys(self::routes()))));
     }
 
