@@ -340,9 +340,39 @@ class IntegrationService
             return $state;
         }
 
-        $this->executeIntegration($this->reloadIntegration($integrationId));
+        try {
+            $this->executeIntegration($this->reloadIntegration($integrationId));
+        } catch (Throwable $exception) {
+            // The failure could not even be recorded (the entity manager refuses every flush), so the row stayed
+            // in "processing". Running it again would repeat half of the work: it ends here, visible as error.
+            $this->forceError($integrationId, $exception);
+
+            return self::PROCESS_FAILED;
+        }
 
         return $this->processingState($integrationId);
+    }
+
+    /** Plain SQL: used when the entity manager itself is what fails. */
+    private function forceError(int $integrationId, Throwable $exception): void
+    {
+        $manager = $this->getManager();
+        $manager->clear();
+        $connection = $manager->getConnection();
+        while ($connection->isTransactionActive()) {
+            $connection->rollBack();
+        }
+        $connection->executeStatement(
+            "UPDATE integration SET queue_status_id = (SELECT id FROM status
+               WHERE context = 'integration' AND real_status = 'pending' AND status = 'error' LIMIT 1)
+             WHERE id = ?",
+            [$integrationId],
+        );
+        $this->loggerService?->getLogger('integration')->error('Integration row closed as error: its failure could not be recorded', [
+            'integrationId' => $integrationId,
+            'class' => $exception::class,
+            'message' => $exception->getMessage(),
+        ]);
     }
 
     /** Fresh from the database: Messenger may have run the row in another process. A missing row was finished. */
