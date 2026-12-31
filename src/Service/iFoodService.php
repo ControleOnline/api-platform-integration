@@ -35,6 +35,7 @@ use ControleOnline\Service\Marketplace\MarketplaceOrderSnapshotProviderInterface
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\Service\Attribute\Required;
 use ControleOnline\Service\LoggerService;
 use DateTime;
 use ControleOnline\Event\EntityChangedEvent;
@@ -74,6 +75,13 @@ class iFoodService extends AbstractMarketplaceService implements
         IfoodOrderOperationsService::class,
     ];
     private static array $catalogImagePathCache = [];
+    private ?ProductCatalogAccessService $catalogAccess = null;
+
+    #[Required]
+    public function setCatalogAccess(ProductCatalogAccessService $catalogAccess): void
+    {
+        $this->catalogAccess = $catalogAccess;
+    }
 
     protected function getMarketplaceApp(): string
     {
@@ -314,6 +322,25 @@ class iFoodService extends AbstractMarketplaceService implements
         }
 
         $order = $this->findOrderByExternalId($orderId);
+        $process = fn (): ?Order => $this->processOrderEvent($integration, $event, $eventCode, $orderId, $order);
+        $store = $order?->getProvider() ?? $this->findStoreOfEvent($event);
+
+        // No logged user here: the new items of the order may only touch the catalog of its own store.
+        return $store instanceof People && $this->catalogAccess instanceof ProductCatalogAccessService
+            ? $this->catalogAccess->runForIntegration($store, $process)
+            : $process();
+    }
+
+    private function findStoreOfEvent(array $event): ?People
+    {
+        $merchantId = $this->normalizeString($event['merchantId'] ?? null);
+        $store = $merchantId === '' ? null : $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'code', $merchantId, People::class);
+
+        return $store instanceof People ? $store : null;
+    }
+
+    private function processOrderEvent(Integration $integration, array $event, string $eventCode, string $orderId, ?Order $order): ?Order
+    {
         $orderAlreadyExisted = $order instanceof Order;
         if (!$order instanceof Order) {
             if (!$this->shouldCreateOrderFromEvent($eventCode)) {

@@ -863,7 +863,7 @@ class IfoodOrderOperationsService extends AbstractMarketplaceService
             $confirmResult = $this->persistOrderActionResult(
                 $order,
                 'confirm',
-                $this->confirmOrder($orderId),
+                $this->confirmOrder($orderId, $order->getProvider()),
                 'confirmed',
                 $this->resolveMarketplaceLifecycleStatus('preparing')
             );
@@ -985,7 +985,7 @@ class IfoodOrderOperationsService extends AbstractMarketplaceService
         return $payload;
     }
 
-    private function callIfoodOrderAction(string $orderId, string $actionPath, array $payload = []): ?array
+    private function callIfoodOrderAction(string $orderId, string $actionPath, array $payload = [], ?People $provider = null): ?array
     {
         try {
             $encodedOrderId = rawurlencode($orderId);
@@ -1002,7 +1002,7 @@ class IfoodOrderOperationsService extends AbstractMarketplaceService
                     'json' => $this->normalizeIfoodRequestPayload($payload),
                     'timeout' => 15,
                     'max_duration' => 20,
-                ]);
+                ], $provider);
 
                 $statusCode = $response->getStatusCode();
                 $rawBody = $response->getContent(false);
@@ -1317,14 +1317,14 @@ class IfoodOrderOperationsService extends AbstractMarketplaceService
         return null;
     }
 
-    private function confirmOrder(string $orderId): ?array
+    private function confirmOrder(string $orderId, ?People $provider = null): ?array
     {
-        $response = $this->callIfoodOrderAction($orderId, '/confirm');
+        $response = $this->callIfoodOrderAction($orderId, '/confirm', [], $provider);
         if (!$this->shouldFallbackActionEndpoint($response)) {
             return $response;
         }
 
-        $fallbackResponse = $this->callIfoodOrderAction($orderId, '/accept');
+        $fallbackResponse = $this->callIfoodOrderAction($orderId, '/accept', [], $provider);
         return $fallbackResponse ?: $response;
     }
 
@@ -1442,7 +1442,7 @@ class IfoodOrderOperationsService extends AbstractMarketplaceService
         return $this->persistOrderActionResult(
             $order,
             'confirm',
-            $this->confirmOrder($orderId),
+            $this->confirmOrder($orderId, $order->getProvider()),
             'confirmed',
             $this->resolveMarketplaceLifecycleStatus('preparing')
         );
