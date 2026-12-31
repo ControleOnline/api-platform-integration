@@ -21,7 +21,7 @@
     }
   ],
   "require": {
-    "controleonline/common": "*",
+    "controleonline/common": ">=1.0.49-beta.1144.1 <2.0@beta",
     "google/auth": "^1.45",
     "guzzlehttp/guzzle": "^7.9",
     "symfony/lock": "^7.4 || ^8.1",
