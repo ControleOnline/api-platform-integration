@@ -13,16 +13,18 @@ use ControleOnline\Library\Dropshipping\SupplierTransport;
 class ComprasParaguaiClient
 {
     public const BASE_URL = 'https://api.comprasparaguai.com.br';
-    private const LIST_KEYS = ['results', 'items', 'produtos', 'data'];
+    private const LIST_KEYS = ['results', 'resultados', 'items', 'produtos', 'data'];
+    private const ATTEMPTS = 3;
 
-    public function __construct(private readonly SupplierTransport $transport, private readonly string $baseUrl = self::BASE_URL)
+    /** @param int $pauseMs wait between pages and base of the retry backoff, so the source is never hammered */
+    public function __construct(private readonly SupplierTransport $transport, private readonly string $baseUrl = self::BASE_URL, private readonly int $pauseMs = 300)
     {
     }
 
     /**
      * Every item of a category, normalized. "ecommerce_br" means the item is delivered in Brazil.
      *
-     * @return list<array{id: string, name: string, price_brl: ?float, price_usd: ?float, link: string, store_offers: ?int, delivers_in_brazil: bool, delivery_link: string}>
+     * @return list<array{id: string, name: string, price_brl: ?float, price_usd: ?float, link: string, store_offers: ?int, delivers_in_brazil: bool, delivery_link: string, thumbnail: string}>
      */
     public function fetchCategory(string $slug, int $maxPages = 200): array
     {
@@ -30,6 +32,9 @@ class ComprasParaguaiClient
         $items = [];
         $seen = [];
         for ($page = 1; $page <= max(1, $maxPages); $page++) {
+            if ($page > 1) {
+                usleep($this->pauseMs * 1000);
+            }
             $body = $this->get(sprintf('%s/%s/?page=%d', rtrim($this->baseUrl, '/'), $slug, $page));
             $rows = self::rows($body);
             $fresh = 0;
@@ -68,7 +73,7 @@ class ComprasParaguaiClient
                 }
                 $link = trim((string) ($node['link'] ?? ''), '/');
                 $link = basename($link);
-                if ($link !== '' && isset($node['nome'])) {
+                if (preg_match('/^[a-z0-9][a-z0-9-]*$/', $link) && isset($node['nome'])) {
                     $out[$link] = (string) $node['nome'];
                 }
                 foreach (['children', 'filhos', 'subcategorias'] as $key) {
@@ -96,7 +101,23 @@ class ComprasParaguaiClient
     /** @return array<mixed> */
     private function get(string $url): array
     {
-        $response = $this->transport->request('GET', $url, ['Accept' => 'application/json']);
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $response = $this->transport->request('GET', $url, ['Accept' => 'application/json']);
+                $failure = $response['status'] === 429 || $response['status'] >= 500
+                    ? new SupplierException(sprintf('Compras Paraguai respondeu HTTP %d.', $response['status']))
+                    : null;
+            } catch (SupplierException $exception) {
+                $failure = $exception;
+            }
+            if ($failure === null) {
+                break;
+            }
+            if ($attempt >= self::ATTEMPTS) {
+                throw $failure;
+            }
+            usleep($this->pauseMs * 1000 * $attempt * 2);
+        }
         if ($response['status'] < 200 || $response['status'] >= 300 || !is_array($response['body'])) {
             throw new SupplierException(sprintf('Compras Paraguai respondeu HTTP %d.', $response['status']));
         }
@@ -137,6 +158,7 @@ class ComprasParaguaiClient
             'store_offers' => is_numeric($offers) ? (int) $offers : null,
             'delivers_in_brazil' => filter_var($row['ecommerce_br'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'delivery_link' => (string) ($row['ecommerce_br_link'] ?? ''),
+            'thumbnail' => (string) ($row['thumbnail'] ?? ''),
         ];
     }
 }

@@ -8,15 +8,13 @@ use ControleOnline\Library\Dropshipping\SupplierException;
 use ControleOnline\Library\Dropshipping\SupplierTransport;
 use ControleOnline\Service\ComprasParaguai\ComprasParaguaiQuoteService;
 use ControleOnline\Service\Dropshipping\GuzzleSupplierTransport;
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
-use Doctrine\ORM\EntityManagerInterface;
+use ControleOnline\Tests\Support\InMemoryQuoteStore;
 use PHPUnit\Framework\TestCase;
 
-/** api-platform-integration#576: category -> two quotes (delivers in Brazil / does not). Fake HTTP, SQLite, no network. */
+/** api-platform-integration#576: category -> two quotes (delivers in Brazil / does not). Fake HTTP, in-memory orders, no network. */
 class ComprasParaguaiQuotesTest extends TestCase
 {
-    private Connection $connection;
+    private InMemoryQuoteStore $store;
 
     private function item(int $id, float $brl, bool $br = false): array
     {
@@ -44,21 +42,14 @@ class ComprasParaguaiQuotesTest extends TestCase
 
     private function page(string $slug, int $n, array $rows, int $total): array
     {
-        return [ComprasParaguaiClient::BASE_URL . "/$slug/?page=$n" => ['status' => 200, 'body' => ['total' => $total, 'results' => $rows]]];
+        return [ComprasParaguaiClient::BASE_URL . "/$slug/?page=$n" => ['status' => 200, 'body' => ['total' => $total, 'resultados' => $rows]]];
     }
 
     private function service(): ComprasParaguaiQuoteService
     {
-        if (!extension_loaded('pdo_sqlite')) {
-            self::markTestSkipped('No SQLite.');
-        }
-        $this->connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
-        $this->connection->executeStatement('CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT, provider_id INTEGER, client_id INTEGER, app TEXT, order_type TEXT,
-            external_code TEXT, price REAL, order_date TEXT, alter_date TEXT, other_informations TEXT)');
-        $manager = $this->createStub(EntityManagerInterface::class);
-        $manager->method('getConnection')->willReturn($this->connection);
+        $this->store = new InMemoryQuoteStore();
 
-        return new ComprasParaguaiQuoteService($manager, new GuzzleSupplierTransport());
+        return new ComprasParaguaiQuoteService($this->store, new GuzzleSupplierTransport());
     }
 
     public function testClientPaginatesUntilTheAnnouncedTotalAndNormalizesItems(): void
@@ -67,7 +58,7 @@ class ComprasParaguaiQuotesTest extends TestCase
             $this->page('caixa-de-som', 1, [$this->item(1, 183.3), $this->item(2, 206.22, true)], 3)
             + $this->page('caixa-de-som', 2, [$this->item(3, 0)], 3)
         );
-        $items = (new ComprasParaguaiClient($transport))->fetchCategory('/Caixa-de-Som/');
+        $items = (new ComprasParaguaiClient($transport, pauseMs: 0))->fetchCategory('/Caixa-de-Som/');
 
         self::assertCount(3, $items);
         self::assertSame(183.3, $items[0]['price_brl']);
@@ -80,20 +71,20 @@ class ComprasParaguaiQuotesTest extends TestCase
     public function testClientStopsOnRepeatedPageAndRejectsBadSlugAndHttpErrors(): void
     {
         $transport = $this->transport($this->page('x', 1, [$this->item(1, 10)], 99) + $this->page('x', 2, [$this->item(1, 10)], 99));
-        self::assertCount(1, (new ComprasParaguaiClient($transport))->fetchCategory('x'));
+        self::assertCount(1, (new ComprasParaguaiClient($transport, pauseMs: 0))->fetchCategory('x'));
         try {
-            (new ComprasParaguaiClient($transport))->fetchCategory('../etc');
+            (new ComprasParaguaiClient($transport, pauseMs: 0))->fetchCategory('../etc');
             self::fail('slug accepted');
         } catch (SupplierException) {
             self::assertCount(2, $transport->urls);
         }
         $this->expectException(SupplierException::class);
-        (new ComprasParaguaiClient($this->transport([])))->fetchCategory('missing');
+        (new ComprasParaguaiClient($this->transport([]), pauseMs: 0))->fetchCategory('missing');
     }
 
     public function testSplitMakesTwoGroupsAndMergeKeepsThePreviousPrice(): void
     {
-        $client = new ComprasParaguaiClient($this->transport($this->page('c', 1, [$this->item(1, 100, true), $this->item(2, 50)], 2)));
+        $client = new ComprasParaguaiClient($this->transport($this->page('c', 1, [$this->item(1, 100, true), $this->item(2, 50)], 2)), pauseMs: 0);
         $groups = QuoteSplit::split($client->fetchCategory('c'));
         self::assertSame([1], array_keys($groups['br']));
         self::assertSame([2], array_keys($groups['nobr']));
@@ -116,15 +107,35 @@ class ComprasParaguaiQuotesTest extends TestCase
         self::assertTrue($dry['dry_run']);
         self::assertSame(1, $dry['categories']['caixa-de-som']['br']['items']);
         self::assertSame(2, $dry['categories']['caixa-de-som']['nobr']['items']);
-        self::assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM orders'));
+        self::assertSame([], $this->store->orders);
 
         $service->sync(7, [], false, ['caixa-de-som'], $this->transport($pages), $now);
         $service->sync(7, [], false, ['caixa-de-som'], $this->transport($pages), $now->modify('+7 days'));
-        $rows = $this->connection->fetchAllAssociative('SELECT * FROM orders ORDER BY external_code');
-        self::assertSame(['cp-caixa-de-som-br', 'cp-caixa-de-som-nobr'], array_column($rows, 'external_code'));
-        self::assertSame(['quote', 'quote'], array_column($rows, 'order_type'));
-        self::assertSame(['ComprasParaguai'], array_unique(array_column($rows, 'app')));
-        self::assertCount(2, json_decode($rows[1]['other_informations'], true)['comprasparaguai']['items']);
+        self::assertSame(['cp-caixa-de-som-br', 'cp-caixa-de-som-nobr'], array_column($this->store->orders, 'code'));
+        self::assertSame(['quote', 'quote'], array_column($this->store->orders, 'type'));
+        self::assertSame(['ComprasParaguai'], array_unique(array_column($this->store->orders, 'app')));
+        self::assertCount(2, $this->store->info('cp-caixa-de-som-nobr')['comprasparaguai']['items']);
+    }
+
+    public function testRetriesServerErrorsAndKeepsStoredQuotesOnAnEmptyAnswer(): void
+    {
+        $flaky = new class implements SupplierTransport {
+            public int $calls = 0;
+
+            public function request(string $method, string $url, array $headers = [], ?array $json = null): array
+            {
+                return ++$this->calls < 3 ? ['status' => 503, 'body' => null] : ['status' => 200, 'body' => ['total' => 0, 'resultados' => []]];
+            }
+        };
+        self::assertSame([], (new ComprasParaguaiClient($flaky, pauseMs: 0))->fetchCategory('c'));
+        self::assertSame(3, $flaky->calls);
+
+        $service = $this->service();
+        $now = new \DateTimeImmutable('2026-12-29 10:00:00');
+        $service->sync(7, [], false, ['c'], $this->transport($this->page('c', 1, [$this->item(2, 50)], 1)), $now);
+        $result = $service->sync(7, [], false, ['c'], $this->transport($this->page('c', 1, [], 0)), $now);
+        self::assertArrayHasKey('error', $result['categories']['c']);
+        self::assertCount(1, $this->store->info('cp-c-nobr')['comprasparaguai']['items']);
     }
 
     public function testRefreshUpdatesPricesInPlaceAndKeepsHistory(): void
@@ -134,9 +145,9 @@ class ComprasParaguaiQuotesTest extends TestCase
         $service->sync(7, [], false, ['c'], $this->transport($this->page('c', 1, [$this->item(2, 50)], 1)), $now);
         $second = $service->sync(7, [], false, ['c'], $this->transport($this->page('c', 1, [$this->item(2, 45), $this->item(4, 10)], 2)), $now->modify('+7 days'));
 
-        self::assertSame(1, (int) $this->connection->fetchOne("SELECT COUNT(*) FROM orders WHERE external_code = 'cp-c-nobr'"));
+        self::assertCount(1, array_filter($this->store->orders, static fn (array $o): bool => $o['code'] === 'cp-c-nobr'));
         self::assertSame([1, 1], [$second['categories']['c']['nobr']['added'], $second['categories']['c']['nobr']['changed']]);
-        $items = json_decode((string) $this->connection->fetchOne("SELECT other_informations FROM orders WHERE external_code = 'cp-c-nobr'"), true)['comprasparaguai']['items'];
+        $items = $this->store->info('cp-c-nobr')['comprasparaguai']['items'];
         self::assertSame(45.0, $items[0]['price_brl']);
         self::assertSame(50.0, $items[0]['previous_price_brl']);
     }
@@ -150,7 +161,7 @@ class ComprasParaguaiQuotesTest extends TestCase
 
         self::assertArrayHasKey('error', $result['categories']['c']);
         self::assertSame(1, $result['categories']['d']['nobr']['items']);
-        self::assertCount(1, json_decode((string) $this->connection->fetchOne("SELECT other_informations FROM orders WHERE external_code = 'cp-c-nobr'"), true)['comprasparaguai']['items']);
+        self::assertCount(1, $this->store->info('cp-c-nobr')['comprasparaguai']['items']);
     }
 
     public function testIsDueFollowsEnabledCategoriesAndInterval(): void
