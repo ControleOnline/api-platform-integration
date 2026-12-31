@@ -1,28 +1,25 @@
 {
-  "version": "1.0.144",
+  "version": "1.0.123",
   "rc": 1,
-  "branch": "rc/1.0.144-rc.1",
-  "baseMaster": "39780f6e9657d00f3daaf6ec481fd14b105a40f1",
+  "branch": "rc/1.0.123-rc.1",
+  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
   "tasks": [
-    1144
+    586
   ],
   "coveredIssues": [
-    "ControleOnline/api-community#1144"
+    "ControleOnline/api-platform-integration#586"
   ],
-  "taskRepository": "ControleOnline/api-community",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "39780f6e9657d00f3daaf6ec481fd14b105a40f1"
+    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
   },
   "sources": {
-    "task-1144": [
-      "6fe688d",
-      "8eb5627",
-      "f90a144",
-      "bc10959",
-      "fe45a22",
-      "e465862"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master + cherry-pick -x só dos commits da task #1144. Testado junto com as outras RCs da task no kernel da API: catálogo, acesso e recusas. Aguardando autorização de produção."
+  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
+  "force_deploy": true
 }

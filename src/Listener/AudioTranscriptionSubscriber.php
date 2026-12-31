@@ -43,7 +43,7 @@ class AudioTranscriptionSubscriber implements EventSubscriberInterface
             $this->bus->dispatch(new TranscribeAudioMessage(
                 (int) $file->getId(),
                 (string) $this->domainService->getDomain(),
-                WebhookBaseUrl::resolve($request->getSchemeAndHttpHost()) . '/webhook/transcription',
+                WebhookBaseUrl::url($request->getSchemeAndHttpHost(), '/transcription'),
             ));
         } catch (\Throwable) {
             // Transcription is optional: never break the message.
