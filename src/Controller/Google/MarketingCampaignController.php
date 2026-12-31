@@ -8,8 +8,8 @@ use ControleOnline\Entity\People;
 use ControleOnline\Service\Google\GoogleAdsConversionsService;
 use ControleOnline\Service\Google\GoogleAdsRequestException;
 use ControleOnline\Service\Google\GoogleAdsWriterService;
+use ControleOnline\Service\Google\GoogleMarketingCompanyService;
 use ControleOnline\Service\Google\GoogleMarketingNotConnectedException;
-use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -25,7 +25,7 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
 class MarketingCampaignController extends AbstractController
 {
     public function __construct(
-        private readonly EntityManagerInterface $entityManager,
+        private readonly GoogleMarketingCompanyService $companies,
         private readonly GoogleAdsWriterService $writer,
         private readonly GoogleAdsConversionsService $conversions,
     ) {
@@ -74,7 +74,7 @@ class MarketingCampaignController extends AbstractController
             return new JsonResponse(['error' => 'Invalid payload'], Response::HTTP_BAD_REQUEST);
         }
 
-        $people = $this->resolvePeople($payload['people'] ?? $payload['provider_id'] ?? null);
+        $people = $this->companies->find($payload['people'] ?? $payload['provider_id'] ?? null);
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -92,7 +92,7 @@ class MarketingCampaignController extends AbstractController
 
     private function runWriter(string $campaignId, Request $request, callable $operation): JsonResponse
     {
-        $people = $this->resolvePeople($request->query->get('people') ?? $request->query->get('provider_id'));
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -104,17 +104,5 @@ class MarketingCampaignController extends AbstractController
         } catch (GoogleAdsRequestException $e) {
             return new JsonResponse(['error' => 'ads_failed', 'message' => $e->getMessage()], Response::HTTP_BAD_GATEWAY);
         }
-    }
-
-    private function resolvePeople(mixed $reference): ?People
-    {
-        if (is_string($reference) && preg_match('#/people/(\d+)$#', $reference, $m)) {
-            $reference = (int) $m[1];
-        }
-        if (!is_numeric($reference)) {
-            return null;
-        }
-
-        return $this->entityManager->getRepository(People::class)->find((int) $reference);
     }
 }
