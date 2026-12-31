@@ -14,6 +14,9 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  * that capture (Mercado Livre, GitHub...) write the tenant `integration` row exactly as before
  * (WebhookCaptureService::capture, later integrate through the Messenger worker).
  *
+ * With a runner, the rows are processed here, right after the handler wrote them: the answer is only a
+ * success when they are closed. Without it they are left to the Messenger worker.
+ *
  * The request host comes from WEBHOOK_REPLAY_TARGET (e.g. https://api.controleonline.com) because
  * tenants are resolved from it.
  */
@@ -21,7 +24,7 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
 {
     public const REPLAY_HEADER = 'X-Webhook-Inbox-Replay';
 
-    public function __construct(private readonly HttpKernelInterface $kernel, private readonly string $target)
+    public function __construct(private readonly HttpKernelInterface $kernel, private readonly string $target, private readonly ?IntegrationRowRunner $runner = null)
     {
     }
 
@@ -36,13 +39,26 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
         }
         $request->headers->set(self::REPLAY_HEADER, $id);
 
+        if ($this->runner !== null) {
+            WebhookIntegrationScope::begin($id);
+        }
+        $processing = [200, ''];
         try {
             $response = $this->kernel->handle($request, HttpKernelInterface::MAIN_REQUEST, true);
+            $scope = WebhookIntegrationScope::end();
+            if (DispatchOutcome::isSuccess($response->getStatusCode())) {
+                $processing = $this->runner?->run($request, $scope['rows'], $scope['domain']) ?? $processing;
+            }
             if ($this->kernel instanceof \Symfony\Component\HttpKernel\TerminableInterface) {
                 $this->kernel->terminate($request, $response);
             }
         } catch (\Throwable $exception) {
             return [0, $exception->getMessage()];
+        } finally {
+            WebhookIntegrationScope::end();
+        }
+        if ($processing[0] !== 200) {
+            return $processing;
         }
         $status = $response->getStatusCode();
 
