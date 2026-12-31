@@ -64,11 +64,17 @@ function build(\Closure $env): Receiver
     $spool = $env('WEBHOOK_SPOOL_DIR') !== '' ? new Spool($env('WEBHOOK_SPOOL_DIR')) : null;
 
     return new Receiver(
-        static function (string $provider, string $id, array $document) use ($firestore): void {
+        static function (string $provider, string $id, array $document) use ($firestore, $spool): void {
             if ($firestore === null) {
                 throw new \RuntimeException('Firestore not configured');
             }
             $firestore->write($provider, $id, $document);
+            // Firestore answers again: send what waited on disk (shared hosting may have no cron every minute).
+            try {
+                $spool?->drain($firestore->write(...), 10);
+            } catch (\Throwable $exception) {
+                error_log('[webhook-receiver] spool kept: ' . $exception->getMessage());
+            }
         },
         $env,
         $spool !== null ? $spool->put(...) : null,

@@ -113,6 +113,8 @@ final class Firestore
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CONNECTTIMEOUT => 3,
+            // Skips the IPv6 attempt, which can delay each event on a shared host.
+            CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
         ]);
         $response = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
