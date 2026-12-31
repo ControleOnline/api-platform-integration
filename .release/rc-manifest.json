@@ -1,8 +1,8 @@
 {
-  "version": "1.0.146",
+  "version": "1.0.147",
   "rc": 1,
-  "branch": "rc/1.0.146-rc.1",
-  "baseMaster": "266ddf16fa36cc4bd648c03a4866d34d44acdaea",
+  "branch": "rc/1.0.147-rc.1",
+  "baseMaster": "fd397828635783717c19227ea46051555672f09a",
   "tasks": [
     455
   ],
@@ -12,12 +12,12 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "266ddf16fa36cc4bd648c03a4866d34d44acdaea"
+    "ControleOnline/api-platform-integration": "fd397828635783717c19227ea46051555672f09a"
   },
   "sources": {
     "task-455": [
-      "dec4976c39021ec2866580c39cd7c615635f6b6d"
+      "5226168b64a57e422a59f45cd72bf31972deaaa8"
     ]
   },
-  "validation": "master + um commit da task #455. Testes do modulo passando. Virada do webhook autorizada pelo solicitante, condicionada ao teste com evento real."
+  "validation": "master + um commit da task #455, so receptor e listener. A API nao muda."
 }

@@ -36,12 +36,13 @@ final class Spool
             if ($count >= $limit) {
                 break;
             }
-            $event = json_decode((string) file_get_contents($file), true);
+            $event = json_decode((string) @file_get_contents($file), true);
             if (!is_array($event) || !isset($event['provider'], $event['id'], $event['document'])) {
                 continue;
             }
             $store($event['provider'], $event['id'], $event['document']);
-            unlink($file);
+            // Another request may have sent the same file: the document id makes it the same write.
+            @unlink($file);
             ++$count;
         }
 
