@@ -14,8 +14,8 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  * that capture (Mercado Livre, GitHub...) write the tenant `integration` row exactly as before
  * (WebhookCaptureService::capture, later integrate through the Messenger worker).
  *
- * With a runner, the rows are processed here, right after the handler wrote them: the answer is only a
- * success when they are closed. Without it they are left to the Messenger worker.
+ * A 2xx means the row is committed in MySQL: the event may leave Firebase. The execution comes after, from
+ * the `integration` table: the worker asks for it (stored(), TenantRowExecutor) and Messenger is the reserve.
  *
  * The request host comes from WEBHOOK_REPLAY_TARGET (e.g. https://api.controleonline.com) because
  * tenants are resolved from it.
@@ -24,8 +24,21 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
 {
     public const REPLAY_HEADER = 'X-Webhook-Inbox-Replay';
 
-    public function __construct(private readonly HttpKernelInterface $kernel, private readonly string $target, private readonly ?IntegrationRowRunner $runner = null)
+    /** @var array<string, array{domain: string, rows: list<int>}> rows stored by each event */
+    private array $stored = [];
+
+    /** @param (\Closure(Request): string)|null $domainOf tenant domain of the rebuilt request (TenantRowExecutor) */
+    public function __construct(
+        private readonly HttpKernelInterface $kernel,
+        private readonly string $target,
+        private readonly ?\Closure $domainOf = null,
+    ) {
+    }
+
+    /** @return array{domain: string, rows: list<int>}|null what the worker has to execute for the event */
+    public function stored(string $id): ?array
     {
+        return $this->stored[$id] ?? null;
     }
 
     public function dispatch(string $id, array $event): array
@@ -39,15 +52,12 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
         }
         $request->headers->set(self::REPLAY_HEADER, $id);
 
-        if ($this->runner !== null) {
-            WebhookIntegrationScope::begin($id);
-        }
-        $processing = [200, ''];
+        WebhookIntegrationScope::begin($id);
         try {
             $response = $this->kernel->handle($request, HttpKernelInterface::MAIN_REQUEST, true);
             $scope = WebhookIntegrationScope::end();
-            if (DispatchOutcome::isSuccess($response->getStatusCode())) {
-                $processing = $this->runner?->run($request, $scope['rows'], $scope['domain']) ?? $processing;
+            if ($scope['rows'] !== [] && DispatchOutcome::isSuccess($response->getStatusCode())) {
+                $this->stored[$id] = ['domain' => $scope['domain'] ?? ($this->domainOf === null ? $request->getHost() : ($this->domainOf)($request)), 'rows' => $scope['rows']];
             }
             if ($this->kernel instanceof \Symfony\Component\HttpKernel\TerminableInterface) {
                 $this->kernel->terminate($request, $response);
@@ -56,9 +66,6 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
             return [0, $exception->getMessage()];
         } finally {
             WebhookIntegrationScope::end();
-        }
-        if ($processing[0] !== 200) {
-            return $processing;
         }
         $status = $response->getStatusCode();
 

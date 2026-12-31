@@ -14,16 +14,14 @@ use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
 /**
- * Runs the rows with the context the Messenger worker (tenant:messenger:consume) gives them: tenant database
- * of the representative domain, APP_DOMAIN, no HTTP request and no logged user. It takes the same lock as
- * IntegrationMessageHandler, so two events of one order are never processed at the same time.
+ * Executes the `integration` rows of a webhook as soon as they are stored: the worker asks for it right after the
+ * event left Firebase and waits for the end, so nothing depends on a schedule. The context is the one the Messenger
+ * worker (tenant:messenger:consume) gives them: tenant database of the representative domain, APP_DOMAIN, no HTTP
+ * request and no logged user. It takes the same lock as IntegrationMessageHandler, and each row has its own.
  */
-final class TenantIntegrationRowRunner implements IntegrationRowRunner
+final class TenantRowExecutor
 {
     private const LOCK = 'integration:start';
-
-    private bool $reopenFailed = false;
-    private ?float $deadline = null;
 
     public function __construct(
         private readonly IntegrationService $integrationService,
@@ -36,34 +34,33 @@ final class TenantIntegrationRowRunner implements IntegrationRowRunner
     ) {
     }
 
-    /** What does not start before $deadline (microtime) is answered as busy: the event stays in Firebase. */
-    public function until(?float $deadline): self
+    /** Domain the handler saw for a rebuilt request: it says in which tenant the rows are. */
+    public function domainOf(Request $request): string
     {
-        $clone = clone $this;
-        $clone->deadline = $deadline;
-
-        return $clone;
+        $this->requestStack->push($request);
+        try {
+            return (string) $this->domainService->getDomain();
+        } catch (\Throwable) {
+            return $request->getHost();
+        } finally {
+            $this->requestStack->pop();
+        }
     }
 
-    /** Replay of dead events: a row that ran out of retries gets a new round. */
-    public function reopeningFailed(): self
-    {
-        $clone = clone $this;
-        $clone->reopenFailed = true;
-
-        return $clone;
-    }
-
-    public function run(Request $request, array $rows, ?string $domain): array
+    /**
+     * @param list<int> $rows
+     * @param float $deadline microtime until which it may start; what does not start is "busy"
+     * @return array<int, string> row => IntegrationService::EXECUTION_*
+     */
+    public function execute(string $domain, array $rows, float $deadline): array
     {
         if ($rows === []) {
-            return [200, ''];
+            return [];
         }
-
         $lock = $this->lockFactory->createLock(self::LOCK);
         while (!$lock->acquire()) {
-            if ($this->expired()) {
-                return [DispatchOutcome::PROCESSING_BUSY, 'integration queue busy'];
+            if (microtime(true) >= $deadline) {
+                return array_fill_keys($rows, IntegrationService::EXECUTION_BUSY);
             }
             usleep(200_000);
         }
@@ -72,7 +69,7 @@ final class TenantIntegrationRowRunner implements IntegrationRowRunner
         $token = $this->tokenStorage->getToken();
         $environment = [$_ENV['APP_DOMAIN'] ?? null, $_SERVER['APP_DOMAIN'] ?? null, getenv('APP_DOMAIN')];
         try {
-            $tenant = $this->tenantDomain($request, $domain);
+            $tenant = $this->tenantDomain($domain);
             while (($current = $this->requestStack->pop()) !== null) {
                 $requests[] = $current;
             }
@@ -84,17 +81,14 @@ final class TenantIntegrationRowRunner implements IntegrationRowRunner
                 $this->databaseSwitchService->switchDatabaseByDomain($tenant);
             }
 
-            $outcomes = [];
+            $states = [];
             foreach ($rows as $row) {
-                $outcomes[] = $this->expired()
-                    ? IntegrationService::PROCESS_BUSY
-                    : $this->integrationService->processNow($row, $this->reopenFailed);
+                $states[$row] = microtime(true) >= $deadline
+                    ? IntegrationService::EXECUTION_BUSY
+                    : $this->integrationService->executeWebhookRow($row);
             }
 
-            return self::outcome($outcomes, $rows);
-        } catch (\Throwable $exception) {
-            // The state of the rows is unknown: keep the event, the next delivery reads the rows again.
-            return [DispatchOutcome::PROCESSING_RETRY, mb_substr($exception->getMessage(), 0, 300)];
+            return $states;
         } finally {
             foreach (array_reverse($requests) as $previous) {
                 $this->requestStack->push($previous);
@@ -105,32 +99,11 @@ final class TenantIntegrationRowRunner implements IntegrationRowRunner
         }
     }
 
-    /** @param list<string> $outcomes @param list<int> $rows */
-    private static function outcome(array $outcomes, array $rows): array
-    {
-        $error = 'integration ' . implode(',', $rows) . ': ' . implode(',', $outcomes);
-
-        return match (true) {
-            in_array(IntegrationService::PROCESS_BUSY, $outcomes, true) => [DispatchOutcome::PROCESSING_BUSY, $error],
-            in_array(IntegrationService::PROCESS_RETRY, $outcomes, true) => [DispatchOutcome::PROCESSING_RETRY, $error],
-            in_array(IntegrationService::PROCESS_FAILED, $outcomes, true) => [DispatchOutcome::PROCESSING_FAILED, $error],
-            default => [200, ''],
-        };
-    }
-
     /** Same representative domain per tenant database as tenant:messenger:consume; null = single tenant API. */
-    private function tenantDomain(Request $request, ?string $domain): ?string
+    private function tenantDomain(string $domain): ?string
     {
         if (!filter_var($_ENV['MULTI_TENANCY'] ?? false, FILTER_VALIDATE_BOOL)) {
             return null;
-        }
-        if ($domain === null) {
-            $this->requestStack->push($request);
-            try {
-                $domain = (string) $this->domainService->getDomain();
-            } finally {
-                $this->requestStack->pop();
-            }
         }
         $server = $this->databaseSwitchService->getServerIdsForDomains([$domain])[$domain] ?? null;
         foreach ($server === null ? [] : $this->databaseSwitchService->getAllTenantDomains() as $tenant) {
@@ -140,11 +113,6 @@ final class TenantIntegrationRowRunner implements IntegrationRowRunner
         }
 
         return $domain;
-    }
-
-    private function expired(): bool
-    {
-        return $this->deadline !== null && microtime(true) >= $this->deadline;
     }
 
     private static function restore(array $environment): void

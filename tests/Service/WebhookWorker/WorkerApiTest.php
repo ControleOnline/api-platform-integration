@@ -88,6 +88,25 @@ final class WorkerApiTest extends TestCase
         self::assertSame(1, $cloud->batches, 'nothing sent for a removed event');
     }
 
+    public function testRefusedEventAnswers409UntilItLeavesFirebase(): void
+    {
+        $store = new MemConsolidation();
+        $cloud = new FakeCloud(new ProviderHandlers(200), $store);
+        $cloud->write('github', 'g', ['method' => 'POST', 'path' => '/webhook/github', 'query' => '', 'headers' => [], 'body' => '{}', 'bodyEncoding' => 'raw', 'attempts' => 0, 'receivedAt' => '2026-12-29T10:00:00Z']);
+        $run = static fn (): int => Endpoint::handle($cloud->worker(), self::env(), 'POST', '/run', str_repeat('t', 32), '{"provider":"github","id":"g"}')[0];
+
+        self::assertSame(409, $run(), 'bad signature: attempt 1 counted');
+        $counted = $cloud->documents;
+        self::assertSame(409, $run(), 'inside the back-off');
+        self::assertSame($counted, $cloud->documents, 'no attempt counted');
+
+        $cloud->documents['github/g']['attempts'] = ['integerValue' => '9'];
+        unset($cloud->documents['github/g']['lastAttemptAt']);
+        self::assertSame(200, $run());
+        self::assertSame([], $cloud->documents);
+        self::assertSame('dead', current($store->rows)['status']);
+    }
+
     public function testEndpointOfTheWorkerRequiresTheTriggerToken(): void
     {
         $cloud = $this->cloud(1);

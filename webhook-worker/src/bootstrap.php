@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WebhookWorker;
 
 require_once __DIR__ . '/Firestore.php';
+require_once __DIR__ . '/Queues.php';
 require_once __DIR__ . '/Worker.php';
 require_once __DIR__ . '/Endpoint.php';
 
@@ -17,7 +18,8 @@ require_once __DIR__ . '/Endpoint.php';
  *   WEBHOOK_WORKER_TOKEN           secret of the API batch endpoint (32+ characters)
  *   WEBHOOK_TRIGGER_TOKEN          secret the Firebase trigger / scheduler sends to POST /run (32+ characters)
  *   WEBHOOK_API_AUDIENCE           only on Google: sends the identity of the service account (API: WEBHOOK_WORKER_AUDIENCE)
- *   FIRESTORE_PROJECT              controle-online
+ *   FIRESTORE_PROJECT              project of the providers without one of their own
+ *   FIRESTORE_PROJECT_<PROVIDER>, FIRESTORE_CREDENTIALS_<PROVIDER>  project of one integration (IFOOD, FOOD99, ASAAS)
  *   FIRESTORE_DATABASE             optional, "(default)"
  *   FIRESTORE_CREDENTIALS          service account JSON (text or path); empty on Cloud Run (metadata server)
  */
@@ -55,9 +57,9 @@ function http(): \Closure
     };
 }
 
-function build(\Closure $env, ?\Closure $http = null): Worker
+function build(\Closure $env, ?\Closure $http = null, ?\Closure $sleep = null): Worker
 {
     $http ??= http();
 
-    return new Worker(new Firestore($env, $http), $env, $http);
+    return new Worker(new Queues($env, $http), $env, $http, $sleep);
 }
