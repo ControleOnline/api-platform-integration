@@ -73,9 +73,9 @@ class AsaasService
     {
         $response = $this->client->request('GET', 'webhooks');
         $webhook =  json_decode($response->getBody()->getContents(), true);
-        $url = WebhookBaseUrl::resolve("https://" . $this->domainService->getMainDomain()) . "/webhook/asaas/return/" . $people->getId();
+        $url = WebhookBaseUrl::url("https://" . $this->domainService->getMainDomain(), '/asaas/return/' . $people->getId());
 
-        // Registrations made on the API host move to the webhook host (api-platform-integration#493);
+        // Registrations made on an older address move to the short webhook URL (api-platform-integration#493);
         // only the URL changes, Asaas keeps token and events.
         foreach ($webhook['data'] ?? [] as $registered) {
             if (WebhookBaseUrl::isLegacyUrl((string) ($registered['url'] ?? ''), $url)) {
