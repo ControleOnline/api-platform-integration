@@ -7,7 +7,7 @@ Wants=network-online.target
 User=webhook-worker
 Group=webhook-worker
 WorkingDirectory=/opt/webhook-worker/webhook-worker
-Environment=PHP_CLI_SERVER_WORKERS=3
+Environment=PHP_CLI_SERVER_WORKERS=6
 # WEBHOOK_API_URL, WEBHOOK_WORKER_TOKEN, WEBHOOK_TRIGGER_TOKEN, FIRESTORE_PROJECT, FIRESTORE_CREDENTIALS
 EnvironmentFile=/etc/webhook-worker/env
 ExecStart=/usr/bin/php -d display_errors=stderr -S 127.0.0.1:8095 -t public public/index.php

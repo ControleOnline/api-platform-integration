@@ -1,58 +1,65 @@
 /**
  * Calls the worker (webhook-worker/, POST /run) for each event that arrives, with the same contract as the
  * Cloud Function of webhook-trigger/: {provider, id} and the header X-Webhook-Trigger-Token.
+ *
+ * Each provider has its own lane: a burst of GitHub events (thousands a day, slow to deduplicate) never
+ * makes an order wait. An event waiting for its next try does not hold a place in the lane.
  */
 export class Dispatcher {
-  #queue = [];
-  #running = 0;
+  #lanes = new Map();
   #known = new Set();
 
-  constructor({ call, concurrency = 2, delays = [2, 5, 15, 30, 60], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
-    Object.assign(this, { call, concurrency, delays, wait, log });
+  constructor({ call, limit = (provider) => (provider === 'github' ? 1 : 2), delays = [2, 5, 15, 30, 60], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
+    Object.assign(this, { call, limit, delays, wait, log });
   }
 
-  /** An event already in the queue or running is ignored. */
+  /** An event already queued, running or waiting for its next try is ignored. */
   add(provider, id) {
     const key = `${provider}/${id}`;
     if (this.#known.has(key)) return;
     this.#known.add(key);
-    this.#queue.push({ key, provider, id, seen: Date.now() });
-    this.#next();
+    this.#push({ key, provider, id, seen: Date.now(), tries: 0 });
   }
 
   get pending() {
     return this.#known.size;
   }
 
-  #next() {
-    while (this.#running < this.concurrency && this.#queue.length > 0) {
-      const event = this.#queue.shift();
-      this.#running++;
+  #push(event) {
+    if (!this.#lanes.has(event.provider)) this.#lanes.set(event.provider, { queue: [], running: 0 });
+    this.#lanes.get(event.provider).queue.push(event);
+    this.#next(event.provider);
+  }
+
+  #next(provider) {
+    const lane = this.#lanes.get(provider);
+    while (lane.running < this.limit(provider) && lane.queue.length > 0) {
+      const event = lane.queue.shift();
+      lane.running++;
       this.#run(event).finally(() => {
-        this.#running--;
-        this.#known.delete(event.key);
-        this.#next();
+        lane.running--;
+        this.#next(provider);
       });
     }
   }
 
-  async #run({ provider, id, seen }) {
-    for (let attempt = 0; ; attempt++) {
-      let status = 0;
-      try {
-        status = await this.call({ provider, id });
-      } catch {
-        // Worker unreachable: same as a 5xx.
-      }
-      if (status >= 200 && status < 300) {
-        this.log(`${provider} ${id.slice(0, 12)} ok ${Date.now() - seen}ms attempts=${attempt + 1}`);
-        return;
-      }
-      if (attempt >= this.delays.length) {
-        this.log(`${provider} ${id.slice(0, 12)} left to the sweep, last HTTP ${status}`);
-        return;
-      }
-      await this.wait(this.delays[attempt]);
+  async #run(event) {
+    let status = 0;
+    try {
+      status = await this.call({ provider: event.provider, id: event.id });
+    } catch {
+      // Worker unreachable: same as a 5xx.
+    }
+    const name = `${event.provider} ${event.id.slice(0, 12)}`;
+    event.tries++;
+    if (status >= 200 && status < 300) {
+      this.log(`${name} ok ${Date.now() - event.seen}ms attempts=${event.tries}`);
+      this.#known.delete(event.key);
+    } else if (event.tries > this.delays.length) {
+      this.log(`${name} left to the sweep, last HTTP ${status}`);
+      this.#known.delete(event.key);
+    } else {
+      this.wait(this.delays[event.tries - 1]).then(() => this.#push(event));
     }
   }
 }
