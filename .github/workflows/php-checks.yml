@@ -138,8 +138,8 @@ jobs:
       - name: Endpoints offered to the MCP through the API catalog (api-community#1144)
         run: |
           set -e
-          # common has the catalog; mcp still has the provider interfaces (its PHP version does not matter for them).
-          composer require --dev --no-interaction --no-progress -W --ignore-platform-req=php 'controleonline/common:>=1.0.49-beta.1144.1 <2.0@beta' controleonline/mcp:^1.0.89@beta >/dev/null
+          # common has the catalog, people the roles and mcp the tool classes (its PHP version does not matter here).
+          composer require --dev --no-interaction --no-progress -W --ignore-platform-req=php 'controleonline/common:>=1.0.49-beta.1144.1 <2.0@beta' controleonline/mcp:^1.0.89@beta controleonline/people:^1.0.23 >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Shopee/ShopControllerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Catalog/CatalogEndpointsTest.php
       - name: Mercado Livre client merge (MySQL)
