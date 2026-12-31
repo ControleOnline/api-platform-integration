@@ -60,6 +60,8 @@ jobs:
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/NotificationPreferencesServiceTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePurchaseMatcherTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRulesTest.php
+          composer require --dev --no-interaction --no-progress -W doctrine/orm:^3.2 psr/log >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/ProductBarcodeUniqueTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/PickingRecheckRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ProductAssistant/ProductAssistantRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/DropshippingConnectorTest.php
