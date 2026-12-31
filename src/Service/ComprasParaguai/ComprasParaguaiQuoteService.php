@@ -7,8 +7,7 @@ use ControleOnline\Library\ComprasParaguai\QuoteSplit;
 use ControleOnline\Library\Dropshipping\SupplierException;
 use ControleOnline\Library\Dropshipping\SupplierTransport;
 use ControleOnline\Service\Dropshipping\GuzzleSupplierTransport;
-use Doctrine\DBAL\Connection;
-use Doctrine\ORM\EntityManagerInterface;
+use ControleOnline\Service\PriceIntelligence\OrderQuoteStore;
 
 /**
  * Compras Paraguai cost quotes (api-platform-integration#576). Per company and configured category it keeps TWO quote
@@ -26,7 +25,7 @@ class ComprasParaguaiQuoteService
     public const KEY = 'comprasparaguai';
 
     public function __construct(
-        private readonly EntityManagerInterface $entityManager,
+        private readonly OrderQuoteStore $store,
         private readonly GuzzleSupplierTransport $transport,
     ) {
     }
@@ -48,10 +47,7 @@ class ComprasParaguaiQuoteService
         if (empty($settings['enabled']) || self::categoriesOf($settings) === []) {
             return false;
         }
-        $last = $this->connection()->fetchOne(
-            'SELECT MAX(alter_date) FROM orders WHERE provider_id = ? AND app = ? AND order_type = ?',
-            [$companyId, self::APP, self::ORDER_TYPE]
-        );
+        $last = $this->store->lastUpdate($companyId, self::APP, self::ORDER_TYPE);
         if (!$last) {
             return true;
         }
@@ -76,7 +72,12 @@ class ComprasParaguaiQuoteService
         $result = [];
         foreach ($slugs as $slug) {
             try {
-                $groups = QuoteSplit::split($client->fetchCategory($slug, $maxPages));
+                $items = $client->fetchCategory($slug, $maxPages);
+                // No item at all is a reading problem (or a wrong category), never a reason to empty the quotes.
+                if ($items === []) {
+                    throw new SupplierException('A categoria voltou sem produtos; orçamentos anteriores mantidos.');
+                }
+                $groups = QuoteSplit::split($items);
             } catch (SupplierException $exception) {
                 // One failing category must not stop (or wipe) the others.
                 $result[$slug] = ['error' => $exception->getMessage()];
@@ -94,11 +95,8 @@ class ComprasParaguaiQuoteService
     private function upsertQuote(int $companyId, string $slug, string $group, array $fresh, bool $dryRun, \DateTimeImmutable $now): array
     {
         $code = QuoteSplit::externalCode($slug, $group);
-        $row = $this->connection()->fetchAssociative(
-            'SELECT id, other_informations FROM orders WHERE provider_id = ? AND app = ? AND order_type = ? AND external_code = ? ORDER BY id LIMIT 1',
-            [$companyId, self::APP, self::ORDER_TYPE, $code]
-        );
-        $info = $row ? (json_decode((string) $row['other_informations'], true) ?: []) : [];
+        $row = $this->store->find($companyId, self::APP, self::ORDER_TYPE, $code);
+        $info = $row['info'] ?? [];
         $stored = [];
         foreach ((array) ($info[self::KEY]['items'] ?? []) as $item) {
             if (isset($item['id'])) {
@@ -106,34 +104,18 @@ class ComprasParaguaiQuoteService
             }
         }
         $merged = QuoteSplit::merge($stored, $fresh, $now->format('c'));
-        $summary = ['items' => count($merged['items']), 'added' => $merged['added'], 'changed' => $merged['changed'], 'removed' => $merged['removed'], 'order_id' => $row ? (int) $row['id'] : null, 'created' => $row === false];
+        $summary = ['items' => count($merged['items']), 'added' => $merged['added'], 'changed' => $merged['changed'], 'removed' => $merged['removed'], 'order_id' => $row['id'] ?? null, 'created' => $row === null];
         if ($dryRun) {
             return $summary;
         }
-        $info[self::KEY] = [
+        $summary['order_id'] = $this->store->save($companyId, self::APP, self::ORDER_TYPE, $code, self::KEY, [
             'category' => $slug,
             'delivers_in_brazil' => $group === QuoteSplit::DELIVERS,
             'name' => QuoteSplit::label($slug, $group),
             'refreshed_at' => $now->format('c'),
             'items' => array_values($merged['items']),
-        ];
-        $json = json_encode($info, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
-        $date = $now->format('Y-m-d H:i:s');
-        if ($row) {
-            $this->connection()->update('orders', ['other_informations' => $json, 'alter_date' => $date], ['id' => (int) $row['id']]);
-        } else {
-            $this->connection()->insert('orders', [
-                'provider_id' => $companyId, 'client_id' => $companyId, 'app' => self::APP, 'order_type' => self::ORDER_TYPE,
-                'external_code' => $code, 'price' => 0, 'order_date' => $date, 'alter_date' => $date, 'other_informations' => $json,
-            ]);
-            $summary['order_id'] = (int) $this->connection()->lastInsertId();
-        }
+        ], $now);
 
         return $summary;
-    }
-
-    private function connection(): Connection
-    {
-        return $this->entityManager->getConnection();
     }
 }
