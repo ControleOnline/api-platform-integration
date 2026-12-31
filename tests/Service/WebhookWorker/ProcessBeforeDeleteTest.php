@@ -45,6 +45,9 @@ final class ProcessBeforeDeleteTest extends TestCase
     /** @var list<string> */
     private array $log = [];
     private bool $locked = false;
+    private bool $flushFails = false;
+    /** @var list<int> rows closed by plain SQL */
+    private array $forced = [];
     private bool $old = false;
     /** @var \Closure(Integration): void */
     private \Closure $handler;
@@ -119,6 +122,23 @@ final class ProcessBeforeDeleteTest extends TestCase
         };
         self::assertSame(IntegrationService::PROCESS_FAILED, $service->processNow(1));
         self::assertSame(IntegrationService::PROCESS_DONE, $service->processNow(1, true));
+    }
+
+    /** Real case of the iFood PLACED: the handler leaves the entity manager refusing every flush. */
+    public function testFailureThatCannotBeRecordedEndsAsErrorAndIsNotRepeated(): void
+    {
+        $this->handler = function (): void {
+            $this->flushFails = true;
+            throw new \RuntimeException('not allowed');
+        };
+        $service = $this->service();
+        $store = new MemConsolidation();
+
+        self::assertSame('delete', $this->batch($service, $store)['action']);
+        self::assertSame('dead', current($store->rows)['status']);
+        self::assertStringContainsString('order-1', current($store->rows)['payload']);
+        self::assertSame([1], $this->forced);
+        self::assertSame(1, $this->times('processed 1'));
     }
 
     public function testRepeatedEventNeverProcessesAgain(): void
@@ -280,7 +300,18 @@ final class ProcessBeforeDeleteTest extends TestCase
             return false;
         });
 
+        $connection->method('executeStatement')->willReturnCallback(function (string $sql, array $params): int {
+            $this->forced[] = $params[0];
+
+            return 1;
+        });
+
         $manager = $this->createStub(EntityManagerInterface::class);
+        $manager->method('flush')->willReturnCallback(function (): void {
+            if ($this->flushFails) {
+                throw new \RuntimeException('not allowed');
+            }
+        });
         $manager->method('isOpen')->willReturn(true);
         $manager->method('getConnection')->willReturn($connection);
         $manager->method('getRepository')->willReturn($repository);
