@@ -12,8 +12,8 @@ require_once __DIR__ . '/Spool.php';
  * Settings: real environment (Locaweb panel / SetEnv) or a config.php OUTSIDE the docroot that
  * returns an array (path in WEBHOOK_RECEIVER_CONFIG, default ../../config.php of the receiver folder).
  *
- *   FIRESTORE_PROJECT        controle-online
- *   FIRESTORE_CREDENTIALS    path to the service account JSON (outside docroot) or the JSON text
+ *   FIRESTORE_CREDENTIALS_<PROVIDER>  service account of the provider's own project (path outside docroot or JSON)
+ *   FIRESTORE_CREDENTIALS             the same, for the providers without a project of their own
  *   FIRESTORE_DATABASE       optional, "(default)"
  *   WEBHOOK_SECRET_<SLUG>    global HMAC secret, comma separated when there is more than one (IFOOD is required: KEEPALIVE is answered here): GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
  *   WHATSAPP_CLOUD_VERIFY_TOKEN  Meta handshake token, same value as the API (WHATSAPP_VERIFY_TOKEN also accepted)
@@ -51,27 +51,36 @@ function firstTime(string $key): bool
     return true;
 }
 
-function build(\Closure $env): Receiver
+/**
+ * Each integration has its own Firebase project: FIRESTORE_CREDENTIALS_<PROVIDER> (IFOOD, FOOD99, ASAAS...) names
+ * the service account of the provider and its "project_id" says where to write. A provider without one uses
+ * FIRESTORE_CREDENTIALS. A file that is named but cannot be read is an error, never another project: the event
+ * goes to the disk reserve.
+ */
+function firestore(\Closure $env, string $provider): Firestore
 {
-    $source = $env('FIRESTORE_CREDENTIALS');
+    $source = $env('FIRESTORE_CREDENTIALS_' . strtoupper($provider)) ?: $env('FIRESTORE_CREDENTIALS');
     if ($source !== '' && !str_starts_with($source, '{')) {
         $source = is_file($source) ? (string) file_get_contents($source) : '';
     }
     $credentials = json_decode($source, true);
-    $firestore = is_array($credentials) && $env('FIRESTORE_PROJECT') !== ''
-        ? new Firestore($credentials, $env('FIRESTORE_PROJECT'), $env('FIRESTORE_DATABASE') ?: '(default)', sys_get_temp_dir() . '/controleonline-webhook-receiver')
-        : null;
+    if (!is_array($credentials) || empty($credentials['project_id'])) {
+        throw new \RuntimeException('Firestore not configured for ' . $provider);
+    }
+
+    return new Firestore($credentials, (string) $credentials['project_id'], $env('FIRESTORE_DATABASE') ?: '(default)', sys_get_temp_dir() . '/controleonline-webhook-receiver');
+}
+
+function build(\Closure $env): Receiver
+{
     $spool = $env('WEBHOOK_SPOOL_DIR') !== '' ? new Spool($env('WEBHOOK_SPOOL_DIR')) : null;
 
     return new Receiver(
-        static function (string $provider, string $id, array $document) use ($firestore, $spool): void {
-            if ($firestore === null) {
-                throw new \RuntimeException('Firestore not configured');
-            }
-            $firestore->write($provider, $id, $document);
-            // Firestore answers again: send what waited on disk (shared hosting may have no cron every minute).
+        static function (string $provider, string $id, array $document) use ($env, $spool): void {
+            firestore($env, $provider)->write($provider, $id, $document);
+            // This project answers again: send what waited on disk for the same provider.
             try {
-                $spool?->drain($firestore->write(...), 10);
+                $spool?->drain(static fn (string $p, string $i, array $d) => firestore($env, $p)->write($p, $i, $d), 10, $provider);
             } catch (\Throwable $exception) {
                 error_log('[webhook-receiver] spool kept: ' . $exception->getMessage());
             }

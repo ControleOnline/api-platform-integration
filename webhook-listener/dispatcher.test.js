@@ -35,16 +35,16 @@ test('worker or API down: tries again with growing waits', async () => {
   await settle();
   assert.equal(calls.length, 3);
   assert.deepEqual(waits, [2, 5]);
+  assert.equal(dispatcher.oldestMs, 0, 'nothing waiting');
 });
 
-test('gives up after the last wait and accepts the event again later', async () => {
-  const { dispatcher, calls } = make([503, 503, 200], { delays: [1] });
+test('never gives up: the last wait repeats until the event leaves Firebase', async () => {
+  const { dispatcher, calls, waits } = make([503, 503, 503, 503, 200], { delays: [1, 7] });
   dispatcher.add('ifood', 'a');
   await settle();
-  assert.equal(calls.length, 2);
-  dispatcher.add('ifood', 'a');
-  await settle();
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(waits, [1, 7, 7, 7]);
+  assert.equal(dispatcher.pending, 0);
 });
 
 test('a GitHub burst runs one at a time and never holds an order', async () => {
@@ -85,7 +85,20 @@ test('an event waiting for its next try does not block the lane', async () => {
   for (const id of ['bad', 'a', 'b']) dispatcher.add('ifood', id);
   await settle();
   assert.deepEqual(done, ['a', 'b']);
+  assert.ok(dispatcher.oldestMs >= 10, 'the waiting event has an age');
   release();
   await settle();
   assert.deepEqual(done, ['a', 'b', 'bad']);
+});
+
+test('a refused event waits without counting as stuck', async () => {
+  let release;
+  const { dispatcher } = make([409, 200], { wait: () => new Promise((r) => (release = r)) });
+  dispatcher.add('github', 'a');
+  await settle();
+  assert.equal(dispatcher.pending, 1);
+  assert.equal(dispatcher.oldestMs, 0);
+  release();
+  await settle();
+  assert.equal(dispatcher.pending, 0);
 });

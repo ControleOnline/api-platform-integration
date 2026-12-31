@@ -38,8 +38,7 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
     use ControleOnline\Service\DatabaseSwitchService;
     use ControleOnline\Service\DomainService;
     use ControleOnline\Service\IntegrationService;
-    use ControleOnline\Service\WebhookWorker\DispatchOutcome;
-    use ControleOnline\Service\WebhookWorker\TenantIntegrationRowRunner;
+        use ControleOnline\Service\WebhookWorker\TenantRowExecutor;
     use Doctrine\ORM\EntityManagerInterface;
     use PHPUnit\Framework\TestCase;
     use Symfony\Component\HttpFoundation\Request;
@@ -50,7 +49,7 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
     use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 
     /** Same context as the Messenger worker: tenant database, APP_DOMAIN, no request and no user. */
-    final class TenantIntegrationRowRunnerTest extends TestCase
+    final class TenantRowExecutorTest extends TestCase
     {
         private RequestStack $requests;
         private TokenStorage $tokens;
@@ -77,9 +76,9 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
             putenv('APP_DOMAIN');
         }
 
-        public function testRunsInTheTenantOfTheEventAndRestoresTheRequest(): void
+        public function testExecutesInTheTenantOfTheEventAndRestoresTheRequest(): void
         {
-            self::assertSame([200, ''], $this->runner()->run(Request::create('https://shop.b/webhook/ifood'), [7, 8], null));
+            self::assertSame([7 => 'done', 8 => 'done'], $this->runner()->execute('shop.b', [7, 8], microtime(true) + 5));
 
             self::assertSame(['switch admin.b', '7 admin.b request=no user=no', '8 admin.b request=no user=no'], $this->log);
             self::assertSame('api.host', $_ENV['APP_DOMAIN']);
@@ -88,23 +87,10 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
             self::assertTrue($this->locks->createLock('integration:start')->acquire(), 'lock released');
         }
 
-        public function testTheTenantChosenByTheHandlerWins(): void
+        public function testDomainIsTheOneTheHandlerSaw(): void
         {
-            $this->runner()->run(Request::create('https://shop.b/oauth/mercadolivre/notifications'), [7], 'shop.a');
-
-            self::assertSame('switch admin.a', $this->log[0]);
-        }
-
-        public function testTheWorstRowDecidesTheAnswer(): void
-        {
-            foreach ([
-                [[IntegrationService::PROCESS_DONE, IntegrationService::PROCESS_BUSY], DispatchOutcome::PROCESSING_BUSY],
-                [[IntegrationService::PROCESS_FAILED, IntegrationService::PROCESS_RETRY], DispatchOutcome::PROCESSING_RETRY],
-                [[IntegrationService::PROCESS_FAILED, IntegrationService::PROCESS_DONE], DispatchOutcome::PROCESSING_FAILED],
-            ] as [$outcomes, $status]) {
-                $this->outcomes = $outcomes;
-                self::assertSame($status, $this->runner()->run(Request::create('https://shop.b/webhook/ifood'), [1, 2], null)[0]);
-            }
+            self::assertSame('shop.b', $this->runner()->domainOf(Request::create('https://shop.b/webhook/ifood')));
+            self::assertSame('api.host', $this->requests->getCurrentRequest()?->getHost());
         }
 
         public function testWaitsForMessengerAndGivesUpAtTheDeadline(): void
@@ -112,26 +98,28 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
             $messenger = $this->locks->createLock('integration:start');
             $messenger->acquire();
 
-            [$status] = $this->runner()->until(microtime(true) + 0.3)->run(Request::create('https://shop.b/webhook/ifood'), [7], null);
-
-            self::assertSame(DispatchOutcome::PROCESSING_BUSY, $status);
+            self::assertSame([7 => 'busy'], $this->runner()->execute('shop.b', [7], microtime(true) + 0.3));
             self::assertSame([], $this->log);
         }
 
-        public function testUnknownStateKeepsTheEvent(): void
+        public function testErrorRestoresEverything(): void
         {
             $this->outcomes = ['throw'];
-
-            self::assertSame(DispatchOutcome::PROCESSING_RETRY, $this->runner()->run(Request::create('https://shop.b/webhook/ifood'), [7], null)[0]);
+            try {
+                $this->runner()->execute('shop.b', [7], microtime(true) + 5);
+                self::fail('the worker asks again');
+            } catch (\RuntimeException) {
+            }
             self::assertSame('api.host', $_ENV['APP_DOMAIN']);
+            self::assertTrue($this->locks->createLock('integration:start')->acquire(), 'lock released');
         }
 
-        private function runner(): TenantIntegrationRowRunner
+        private function runner(): TenantRowExecutor
         {
             $integrations = $this->createStub(IntegrationService::class);
-            $integrations->method('processNow')->willReturnCallback(function (int $id): string {
+            $integrations->method('executeWebhookRow')->willReturnCallback(function (int $id): string {
                 $this->log[] = sprintf('%d %s request=%s user=%s', $id, $_ENV['APP_DOMAIN'], $this->requests->getCurrentRequest() ? 'yes' : 'no', $this->tokens->getToken() ? 'yes' : 'no');
-                $outcome = array_shift($this->outcomes) ?? IntegrationService::PROCESS_DONE;
+                $outcome = array_shift($this->outcomes) ?? IntegrationService::EXECUTION_DONE;
 
                 return $outcome === 'throw' ? throw new \RuntimeException('database gone') : $outcome;
             });
@@ -144,7 +132,7 @@ namespace ControleOnline\Integration\Tests\Service\WebhookWorker {
             $domains = $this->createStub(DomainService::class);
             $domains->method('getDomain')->willReturnCallback(fn (): string => (string) $this->requests->getCurrentRequest()?->getHost());
 
-            return new TenantIntegrationRowRunner($integrations, $databases, $domains, $this->requests, $this->tokens, $this->locks, $this->createStub(EntityManagerInterface::class));
+            return new TenantRowExecutor($integrations, $databases, $domains, $this->requests, $this->tokens, $this->locks, $this->createStub(EntityManagerInterface::class));
         }
     }
 }

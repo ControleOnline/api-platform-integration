@@ -62,7 +62,7 @@ class IntegrationMessageHandler
         }
 
         try {
-            $this->integrationService->executeIntegration($integration);
+            $this->integrationService->executeIntegration($integration, $message->isLastResume());
         } catch (Throwable) {
             try {
                 $manager = $this->getManager();
