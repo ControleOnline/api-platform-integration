@@ -141,6 +141,30 @@ final class ProcessBeforeDeleteTest extends TestCase
         self::assertSame(1, $this->times('processed 1'));
     }
 
+    /** Real case of 30/12: the container files were being replaced when the PLACED was processed. */
+    public function testDeployInProgressUsesNoAttemptOfTheEventNorOfTheRow(): void
+    {
+        $deploying = true;
+        $this->handler = static function () use (&$deploying): void {
+            if ($deploying) {
+                throw new \Error("Failed opening required '/api/var/cache/prod/ContainerX/getYService.php' (include_path='.')");
+            }
+        };
+        $service = $this->service();
+        $store = new MemConsolidation();
+        for ($i = 0; $i < 15; ++$i) {
+            self::assertSame('keep', $this->batch($service, $store)['action']);
+        }
+        self::assertSame(0, $this->rows[1]->getRetry());
+        self::assertSame('open', $this->rows[1]->getStatus()->getStatus());
+        self::assertSame([], $store->rows);
+
+        $deploying = false;
+        self::assertSame('delete', $this->batch($service, $store)['action']);
+        self::assertSame('done', current($store->rows)['status']);
+        self::assertCount(1, $this->rows);
+    }
+
     public function testRepeatedEventNeverProcessesAgain(): void
     {
         $service = $this->service();

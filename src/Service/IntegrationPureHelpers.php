@@ -23,6 +23,22 @@ class IntegrationPureHelpers
         OR (queue_name IN (:processedQueueNames)
             AND queue_status_id IN (SELECT id FROM status WHERE status = \'closed\' AND real_status = \'closed\')))';
 
+    /**
+     * While a deploy replaces the code and the compiled container, files and classes are missing for a minute
+     * or two. That is the API being out, not a failure of the integration: it must not use its retries.
+     */
+    public static function isDeployInProgress(\Throwable $exception): bool
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof \Error
+                && preg_match('/^Failed opening required |^Class "[^"]+" not found$|^Interface "[^"]+" not found$|^Trait "[^"]+" not found$/', $current->getMessage()) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function isEphemeralQueue(Integration $integration): bool
     {
         foreach (self::EPHEMERAL_QUEUE_NAMES as $queueName) {

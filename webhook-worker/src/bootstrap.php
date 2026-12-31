@@ -17,7 +17,7 @@ require_once __DIR__ . '/Endpoint.php';
  *   WEBHOOK_WORKER_TOKEN           secret of the API batch endpoint (32+ characters)
  *   WEBHOOK_TRIGGER_TOKEN          secret the Firebase trigger / scheduler sends to POST /run (32+ characters)
  *   WEBHOOK_API_AUDIENCE           only on Google: sends the identity of the service account (API: WEBHOOK_WORKER_AUDIENCE)
- *   FIRESTORE_PROJECT              controleonline-integrations
+ *   FIRESTORE_PROJECT              controle-online
  *   FIRESTORE_DATABASE             optional, "(default)"
  *   FIRESTORE_CREDENTIALS          service account JSON (text or path); empty on Cloud Run (metadata server)
  */

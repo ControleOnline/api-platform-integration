@@ -7,7 +7,7 @@ namespace WebhookWorker;
 /**
  * webhooks/{provider}/events/{id} in Firestore, written by webhook-receiver/: read, delete and mark a
  * failed attempt. Plain REST. Token: metadata server of the Google runtime (no key file) or, on another
- * host, a service account JSON. Role needed: "Cloud Datastore User".
+ * host, a service account JSON. Needs datastore.entities get, list, update and delete (webhookQueueWorker).
  */
 final class Firestore
 {
