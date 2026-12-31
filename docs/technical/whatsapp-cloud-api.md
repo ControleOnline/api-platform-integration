@@ -30,7 +30,7 @@ O token de acesso e o `phone_number_id` de cada número ficam em `connections.ch
 (tela Conexões → WhatsApp oficial).
 
 No app Meta: produto WhatsApp → Configuração → Webhook
-`https://webhook.controleonline.com/webhook/whatsapp-cloud`, campo assinado `messages`.
+`https://webhook.controleonline.com/whatsapp-cloud`, campo assinado `messages`.
 
 Na tabela `connections` (tela Conexões): `channel=whatsapp_official`, `type=ia`,
 `channel_config` = `{"access_token","phone_number_id","api_version","ai_provider"?}`.

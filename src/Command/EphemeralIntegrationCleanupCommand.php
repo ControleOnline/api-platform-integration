@@ -16,7 +16,8 @@ use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\Lock\LockFactory;
 
 /**
- * Expires the ephemeral queues (Websocket, PushNotification): the websocket server only delivers an event to
+ * Expires the ephemeral queues (Websocket, PushNotification) and the closed rows of
+ * IntegrationPureHelpers::PROCESSED_QUEUE_NAMES. Ephemeral rows: the websocket server only delivers an event to
  * a device connected at that moment and deletes it on delivery, so rows for devices that never came back stay
  * "open" forever. Same rule as the maintenance routine cleanup_ephemeral_integrations, on demand, with a
  * dry run and a gzip JSON-lines backup of the rows before deleting them (api-platform-integration#212).
@@ -57,14 +58,18 @@ class EphemeralIntegrationCleanupCommand extends DefaultCommand
         $cutoff = new \DateTimeImmutable(sprintf('-%d hours', $hours));
         $connection = $this->entityManager->getConnection();
         $domain = (string) ($_ENV['APP_DOMAIN'] ?? '');
-        $params = ['queueNames' => IntegrationPureHelpers::EPHEMERAL_QUEUE_NAMES, 'cutoff' => $cutoff->format('Y-m-d H:i:s')];
-        $types = ['queueNames' => ArrayParameterType::STRING];
+        $params = [
+            'queueNames' => IntegrationPureHelpers::EPHEMERAL_QUEUE_NAMES,
+            'processedQueueNames' => IntegrationPureHelpers::PROCESSED_QUEUE_NAMES,
+            'cutoff' => $cutoff->format('Y-m-d H:i:s'),
+        ];
+        $types = ['queueNames' => ArrayParameterType::STRING, 'processedQueueNames' => ArrayParameterType::STRING];
 
         $rows = $connection->fetchAllAssociative(
-            'SELECT queue_name, COUNT(*) AS total, SUM(created_at < :cutoff) AS expired,
+            'SELECT queue_name, COUNT(*) AS total, SUM(' . IntegrationPureHelpers::EXPIRED_ROWS_SQL . ') AS expired,
                     MIN(created_at) AS oldest, MAX(created_at) AS newest
              FROM integration
-             WHERE queue_name IN (:queueNames)
+             WHERE queue_name IN (:queueNames) OR queue_name IN (:processedQueueNames)
              GROUP BY queue_name',
             $params,
             $types
@@ -116,7 +121,7 @@ class EphemeralIntegrationCleanupCommand extends DefaultCommand
 
         try {
             $result = $connection->executeQuery(
-                'SELECT * FROM integration WHERE queue_name IN (:queueNames) AND created_at < :cutoff ORDER BY id',
+                'SELECT * FROM integration WHERE ' . IntegrationPureHelpers::EXPIRED_ROWS_SQL . ' ORDER BY id',
                 $params,
                 $types
             );

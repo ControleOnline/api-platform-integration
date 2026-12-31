@@ -374,15 +374,15 @@ class IntegrationService
         $connection = $manager->getConnection();
 
         $deleted = (int) $connection->executeStatement(
-            'DELETE FROM integration
-             WHERE queue_name IN (:queueNames)
-               AND created_at < :cutoff',
+            'DELETE FROM integration WHERE ' . IntegrationPureHelpers::EXPIRED_ROWS_SQL,
             [
                 'queueNames' => IntegrationPureHelpers::EPHEMERAL_QUEUE_NAMES,
+                'processedQueueNames' => IntegrationPureHelpers::PROCESSED_QUEUE_NAMES,
                 'cutoff' => $cutoff->format('Y-m-d H:i:s'),
             ],
             [
                 'queueNames' => \Doctrine\DBAL\ArrayParameterType::STRING,
+                'processedQueueNames' => \Doctrine\DBAL\ArrayParameterType::STRING,
             ]
         );
 
