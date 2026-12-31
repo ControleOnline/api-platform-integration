@@ -12,7 +12,7 @@ require_once __DIR__ . '/Spool.php';
  * Settings: real environment (Locaweb panel / SetEnv) or a config.php OUTSIDE the docroot that
  * returns an array (path in WEBHOOK_RECEIVER_CONFIG, default ../../config.php of the receiver folder).
  *
- *   FIRESTORE_PROJECT        controleonline-integrations
+ *   FIRESTORE_PROJECT        controle-online
  *   FIRESTORE_CREDENTIALS    path to the service account JSON (outside docroot) or the JSON text
  *   FIRESTORE_DATABASE       optional, "(default)"
  *   WEBHOOK_SECRET_<SLUG>    global HMAC secret, comma separated when there is more than one (IFOOD is required: KEEPALIVE is answered here): GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN

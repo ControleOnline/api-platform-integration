@@ -38,6 +38,7 @@ class IntegrationService
     public const PROCESS_BUSY = 'busy';
 
     private $lock;
+    private bool $interruptedByDeploy = false;
     private DoctrinePersistRetryHelper $persistRetryHelper;
     private IntegrationExecutionLock $executionLock;
     private IntegrationLogSupport $logSupport;
@@ -340,8 +341,12 @@ class IntegrationService
             return $state;
         }
 
+        $this->interruptedByDeploy = false;
         try {
             $this->executeIntegration($this->reloadIntegration($integrationId));
+            if ($this->interruptedByDeploy) {
+                return self::PROCESS_BUSY;
+            }
         } catch (Throwable $exception) {
             // The failure could not even be recorded (the entity manager refuses every flush), so the row stayed
             // in "processing". Running it again would repeat half of the work: it ends here, visible as error.
@@ -429,7 +434,10 @@ class IntegrationService
             return;
         }
 
-        $managedIntegration->incrementRetry();
+        $this->interruptedByDeploy = $exception !== null && IntegrationPureHelpers::isDeployInProgress($exception);
+        if (!$this->interruptedByDeploy) {
+            $managedIntegration->incrementRetry();
+        }
         $this->logSupport->logIntegrationFailure($managedIntegration, $exception);
 
         if ($managedIntegration->getRetry() <= self::MAX_RETRIES) {
@@ -440,7 +448,7 @@ class IntegrationService
 
             $this->bus->dispatch(
                 new SendIntegrationMessage($managedIntegration->getId()),
-                [new DelayStamp(self::RETRY_DELAY_MS * $managedIntegration->getRetry())]
+                [new DelayStamp(self::RETRY_DELAY_MS * max(1, $managedIntegration->getRetry()))]
             );
 
             return;

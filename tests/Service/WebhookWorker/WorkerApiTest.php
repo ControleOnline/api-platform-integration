@@ -60,6 +60,23 @@ final class WorkerApiTest extends TestCase
         }
     }
 
+    /** A deploy answers 500 to everything for a minute or two: any number of tries, no attempt counted. */
+    public function testDeployOfTheApiKeepsTheEventUntilItComesBack(): void
+    {
+        $cloud = $this->cloud(1);
+        $before = $cloud->documents;
+        $run = static fn (): int => Endpoint::handle($cloud->worker(), self::env(), 'POST', '/run', str_repeat('t', 32), '{"provider":"mercadolivre","id":"e0"}')[0];
+        $cloud->apiStatus = 500;
+        for ($i = 0; $i < 30; ++$i) {
+            self::assertSame(503, $run());
+        }
+        self::assertSame($before, $cloud->documents, 'attempts still 0');
+
+        $cloud->apiStatus = 200;
+        self::assertSame(200, $run());
+        self::assertSame([], $cloud->documents);
+    }
+
     public function testTriggerProcessesOnlyTheAnnouncedEventAndIgnoresAGoneOne(): void
     {
         $cloud = $this->cloud(2);

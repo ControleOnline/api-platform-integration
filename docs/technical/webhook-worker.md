@@ -77,22 +77,22 @@ Firebase → front, e o front busca o detalhe na API. A coleção `webhooks/` te
 as regras continuam `allow read, write: if false`. O aviso ao front é o que a API publica ao processar (FCM /
 coleção de sinais só com IDs), nunca o documento do webhook.
 
-## Recursos do Google (projeto `controleonline-integrations`; nada disto foi criado)
+## Recursos do Google (projeto `controle-online`; nada disto foi criado)
 
 1. APIs: Firestore, Cloud Functions, Cloud Run, Cloud Build, Artifact Registry, Eventarc, Pub/Sub, Secret Manager,
    Cloud Scheduler. Plano Blaze com alerta de orçamento (US$ 5).
 2. **Firestore** em modo nativo, região `southamerica-east1` (não muda depois); regras `allow read, write: if false;`.
 3. **Service accounts**: `webhook-writer` (receptor na Locaweb; papel com `datastore.entities.create`; chave JSON no
-   TeamPass) e `webhook-worker` (`roles/datastore.user`; no Cloud Run é a identidade do serviço, sem chave; no VPS,
+   TeamPass) e `webhook-worker` (papel próprio: ler, listar, atualizar e apagar entidades; no Cloud Run é a identidade do serviço, sem chave; no VPS,
    chave JSON no TeamPass).
 4. **Cloud Function** `webhookCreated` (2ª geração, `southamerica-east1`): `cd webhook-trigger && npm install &&
-   firebase functions:secrets:set WEBHOOK_TRIGGER_TOKEN --project controleonline-integrations && firebase deploy
-   --only functions:webhook-trigger --project controleonline-integrations` (pede `WEBHOOK_WORKER_URL`; aceitar a
+   firebase functions:secrets:set WEBHOOK_TRIGGER_TOKEN --project controle-online && firebase deploy
+   --only functions:webhook-trigger --project controle-online` (pede `WEBHOOK_WORKER_URL`; aceitar a
    política de retry).
 5. **Worker no Cloud Run**: `gcloud run deploy webhook-worker --source webhook-worker --region southamerica-east1
-   --service-account webhook-worker@controleonline-integrations.iam.gserviceaccount.com --allow-unauthenticated
+   --service-account webhook-worker@controle-online.iam.gserviceaccount.com --allow-unauthenticated
    --max-instances 2 --concurrency 4 --memory 256Mi --timeout 300 --set-env-vars
-   WEBHOOK_API_URL=https://api.controleonline.com,FIRESTORE_PROJECT=controleonline-integrations --set-secrets
+   WEBHOOK_API_URL=https://api.controleonline.com,FIRESTORE_PROJECT=controle-online --set-secrets
    WEBHOOK_WORKER_TOKEN=…,WEBHOOK_TRIGGER_TOKEN=…` (`/run` é protegido pelo token).
 6. **Sem IP fixo**: `WEBHOOK_API_AUDIENCE=https://api.controleonline.com` no worker e, na API, a conta de serviço e a
    mesma audiência. Instância mínima zero.
