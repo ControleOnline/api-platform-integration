@@ -48,6 +48,7 @@ final class StoredThenExecutedTest extends TestCase
     /** @var list<array{0: int, 1: bool}> delay in ms, last one */
     private array $delayed = [];
     private bool $locked = false;
+    private bool $recent = true;
     /** @var \Closure(Integration): void */
     private \Closure $handler;
 
@@ -61,12 +62,15 @@ final class StoredThenExecutedTest extends TestCase
     {
         $service = $this->service();
 
-        self::assertSame('delete', $this->batch($service)['action']);
+        $result = $this->batch($service);
+        self::assertSame(['delete', ['domain' => 'api', 'rows' => [1]]], [$result['action'], $result['execute']]);
         self::assertSame(['queued 1', 'committed', 'consolidated done'], $this->log, 'nothing executed yet');
-        self::assertSame([1], $this->messages, 'Messenger executes it at once');
+        self::assertSame([], $this->messages, 'the worker asks for the execution; Messenger is the reserve');
 
-        $service->executeIntegration($this->rows[1]);
+        self::assertSame(IntegrationService::EXECUTION_DONE, $service->executeWebhookRow(1));
         self::assertSame('closed', $this->rows[1]->getStatus()->getStatus());
+        self::assertSame(IntegrationService::EXECUTION_DONE, $service->executeWebhookRow(1));
+        self::assertSame(1, count(array_keys($this->log, 'executed 1', true)), 'never twice');
     }
 
     public function testRowThatDidNotCommitKeepsTheEvent(): void
@@ -83,9 +87,9 @@ final class StoredThenExecutedTest extends TestCase
         $service = $this->service();
         $this->batch($service, new MemConsolidation());
         // The worker did not get the answer and nothing was consolidated: the same event comes again.
-        self::assertSame('delete', $this->batch($service, new MemConsolidation())['action']);
+        $again = $this->batch($service, new MemConsolidation());
+        self::assertSame(['delete', [1]], [$again['action'], $again['execute']['rows']]);
         self::assertCount(1, $this->rows);
-        self::assertSame([1], $this->messages);
     }
 
     public function testDeployDuringTheExecutionUsesNoRetry(): void
@@ -167,6 +171,19 @@ final class StoredThenExecutedTest extends TestCase
         self::assertSame(1, count(array_keys($this->log, 'executed 1', true)), 'a finished row ignores the other messages');
     }
 
+    public function testTheAnswerIsTheRealStateOfTheRow(): void
+    {
+        $service = $this->service();
+        $this->batch($service);
+        $this->handler = static fn () => throw new \RuntimeException('iFood is down');
+        self::assertSame(IntegrationService::EXECUTION_RETRY, $service->executeWebhookRow(1));
+        $this->rows[1]->setStatus($this->rowStatus('pending', 'processing'));
+        $this->locked = true;
+        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->executeWebhookRow(1), 'running in Messenger');
+        $this->rows[1]->setStatus($this->rowStatus('pending', 'error'));
+        self::assertSame(IntegrationService::EXECUTION_FAILED, $service->executeWebhookRow(1));
+    }
+
     public function testRowStillRunningIsNeverTouched(): void
     {
         $service = $this->service();
@@ -187,6 +204,23 @@ final class StoredThenExecutedTest extends TestCase
         $service->executeIntegration($this->rows[1], true);
         self::assertSame('error', $this->rows[1]->getStatus()->getStatus());
         self::assertNotContains('executed 1', $this->log);
+    }
+
+    /** The 48 iFood rows stuck since 19/12 (ids 922668 to 975786) must stay exactly as they are. */
+    public function testOldRowStuckInProcessingIsNeverExecutedNorChanged(): void
+    {
+        $service = $this->service();
+        $this->batch($service);
+        $stuck = $this->rowStatus('pending', 'processing');
+        $this->rows[1]->setStatus($stuck);
+        $this->recent = false;
+
+        $service->executeIntegration($this->rows[1]);
+        $service->executeIntegration($this->rows[1], true);
+        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->executeWebhookRow(1));
+        self::assertSame($stuck, $this->rows[1]->getStatus());
+        self::assertNotContains('executed 1', $this->log);
+        self::assertSame([], $this->updates);
     }
 
     public function testOtherQueuesAreNotResumed(): void
@@ -221,6 +255,7 @@ final class StoredThenExecutedTest extends TestCase
         $this->service()->addIntegration('{}', 'Asaas');
 
         self::assertNull($this->rows[1]->getHeaders());
+        self::assertSame([1], $this->messages, 'received directly by the API: Messenger executes it at once');
     }
 
     /** One event through BatchProcessor -> kernel (handler that queues one row). */
@@ -278,6 +313,9 @@ final class StoredThenExecutedTest extends TestCase
         $connection->method('fetchOne')->willReturnCallback(function (string $sql, array $params = []): mixed {
             if (str_contains($sql, 'GET_LOCK')) {
                 return $this->locked ? 0 : 1;
+            }
+            if (str_contains($sql, 'INTERVAL 3 HOUR')) {
+                return $this->recent ? 1 : false;
             }
             foreach ($this->rows as $id => $row) {
                 if ((json_decode((string) $row->getHeaders(), true)['webhook']['event_id'] ?? null) === ($params['eventId'] ?? '')) {

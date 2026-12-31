@@ -13,7 +13,7 @@ export const webhookCreated = onDocumentCreated(
     secrets: [triggerToken],
     retry: true,
     maxInstances: 5,
-    timeoutSeconds: 120,
+    timeoutSeconds: 300,
   },
   async (event) => {
     const response = await fetch(`${workerUrl.value().replace(/\/+$/, '')}/run`, {
@@ -23,7 +23,7 @@ export const webhookCreated = onDocumentCreated(
         'x-webhook-trigger-token': triggerToken.value(),
       },
       body: JSON.stringify({ provider: event.params.provider, id: event.params.id }),
-      signal: AbortSignal.timeout(100_000),
+      signal: AbortSignal.timeout(290_000),
     });
     if (!response.ok) {
       // Throwing makes Firebase deliver the event again, with back-off, until it leaves the queue.

@@ -117,4 +117,52 @@ final class ProjectPerIntegrationTest extends TestCase
         self::assertSame(1, $worker->one('asaas', 'e')['deleted']);
         self::assertSame(1, $worker->one('github', 'e')['deleted']);
     }
+
+    /** @param list<array{0: int, 1: string}> $answers of POST /execute */
+    private function executing(array $answers): array
+    {
+        $log = new \ArrayObject();
+        $http = static function (string $method, string $url, string $body) use ($log, &$answers): array {
+            if (str_ends_with($url, '/batch')) {
+                return [200, '{"results":[{"provider":"ifood","id":"e","action":"delete","execute":{"domain":"shop.b","rows":[7,8]}}]}'];
+            }
+            if (str_ends_with($url, '/execute')) {
+                $log[] = 'execute ' . $body;
+
+                return array_shift($answers) ?? [200, '{"rows":{}}'];
+            }
+            $method === 'DELETE' && $log[] = 'delete';
+
+            return [200, '{"access_token":"t","name":"projects/p/databases/d/documents/webhooks/ifood/events/e","fields":{}}'];
+        };
+        $summary = \WebhookWorker\build(static fn (string $n): string => self::WORKER[$n] ?? '', $http, static function (int $s) use ($log): void {
+            $log[] = "wait $s";
+        })->one('ifood', 'e');
+
+        return [(array) $log, $summary];
+    }
+
+    public function testWorkerDeletesFromFirebaseThenExecutesAndWaitsForTheEnd(): void
+    {
+        [$log, $summary] = $this->executing([[200, '{"rows":{"7":"done","8":"done"}}']]);
+
+        self::assertSame(['delete', 'execute {"domain":"shop.b","rows":[7,8]}'], $log);
+        self::assertSame([1, 2, 0], [$summary['deleted'], $summary['executed'], $summary['unfinished']]);
+    }
+
+    public function testWorkerAsksAgainOnlyForWhatIsMissing(): void
+    {
+        [$log, $summary] = $this->executing([[500, ''], [200, '{"rows":{"7":"done","8":"busy"}}'], [200, '{"rows":{"8":"retry"}}']]);
+
+        self::assertSame(['delete', 'execute {"domain":"shop.b","rows":[7,8]}', 'wait 2', 'execute {"domain":"shop.b","rows":[7,8]}', 'wait 5', 'execute {"domain":"shop.b","rows":[8]}'], $log);
+        self::assertSame([1, 1], [$summary['executed'], $summary['unfinished']], 'the API runs the failed one again');
+    }
+
+    public function testApiOutDuringTheExecutionLeavesTheRowsToTheReserve(): void
+    {
+        [$log, $summary] = $this->executing(array_fill(0, 9, [0, '']));
+
+        self::assertSame(2, $summary['unfinished']);
+        self::assertSame(['wait 2', 'wait 5', 'wait 10', 'wait 20', 'wait 30'], array_values(array_filter($log, static fn (string $l): bool => str_starts_with($l, 'wait'))));
+    }
 }

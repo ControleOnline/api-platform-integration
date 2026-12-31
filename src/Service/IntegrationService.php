@@ -32,12 +32,17 @@ class IntegrationService
     private const RETRY_DELAY_MS = 60000;
 
     /** Queues fed by webhooks: once the row is here the event no longer exists in Firebase. */
+    public const EXECUTION_DONE = 'done';
+    public const EXECUTION_RETRY = 'retry';
+    public const EXECUTION_FAILED = 'failed';
+    public const EXECUTION_BUSY = 'busy';
+
     private const WEBHOOK_QUEUES = ['iFood', 'Food99', 'Uber', 'Asaas', 'ClickSign', 'WhatsApp', 'WhatsAppCloud', 'WebhookCapture'];
 
     /**
-     * Webhooks do not depend on any cron: these messages go out with the row, in the same transaction, and take it
-     * again when the first one was lost (deploy, server restart). A row already finished ignores them. The last
-     * one ends as error, visible, a row that keeps killing its process.
+     * Webhooks do not depend on any cron: the worker asks for the execution as soon as the row is stored, and these
+     * messages, sent in the same transaction, are the reserve when that call is lost (deploy, server restart). A
+     * row already finished ignores them. The last one ends as error, visible, a row that keeps killing its process.
      */
     private const WEBHOOK_RESUME_DELAYS_MS = [180_000, 1_200_000, 7_200_000];
 
@@ -106,7 +111,10 @@ class IntegrationService
                 throw new \RuntimeException('Integration ID was not generated before Messenger dispatch.');
             }
 
-            $this->bus->dispatch(new SendIntegrationMessage($integrationId));
+            $calledByWorker = WebhookIntegrationScope::isActive() && self::isWebhookQueue($integration);
+            if (!$calledByWorker) {
+                $this->bus->dispatch(new SendIntegrationMessage($integrationId));
+            }
             if (self::isWebhookQueue($integration)) {
                 $last = count(self::WEBHOOK_RESUME_DELAYS_MS) - 1;
                 foreach (self::WEBHOOK_RESUME_DELAYS_MS as $index => $delay) {
@@ -114,6 +122,9 @@ class IntegrationService
                 }
             }
             $connection->commit();
+            if ($calledByWorker) {
+                WebhookIntegrationScope::record((int) $integrationId);
+            }
         } catch (Throwable $exception) {
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
@@ -160,7 +171,8 @@ class IntegrationService
         $realStatus = strtolower(trim((string) ($status?->getRealStatus() ?? '')));
         // The caller holds the execution lock, which is released when a process dies: a webhook row still in
         // "processing" here was interrupted. It runs again without using a retry.
-        $interrupted = ($statusName === 'processing' || $realStatus === 'processing') && self::isWebhookQueue($integration);
+        $interrupted = ($statusName === 'processing' || $realStatus === 'processing')
+            && self::isWebhookQueue($integration) && $this->isWithinResumePeriod($integrationId);
         if ($interrupted && $lastResume) {
             $this->setError($integration);
 
@@ -236,6 +248,16 @@ class IntegrationService
              WHERE queue_status_id = ? AND queue_name IN (' . $placeholders . ') AND retry < ?
              AND created_at <= DATE_SUB(NOW(), INTERVAL ' . max(60, $olderThanSeconds) . ' SECOND)',
             [$open->getId(), $processing->getId(), ...$queues, self::MAX_RETRIES],
+        );
+    }
+
+    /** Rows of other days that stopped in "processing" are never executed again by themselves. */
+    private function isWithinResumePeriod(int $integrationId): bool
+    {
+        // created_at is filled by the database and not mapped on the entity.
+        return (bool) $this->getManager()->getConnection()->fetchOne(
+            'SELECT 1 FROM integration WHERE id = :id AND created_at >= DATE_SUB(NOW(), INTERVAL 3 HOUR)',
+            ['id' => $integrationId],
         );
     }
 
@@ -334,6 +356,26 @@ class IntegrationService
         } finally {
             $this->releaseIntegrationExecutionLock($integrationId);
         }
+    }
+
+    /** Executes one stored webhook row now and tells how it ended, from the status it really has afterwards. */
+    public function executeWebhookRow(int $integrationId): string
+    {
+        $integration = $this->reloadIntegration($integrationId);
+        if (!$integration instanceof Integration || !self::isWebhookQueue($integration)) {
+            return self::EXECUTION_DONE;
+        }
+        $this->executeIntegration($integration);
+        $this->getManager()->clear();
+        $status = $this->reloadIntegration($integrationId)?->getStatus();
+        $names = array_map(static fn (?string $name): string => strtolower(trim((string) $name)), [$status?->getStatus(), $status?->getRealStatus()]);
+
+        return match (true) {
+            in_array('error', $names, true) => self::EXECUTION_FAILED,
+            in_array('processing', $names, true) => self::EXECUTION_BUSY,
+            in_array('open', $names, true) => self::EXECUTION_RETRY,
+            default => self::EXECUTION_DONE,
+        };
     }
 
     /**
@@ -865,6 +907,11 @@ class IntegrationService
             ]);
         }
 
-        return is_numeric($existingId) ? (int) $existingId : null;
+        if (!is_numeric($existingId)) {
+            return null;
+        }
+        WebhookIntegrationScope::record((int) $existingId);
+
+        return (int) $existingId;
     }
 }

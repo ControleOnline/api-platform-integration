@@ -8,17 +8,20 @@ namespace WebhookWorker;
  * Webhook worker (api-platform-integration#455). It has no database credential: it takes events from
  * Firebase, sends them in batches to the internal endpoint of the API (which processes and records them)
  * and applies the answer: delete the event, register a failed attempt or leave it for later.
- * An event only leaves Firebase after the API said so.
+ * An event only leaves Firebase after the API stored it in MySQL. Then the worker asks the API to execute what was
+ * stored, waits for the end and finishes: nothing depends on a schedule.
  */
 final class Worker
 {
     private const PAGE = 100;
     private const IDENTITY = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?format=full&audience=';
     private const BATCH_EVENTS = 20;
+    /** Seconds before asking again for a row that was busy or when the API did not answer (deploy). */
+    private const EXECUTE_WAITS = [2, 5, 10, 20, 30];
     private const BATCH_BYTES = 4_000_000;
 
     /** @param \Closure(string): string $env */
-    public function __construct(private readonly Queues $queues, private readonly \Closure $env, private readonly \Closure $http)
+    public function __construct(private readonly Queues $queues, private readonly \Closure $env, private readonly \Closure $http, private readonly ?\Closure $sleep = null)
     {
     }
 
@@ -86,17 +89,7 @@ final class Worker
     /** @throws \RuntimeException when the API did not answer 200: nothing changes in Firebase */
     private function send(Firestore $queue, array $events, array &$summary): void
     {
-        $api = rtrim(($this->env)('WEBHOOK_API_URL'), '/');
-        $token = ($this->env)('WEBHOOK_WORKER_TOKEN');
-        if ($api === '' || $token === '') {
-            throw new \RuntimeException('WEBHOOK_API_URL and WEBHOOK_WORKER_TOKEN are required');
-        }
-        $headers = ['Content-Type: application/json', 'X-Webhook-Worker-Token: ' . $token];
-        $audience = ($this->env)('WEBHOOK_API_AUDIENCE');
-        if ($audience !== '') {
-            $headers[] = 'X-Webhook-Worker-Identity: ' . $this->identity($audience);
-        }
-        [$status, $body] = ($this->http)('POST', $api . '/webhook/internal/v1/batch', (string) json_encode(['events' => $events], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $headers, 90);
+        [$status, $body] = $this->api('batch', ['events' => $events]);
         $answer = json_decode($body, true);
         if ($status !== 200 || !is_array($answer['results'] ?? null)) {
             throw new \RuntimeException('API batch failed: HTTP ' . $status);
@@ -106,6 +99,7 @@ final class Worker
         foreach ($events as $event) {
             $attempts[$event['provider'] . '/' . $event['id']] = (int) ($event['attempts'] ?? 0);
         }
+        $stored = [];
         foreach ($answer['results'] as $result) {
             $provider = (string) ($result['provider'] ?? '');
             $id = (string) ($result['id'] ?? '');
@@ -113,6 +107,9 @@ final class Worker
                 case 'delete':
                     $queue->delete($provider, $id);
                     ++$summary['deleted'];
+                    if (is_array($result['execute'] ?? null)) {
+                        $stored[] = $result['execute'];
+                    }
                     break;
                 case 'retry':
                     $queue->markFailed($provider, $id, (int) ($result['attempts'] ?? 1), (int) ($result['status'] ?? 0), (string) ($result['error'] ?? ''));
@@ -123,6 +120,55 @@ final class Worker
                     ++$summary[($attempts["$provider/$id"] ?? 0) > 0 ? 'waiting' : 'kept'];
             }
         }
+        foreach ($stored as $rows) {
+            $this->execute($rows, $summary);
+        }
+    }
+
+    /**
+     * The event is already safe in MySQL: whatever happens here, the API has delayed messages that execute the row
+     * later. "retry" is a failure the API runs again by itself.
+     *
+     * @param array{domain: string, rows: list<int>} $stored
+     */
+    private function execute(array $stored, array &$summary): void
+    {
+        $pending = $stored['rows'];
+        foreach ([0, ...self::EXECUTE_WAITS] as $wait) {
+            if ($wait > 0) {
+                $this->sleep === null ? sleep($wait) : ($this->sleep)($wait);
+            }
+            [$status, $body] = $this->api('execute', ['domain' => $stored['domain'], 'rows' => $pending]);
+            $states = $status === 200 ? (array) (json_decode($body, true)['rows'] ?? []) : [];
+            foreach ($states as $row => $state) {
+                if ($state !== 'busy') {
+                    ++$summary[$state === 'done' ? 'executed' : 'unfinished'];
+                    $pending = array_values(array_diff($pending, [(int) $row]));
+                }
+            }
+            if ($pending === []) {
+                return;
+            }
+        }
+        $summary['unfinished'] += count($pending);
+        error_log('[webhook-worker] left to the API: rows ' . implode(',', $pending));
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function api(string $action, array $payload): array
+    {
+        $api = rtrim(($this->env)('WEBHOOK_API_URL'), '/');
+        $token = ($this->env)('WEBHOOK_WORKER_TOKEN');
+        if ($api === '' || $token === '') {
+            throw new \RuntimeException('WEBHOOK_API_URL and WEBHOOK_WORKER_TOKEN are required');
+        }
+        $headers = ['Content-Type: application/json', 'X-Webhook-Worker-Token: ' . $token];
+        $audience = ($this->env)('WEBHOOK_API_AUDIENCE');
+        if ($audience !== '') {
+            $headers[] = 'X-Webhook-Worker-Identity: ' . $this->identity($audience);
+        }
+
+        return ($this->http)('POST', $api . '/webhook/internal/v1/' . $action, (string) json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $headers, 90);
     }
 
     /** Google-signed token of the service account of the runtime (Cloud Run); there is none outside Google. */
@@ -138,6 +184,6 @@ final class Worker
 
     private static function emptySummary(): array
     {
-        return ['sent' => 0, 'deleted' => 0, 'retry' => 0, 'kept' => 0, 'waiting' => 0];
+        return ['sent' => 0, 'deleted' => 0, 'retry' => 0, 'kept' => 0, 'waiting' => 0, 'executed' => 0, 'unfinished' => 0];
     }
 }
