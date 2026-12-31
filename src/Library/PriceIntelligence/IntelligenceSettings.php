@@ -16,7 +16,7 @@ final class IntelligenceSettings
     public const CHANNEL_SHOPEE = 'shopee';
 
     private const COST = [
-        'import_tax_percent' => 50.0,
+        'import_tax_percent' => 0.0, // Kim 31/12: tax, when any, is set on the quote itself
         'freight_per_unit' => 0.0,
         'other_percent' => 0.0,
         'quota_usd' => 500.0,
