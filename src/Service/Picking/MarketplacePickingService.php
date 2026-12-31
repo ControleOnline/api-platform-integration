@@ -196,6 +196,8 @@ class MarketplacePickingService
     /**
      * Teaches a code to a group of the list (e.g. an EAN shared by several colours, or a product whose
      * listing has no GTIN): the next scan opens it directly.
+     *
+     * @throws \DomainException when the code belongs to another product of the company
      */
     public function learnBarcode(People $provider, string $key, string $code, ?int $displayId = null): ?array
     {
@@ -205,7 +207,10 @@ class MarketplacePickingService
             return null;
         }
 
-        $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
+        $conflict = $this->barcodes->store($group['product_id'], $group['variation_id'], $group['variation'] ?: null, $normalized, ProductBarcode::SOURCE_OPERATOR);
+        if ($conflict !== null) {
+            throw new \DomainException(sprintf('Este código de barras já está no produto #%d %s.', $conflict['id'], $conflict['name']));
+        }
 
         return $this->findGroup($provider, $key, $displayId);
     }

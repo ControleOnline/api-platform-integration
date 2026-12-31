@@ -100,7 +100,11 @@ class PickingController extends AbstractController
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
 
-        $group = $this->pickingService->learnBarcode($provider, (string) ($payload['key'] ?? ''), (string) ($payload['code'] ?? ''), $this->displayId($request, $payload));
+        try {
+            $group = $this->pickingService->learnBarcode($provider, (string) ($payload['key'] ?? ''), (string) ($payload['code'] ?? ''), $this->displayId($request, $payload));
+        } catch (\DomainException $exception) {
+            return new JsonResponse(['error' => $exception->getMessage()], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         return $group === null
             ? new JsonResponse(['error' => 'group_not_found'], Response::HTTP_NOT_FOUND)
