@@ -33,7 +33,7 @@ const post = async (event) => {
 const dispatcher = new Dispatcher({ call: post });
 const firestore = new Firestore({ projectId: need('FIRESTORE_PROJECT'), keyFilename: need('FIRESTORE_CREDENTIALS') });
 
-firestore.collectionGroup('events').select('attempts').onSnapshot(
+firestore.collectionGroup('events').onSnapshot(
   (snapshot) => {
     for (const change of snapshot.docChanges()) {
       const [root, provider, , id] = change.doc.ref.path.split('/');
