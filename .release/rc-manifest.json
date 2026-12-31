@@ -1,23 +1,23 @@
 {
-  "version": "1.0.149",
+  "version": "1.0.150",
   "rc": 1,
-  "branch": "rc/1.0.149-rc.1",
-  "baseMaster": "b0723d84da3051ecbb439aa34cd6222b380471bc",
+  "branch": "rc/1.0.150-rc.1",
+  "baseMaster": "21059ad924c0a67e8fcbc84854200dea6bdecee7",
   "tasks": [
-    1144
+    455
   ],
   "coveredIssues": [
-    "ControleOnline/api-community#1144"
+    "ControleOnline/api-platform-integration#455"
   ],
-  "taskRepository": "ControleOnline/api-community",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "b0723d84da3051ecbb439aa34cd6222b380471bc"
+    "ControleOnline/api-platform-integration": "21059ad924c0a67e8fcbc84854200dea6bdecee7"
   },
   "sources": {
-    "task-1144": [
-      "482a5a1551bbad95ee7efd3a495130ad949c45e7"
+    "task-455": [
+      "c7df244488ec9b9837e8cc9a25f9ea12ec788423"
     ]
   },
-  "validation": "master + um commit, com testes. Producao autorizada pelo solicitante."
+  "validation": "master + um commit da task #455, com teste. Sem migration."
 }

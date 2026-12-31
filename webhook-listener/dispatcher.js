@@ -9,7 +9,7 @@ export class Dispatcher {
   #lanes = new Map();
   #known = new Set();
 
-  constructor({ call, limit = (provider) => (provider === 'github' ? 1 : 2), delays = [2, 5, 15, 30, 60], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
+  constructor({ call, limit = (provider) => (provider === 'github' ? 1 : 2), delays = [2, 5, 15, 30, 60, 60, 120], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
     Object.assign(this, { call, limit, delays, wait, log });
   }
 
