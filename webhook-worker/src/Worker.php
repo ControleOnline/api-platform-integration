@@ -18,7 +18,7 @@ final class Worker
     private const BATCH_BYTES = 4_000_000;
 
     /** @param \Closure(string): string $env */
-    public function __construct(private readonly Firestore $queue, private readonly \Closure $env, private readonly \Closure $http)
+    public function __construct(private readonly Queues $queues, private readonly \Closure $env, private readonly \Closure $http)
     {
     }
 
@@ -26,24 +26,29 @@ final class Worker
     public function one(string $provider, string $id): array
     {
         $summary = self::emptySummary();
-        $event = $this->queue->get($provider, $id);
+        $queue = $this->queues->of($provider);
+        $event = $queue->get($provider, $id);
         if ($event !== null) {
-            $this->send([$event], $summary);
+            $this->send($queue, [$event], $summary);
         }
 
         return $summary;
     }
 
-    /** Everything queued (safety sweep: retries with back-off, events left by an API outage). */
-    public function drain(int $seconds = 240): array
+    /**
+     * One whole queue, by hand (bin/consume.php): the project of $provider, or of the providers without one when it is empty.
+     * No schedule calls it: each event is tried again by whoever announced it.
+     */
+    public function drain(string $provider = '', int $seconds = 240): array
     {
+        $queue = $this->queues->of($provider);
         $summary = self::emptySummary();
         $deadline = microtime(true) + $seconds;
         do {
-            $events = $this->queue->pending(self::PAGE);
+            $events = $queue->pending(self::PAGE);
             $deleted = $summary['deleted'];
             foreach (self::batches($events) as $batch) {
-                $this->send($batch, $summary);
+                $this->send($queue, $batch, $summary);
                 if (microtime(true) >= $deadline) {
                     return $summary;
                 }
@@ -53,9 +58,9 @@ final class Worker
         return $summary;
     }
 
-    public function count(): int
+    public function count(string $provider = ''): int
     {
-        return count($this->queue->pending(500));
+        return count($this->queues->of($provider)->pending(500));
     }
 
     /** @return iterable<list<array<string, mixed>>> */
@@ -79,7 +84,7 @@ final class Worker
     }
 
     /** @throws \RuntimeException when the API did not answer 200: nothing changes in Firebase */
-    private function send(array $events, array &$summary): void
+    private function send(Firestore $queue, array $events, array &$summary): void
     {
         $api = rtrim(($this->env)('WEBHOOK_API_URL'), '/');
         $token = ($this->env)('WEBHOOK_WORKER_TOKEN');
@@ -106,15 +111,15 @@ final class Worker
             $id = (string) ($result['id'] ?? '');
             switch ($result['action'] ?? 'keep') {
                 case 'delete':
-                    $this->queue->delete($provider, $id);
+                    $queue->delete($provider, $id);
                     ++$summary['deleted'];
                     break;
                 case 'retry':
-                    $this->queue->markFailed($provider, $id, (int) ($result['attempts'] ?? 1), (int) ($result['status'] ?? 0), (string) ($result['error'] ?? ''));
+                    $queue->markFailed($provider, $id, (int) ($result['attempts'] ?? 1), (int) ($result['status'] ?? 0), (string) ($result['error'] ?? ''));
                     ++$summary['retry'];
                     break;
                 default:
-                    // Already failed before = inside its back-off (the sweep takes it); else try again soon.
+                    // Already failed before = inside its back-off; else try again soon.
                     ++$summary[($attempts["$provider/$id"] ?? 0) > 0 ? 'waiting' : 'kept'];
             }
         }

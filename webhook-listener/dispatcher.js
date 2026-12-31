@@ -7,9 +7,9 @@
  */
 export class Dispatcher {
   #lanes = new Map();
-  #known = new Set();
+  #known = new Map();
 
-  constructor({ call, limit = (provider) => (provider === 'github' ? 1 : 2), delays = [2, 5, 15, 30, 60, 60, 120], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
+  constructor({ call, limit = (provider) => (provider === 'github' ? 1 : 2), delays = [2, 5, 15, 30, 60, 60, 120, 300], wait = (s) => new Promise((r) => setTimeout(r, s * 1000)), log = console.log }) {
     Object.assign(this, { call, limit, delays, wait, log });
   }
 
@@ -17,12 +17,19 @@ export class Dispatcher {
   add(provider, id) {
     const key = `${provider}/${id}`;
     if (this.#known.has(key)) return;
-    this.#known.add(key);
-    this.#push({ key, provider, id, seen: Date.now(), tries: 0 });
+    const seen = Date.now();
+    this.#known.set(key, { seen, refused: false });
+    this.#push({ key, provider, id, seen, tries: 0 });
   }
 
   get pending() {
     return this.#known.size;
+  }
+
+  /** Age of the oldest event that should be gone by now (a refused one waits for its back-off); 0 = none. */
+  get oldestMs() {
+    const seen = [...this.#known.values()].filter((e) => !e.refused).map((e) => e.seen);
+    return seen.length === 0 ? 0 : Date.now() - Math.min(...seen);
   }
 
   #push(event) {
@@ -55,11 +62,11 @@ export class Dispatcher {
     if (status >= 200 && status < 300) {
       this.log(`${name} ok ${Date.now() - event.seen}ms attempts=${event.tries}`);
       this.#known.delete(event.key);
-    } else if (event.tries > this.delays.length) {
-      this.log(`${name} left to the sweep, last HTTP ${status}`);
-      this.#known.delete(event.key);
     } else {
-      this.wait(this.delays[event.tries - 1]).then(() => this.#push(event));
+      this.#known.get(event.key).refused = status === 409;
+      // Until it leaves Firebase: API out, deploy or a refusal waiting for its back-off (the API counts the attempts).
+      if (event.tries === this.delays.length) this.log(`${name} still waiting, last HTTP ${status}`);
+      this.wait(this.delays[Math.min(event.tries, this.delays.length) - 1]).then(() => this.#push(event));
     }
   }
 }

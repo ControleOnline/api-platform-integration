@@ -17,9 +17,14 @@ final class Firestore
     private ?string $token = null;
     private int $tokenExpires = 0;
 
-    /** @param \Closure(string): string $env */
+    /** @param \Closure(string): string $env FIRESTORE_PROJECT and FIRESTORE_CREDENTIALS of this queue (Queues) */
     public function __construct(private readonly \Closure $env, private readonly \Closure $http)
     {
+    }
+
+    public function project(): string
+    {
+        return ($this->env)('FIRESTORE_PROJECT');
     }
 
     /** One collection-group query reads every provider at once (an empty queue costs 1 read). */
