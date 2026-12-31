@@ -105,8 +105,7 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DeadLetterReplayerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DbalConsolidationStoreTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WorkerApiTest.php
-          composer require --dev --no-interaction --no-progress -W symfony/lock symfony/messenger symfony/security-core symfony/dependency-injection >/dev/null
-          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/TenantIntegrationRowRunnerTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/WebhookReceiver/ProjectPerIntegrationTest.php
       - name: Firestore listener that calls the webhook worker (api-platform-integration#455)
         run: cd webhook-listener && node --test
       - name: Firebase trigger of the webhook worker compiles (TypeScript)
@@ -162,7 +161,7 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Catalog/CatalogEndpointsTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Catalog/MercadoLivreCatalogTest.php
           # Real IntegrationService over rows in memory: needs the services of common (api-platform-integration#455).
-          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/ProcessBeforeDeleteTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/StoredThenExecutedTest.php
       - name: Mercado Livre client merge (MySQL)
         env:
           CLIENT_MERGE_TEST_HOST: 127.0.0.1

@@ -19,7 +19,7 @@ sh scripts/package-webhook-receiver.sh /tmp/webhook-receiver.tar.gz
 ├── public_html/            ← docroot: só index.php e .htaccess
 ├── webhook-receiver/
 ├── config.php              ← chmod 600
-├── secrets/webhook-writer.json   ← chmod 600 (pasta 700)
+├── secrets/{ifood,food99,asaas,webhook-writer}.json   ← chmod 600 (pasta 700), um por projeto
 └── spool/                  ← chmod 700 (criada sozinha se o PHP puder)
 ```
 
@@ -57,7 +57,7 @@ painel usa outro `config.php`, exportar `WEBHOOK_RECEIVER_CONFIG` no cron.
 ## 6. Ordem da virada
 
 1. API publicada com o endpoint interno e as variáveis (`docs/technical/webhook-worker.md`).
-2. Firestore, service accounts, worker, Cloud Function e Scheduler no ar; testar com o documento do passo 5
+2. Firestore, contas de serviço, worker e listener de cada integração no ar; testar com o documento do passo 5
    (o GitHub sem assinatura será recusado pelo handler: vira `retry`, o que já prova o caminho).
 3. Só então o DNS de `webhook.` passa para a Locaweb (hoje é proxy da API no VPS; TTL baixo antes).
 4. Acompanhar `webhooks/*/events` (tem de ficar perto de zero) e a tabela `webhook_consolidation`.

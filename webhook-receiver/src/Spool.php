@@ -29,10 +29,10 @@ final class Spool
     }
 
     /** @param \Closure(string, string, array): void $store @return int events drained */
-    public function drain(\Closure $store, int $limit = 200): int
+    public function drain(\Closure $store, int $limit = 200, ?string $provider = null): int
     {
         $count = 0;
-        foreach (glob($this->dir . '/*.json') ?: [] as $file) {
+        foreach (glob($this->dir . '/' . ($provider === null ? '' : $provider . '__') . '*.json') ?: [] as $file) {
             if ($count >= $limit) {
                 break;
             }

@@ -30,15 +30,18 @@ class IntegrationService
 {
     private const MAX_RETRIES = 3;
     private const RETRY_DELAY_MS = 60000;
-    private const STALE_PROCESSING_SECONDS = 900;
 
-    public const PROCESS_DONE = 'done';
-    public const PROCESS_RETRY = 'retry';
-    public const PROCESS_FAILED = 'failed';
-    public const PROCESS_BUSY = 'busy';
+    /** Queues fed by webhooks: once the row is here the event no longer exists in Firebase. */
+    private const WEBHOOK_QUEUES = ['iFood', 'Food99', 'Uber', 'Asaas', 'ClickSign', 'WhatsApp', 'WhatsAppCloud', 'WebhookCapture'];
+
+    /**
+     * Webhooks do not depend on any cron: these messages go out with the row, in the same transaction, and take it
+     * again when the first one was lost (deploy, server restart). A row already finished ignores them. The last
+     * one ends as error, visible, a row that keeps killing its process.
+     */
+    private const WEBHOOK_RESUME_DELAYS_MS = [180_000, 1_200_000, 7_200_000];
 
     private $lock;
-    private bool $interruptedByDeploy = false;
     private DoctrinePersistRetryHelper $persistRetryHelper;
     private IntegrationExecutionLock $executionLock;
     private IntegrationLogSupport $logSupport;
@@ -92,7 +95,6 @@ class IntegrationService
     {
         $manager = $this->getManager();
         $connection = $manager->getConnection();
-        $inWebhook = WebhookIntegrationScope::isActive() && !IntegrationPureHelpers::isEphemeralQueue($integration);
         $connection->beginTransaction();
 
         try {
@@ -104,14 +106,14 @@ class IntegrationService
                 throw new \RuntimeException('Integration ID was not generated before Messenger dispatch.');
             }
 
-            $this->bus->dispatch(
-                new SendIntegrationMessage($integrationId),
-                $inWebhook ? [new DelayStamp(WebhookIntegrationScope::SAFETY_NET_DELAY_MS)] : [],
-            );
-            $connection->commit();
-            if ($inWebhook) {
-                WebhookIntegrationScope::record((int) $integrationId);
+            $this->bus->dispatch(new SendIntegrationMessage($integrationId));
+            if (self::isWebhookQueue($integration)) {
+                $last = count(self::WEBHOOK_RESUME_DELAYS_MS) - 1;
+                foreach (self::WEBHOOK_RESUME_DELAYS_MS as $index => $delay) {
+                    $this->bus->dispatch(new SendIntegrationMessage($integrationId, $index === $last), [new DelayStamp($delay)]);
+                }
             }
+            $connection->commit();
         } catch (Throwable $exception) {
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
@@ -119,6 +121,11 @@ class IntegrationService
 
             throw $exception;
         }
+    }
+
+    private static function isWebhookQueue(Integration $integration): bool
+    {
+        return in_array((string) $integration->getQueueName(), self::WEBHOOK_QUEUES, true);
     }
 
     private function reloadIntegration(int $integrationId): ?Integration
@@ -141,7 +148,7 @@ class IntegrationService
         $this->executionLock->release($integrationId);
     }
 
-    private function claimIntegrationForProcessing(int $integrationId): ?Integration
+    private function claimIntegrationForProcessing(int $integrationId, bool $lastResume = false): ?Integration
     {
         $integration = $this->reloadIntegration($integrationId);
         if (!$integration instanceof Integration) {
@@ -151,7 +158,15 @@ class IntegrationService
         $status = $integration->getStatus();
         $statusName = strtolower(trim((string) ($status?->getStatus() ?? '')));
         $realStatus = strtolower(trim((string) ($status?->getRealStatus() ?? '')));
-        if ($statusName !== 'open' || $realStatus !== 'open') {
+        // The caller holds the execution lock, which is released when a process dies: a webhook row still in
+        // "processing" here was interrupted. It runs again without using a retry.
+        $interrupted = ($statusName === 'processing' || $realStatus === 'processing') && self::isWebhookQueue($integration);
+        if ($interrupted && $lastResume) {
+            $this->setError($integration);
+
+            return null;
+        }
+        if (!$interrupted && ($statusName !== 'open' || $realStatus !== 'open')) {
             return null;
         }
 
@@ -224,7 +239,7 @@ class IntegrationService
         );
     }
 
-    public function executeIntegration(Integration $integration)
+    public function executeIntegration(Integration $integration, bool $lastResume = false)
     {
         $integrationId = (int) $integration->getId();
         if (!$this->acquireIntegrationExecutionLock($integrationId)) {
@@ -232,7 +247,7 @@ class IntegrationService
         }
 
         try {
-            $integration = $this->claimIntegrationForProcessing($integrationId);
+            $integration = $this->claimIntegrationForProcessing($integrationId, $lastResume);
             if (!$integration instanceof Integration) {
                 return;
             }
@@ -308,58 +323,24 @@ class IntegrationService
             $manager->persist($managedIntegration);
             $manager->flush();
         } catch (Throwable $exception) {
-            $this->handleRetryableFailure($integration, $exception);
+            try {
+                $this->handleRetryableFailure($integrationId, $exception);
+            } catch (Throwable $recording) {
+                // Running it again would repeat half of the work: it ends here, visible. A deploy is not a failure.
+                IntegrationPureHelpers::isDeployInProgress($exception) || IntegrationPureHelpers::isDeployInProgress($recording)
+                    ? $this->forceStatus($integrationId, 'open', 'open', $exception)
+                    : $this->forceStatus($integrationId, 'pending', 'error', $exception);
+            }
         } finally {
             $this->releaseIntegrationExecutionLock($integrationId);
         }
     }
 
     /**
-     * Processes one row now and tells how it ended (webhook batch, api-platform-integration#455). The caller
-     * already selected the tenant database. executeIntegration hides failures (it reschedules the row), so
-     * the answer comes from the status the row really has afterwards.
+     * Last resort when a failure cannot be recorded through the entity manager (it refuses every flush after some
+     * errors): plain SQL, so the row never stays in "processing". The body stays in the row.
      */
-    public function processNow(int $integrationId, bool $reopenFailed = false): string
-    {
-        $state = $this->processingState($integrationId);
-        if ($state === self::PROCESS_FAILED && $reopenFailed) {
-            $this->markOpen($integrationId, 0);
-            $state = self::PROCESS_RETRY;
-        }
-        if ($state === self::PROCESS_BUSY && $this->isStaleProcessing($integrationId)) {
-            // The process that claimed it died: without this the event would wait forever.
-            $retry = (int) $this->reloadIntegration($integrationId)?->getRetry() + 1;
-            if ($retry > self::MAX_RETRIES) {
-                $this->setError($this->reloadIntegration($integrationId));
-
-                return self::PROCESS_FAILED;
-            }
-            $this->markOpen($integrationId, $retry);
-            $state = self::PROCESS_RETRY;
-        }
-        if ($state !== self::PROCESS_RETRY) {
-            return $state;
-        }
-
-        $this->interruptedByDeploy = false;
-        try {
-            $this->executeIntegration($this->reloadIntegration($integrationId));
-            if ($this->interruptedByDeploy) {
-                return self::PROCESS_BUSY;
-            }
-        } catch (Throwable $exception) {
-            // The failure could not even be recorded (the entity manager refuses every flush), so the row stayed
-            // in "processing". Running it again would repeat half of the work: it ends here, visible as error.
-            $this->forceError($integrationId, $exception);
-
-            return self::PROCESS_FAILED;
-        }
-
-        return $this->processingState($integrationId);
-    }
-
-    /** Plain SQL: used when the entity manager itself is what fails. */
-    private function forceError(int $integrationId, Throwable $exception): void
+    private function forceStatus(int $integrationId, string $realStatus, string $status, Throwable $exception): void
     {
         $manager = $this->getManager();
         $manager->clear();
@@ -369,62 +350,23 @@ class IntegrationService
         }
         $connection->executeStatement(
             "UPDATE integration SET queue_status_id = (SELECT id FROM status
-               WHERE context = 'integration' AND real_status = 'pending' AND status = 'error' LIMIT 1)
+               WHERE context = 'integration' AND real_status = ? AND status = ? LIMIT 1)
              WHERE id = ?",
-            [$integrationId],
+            [$realStatus, $status, $integrationId],
         );
-        $this->loggerService?->getLogger('integration')->error('Integration row closed as error: its failure could not be recorded', [
+        if ($status === 'open') {
+            $this->bus->dispatch(new SendIntegrationMessage($integrationId), [new DelayStamp(self::RETRY_DELAY_MS)]);
+        }
+        $this->loggerService?->getLogger('integration')->error('Integration failure could not be recorded, status set directly', [
             'integrationId' => $integrationId,
+            'status' => $status,
             'class' => $exception::class,
             'message' => $exception->getMessage(),
         ]);
     }
 
-    /** Fresh from the database: Messenger may have run the row in another process. A missing row was finished. */
-    private function processingState(int $integrationId): string
+    private function handleRetryableFailure(int $integrationId, Throwable $exception): void
     {
-        $this->getManager()->clear();
-        $status = $this->reloadIntegration($integrationId)?->getStatus();
-        $names = array_map(static fn (?string $name): string => strtolower(trim((string) $name)), [$status?->getStatus(), $status?->getRealStatus()]);
-
-        return match (true) {
-            in_array('error', $names, true) => self::PROCESS_FAILED,
-            in_array('processing', $names, true) => self::PROCESS_BUSY,
-            in_array('open', $names, true) => self::PROCESS_RETRY,
-            default => self::PROCESS_DONE,
-        };
-    }
-
-    private function markOpen(int $integrationId, int $retry): void
-    {
-        $integration = $this->reloadIntegration($integrationId);
-        $integration->setRetry($retry);
-        $integration->setStatus($this->statusService->discoveryStatus('open', 'open', 'integration'));
-        $manager = $this->getManager();
-        $manager->persist($integration);
-        $manager->flush();
-    }
-
-    /** Claimed long ago and nobody holds the execution lock (it is released when the process dies). */
-    private function isStaleProcessing(int $integrationId): bool
-    {
-        // created_at is filled by the database and not mapped on the entity.
-        $old = $this->getManager()->getConnection()->fetchOne(
-            'SELECT 1 FROM integration WHERE id = :id AND created_at <= DATE_SUB(NOW(), INTERVAL '
-                . self::STALE_PROCESSING_SECONDS . ' SECOND)',
-            ['id' => $integrationId],
-        );
-        if (!$old || !$this->acquireIntegrationExecutionLock($integrationId)) {
-            return false;
-        }
-        $this->releaseIntegrationExecutionLock($integrationId);
-
-        return true;
-    }
-
-    private function handleRetryableFailure(Integration $integration, ?Throwable $exception = null): void
-    {
-        $integrationId = (int) $integration->getId();
         if ($integrationId <= 0) {
             return;
         }
@@ -434,8 +376,8 @@ class IntegrationService
             return;
         }
 
-        $this->interruptedByDeploy = $exception !== null && IntegrationPureHelpers::isDeployInProgress($exception);
-        if (!$this->interruptedByDeploy) {
+        // The API being replaced by a deploy is not a failure of the row: no retry is used.
+        if (!IntegrationPureHelpers::isDeployInProgress($exception)) {
             $managedIntegration->incrementRetry();
         }
         $this->logSupport->logIntegrationFailure($managedIntegration, $exception);
@@ -443,13 +385,24 @@ class IntegrationService
         if ($managedIntegration->getRetry() <= self::MAX_RETRIES) {
             $managedIntegration->setStatus($this->statusService->discoveryStatus('open', 'open', 'integration'));
             $manager = $this->getManager();
-            $manager->persist($managedIntegration);
-            $manager->flush();
+            $connection = $manager->getConnection();
+            $connection->beginTransaction();
+            try {
+                $manager->persist($managedIntegration);
+                $manager->flush();
+                // Together: an open row always has the message that runs it again.
+                $this->bus->dispatch(
+                    new SendIntegrationMessage($managedIntegration->getId()),
+                    [new DelayStamp(self::RETRY_DELAY_MS * max(1, $managedIntegration->getRetry()))]
+                );
+                $connection->commit();
+            } catch (Throwable $recording) {
+                if ($connection->isTransactionActive()) {
+                    $connection->rollBack();
+                }
 
-            $this->bus->dispatch(
-                new SendIntegrationMessage($managedIntegration->getId()),
-                [new DelayStamp(self::RETRY_DELAY_MS * max(1, $managedIntegration->getRetry()))]
-            );
+                throw $recording;
+            }
 
             return;
         }
@@ -912,11 +865,6 @@ class IntegrationService
             ]);
         }
 
-        if (!is_numeric($existingId)) {
-            return null;
-        }
-        WebhookIntegrationScope::record((int) $existingId);
-
-        return (int) $existingId;
+        return is_numeric($existingId) ? (int) $existingId : null;
     }
 }

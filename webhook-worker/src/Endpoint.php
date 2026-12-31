@@ -7,7 +7,8 @@ namespace WebhookWorker;
 /**
  * The worker is called like a webhook: POST /run with the header X-Webhook-Trigger-Token.
  *   body {"provider": "...", "id": "..."}  the event the Firebase trigger announced
- *   empty body                             drain the whole queue (scheduler)
+ *   body {"provider": "..."}               drain the queue of the project of that integration (by hand)
+ *   empty body                             drain the queue of the providers without their own project
  * Anything that must be tried again soon answers 503, so the caller retries.
  */
 final class Endpoint
@@ -29,14 +30,15 @@ final class Endpoint
         try {
             $summary = isset($event['provider'], $event['id'])
                 ? $worker->one((string) $event['provider'], (string) $event['id'])
-                : $worker->drain();
+                : $worker->drain((string) ($event['provider'] ?? ''));
         } catch (\Throwable $exception) {
             error_log('[webhook-worker] ' . $exception->getMessage());
 
             return [503, ['error' => 'try again']];
         }
 
-        // "kept" = the API could not process it now (handler unavailable or event locked by another batch).
-        return [$summary['kept'] > 0 ? 503 : 200, $summary];
+        // Whoever called keeps calling, with growing waits, until the event leaves Firebase: no schedule is needed.
+        // 503 = not processed now; 409 = refused by the handler, waiting for its back-off (the API counts the attempts).
+        return [$summary['kept'] > 0 ? 503 : ($summary['sent'] > $summary['deleted'] ? 409 : 200), $summary];
     }
 }

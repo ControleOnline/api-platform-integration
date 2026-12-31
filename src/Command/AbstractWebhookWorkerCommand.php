@@ -7,7 +7,6 @@ namespace ControleOnline\Command;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookWorker\ConsolidationStore;
 use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
-use ControleOnline\Service\WebhookWorker\TenantIntegrationRowRunner;
 use ControleOnline\Service\WebhookWorker\WebhookDispatcher;
 use ControleOnline\Service\WebhookWorker\WorkerEnv;
 use Doctrine\ORM\EntityManagerInterface;
@@ -29,7 +28,6 @@ abstract class AbstractWebhookWorkerCommand extends Command
         private readonly HttpKernelInterface $kernel,
         private readonly EntityManagerInterface $entityManager,
         private readonly ?DatabaseSwitchService $databaseSwitchService = null,
-        private readonly ?TenantIntegrationRowRunner $rowRunner = null,
     ) {
         parent::__construct();
     }
@@ -54,7 +52,7 @@ abstract class AbstractWebhookWorkerCommand extends Command
 
     protected function dispatcher(string $target): WebhookDispatcher
     {
-        return new KernelWebhookDispatcher($this->kernel, $target, $this->rowRunner?->reopeningFailed());
+        return new KernelWebhookDispatcher($this->kernel, $target);
     }
 
     protected function afterEvent(): \Closure
