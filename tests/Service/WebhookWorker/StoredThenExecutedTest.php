@@ -49,6 +49,7 @@ final class StoredThenExecutedTest extends TestCase
     private array $delayed = [];
     private bool $locked = false;
     private bool $recent = true;
+    private array $counted = [];
     /** @var \Closure(Integration): void */
     private \Closure $handler;
 
@@ -65,11 +66,13 @@ final class StoredThenExecutedTest extends TestCase
         $result = $this->batch($service);
         self::assertSame(['delete', ['domain' => 'api', 'rows' => [1]]], [$result['action'], $result['execute']]);
         self::assertSame(['queued 1', 'committed', 'consolidated done'], $this->log, 'nothing executed yet');
-        self::assertSame([], $this->messages, 'the worker asks for the execution; Messenger is the reserve');
+        self::assertSame([1], $this->messages, 'Messenger executes it at once');
+        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->webhookRowState(1));
+        self::assertNotContains('executed 1', $this->log, 'waiting never executes: there is an HTTP request there');
 
-        self::assertSame(IntegrationService::EXECUTION_DONE, $service->executeWebhookRow(1));
-        self::assertSame('closed', $this->rows[1]->getStatus()->getStatus());
-        self::assertSame(IntegrationService::EXECUTION_DONE, $service->executeWebhookRow(1));
+        $service->executeIntegration($this->rows[1]);
+        self::assertSame(IntegrationService::EXECUTION_DONE, $service->webhookRowState(1));
+        $service->executeIntegration($this->rows[1]);
         self::assertSame(1, count(array_keys($this->log, 'executed 1', true)), 'never twice');
     }
 
@@ -176,12 +179,22 @@ final class StoredThenExecutedTest extends TestCase
         $service = $this->service();
         $this->batch($service);
         $this->handler = static fn () => throw new \RuntimeException('iFood is down');
-        self::assertSame(IntegrationService::EXECUTION_RETRY, $service->executeWebhookRow(1));
+        $service->executeIntegration($this->rows[1]);
+        self::assertSame(IntegrationService::EXECUTION_RETRY, $service->webhookRowState(1));
         $this->rows[1]->setStatus($this->rowStatus('pending', 'processing'));
-        $this->locked = true;
-        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->executeWebhookRow(1), 'running in Messenger');
+        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->webhookRowState(1));
         $this->rows[1]->setStatus($this->rowStatus('pending', 'error'));
-        self::assertSame(IntegrationService::EXECUTION_FAILED, $service->executeWebhookRow(1));
+        self::assertSame(IntegrationService::EXECUTION_FAILED, $service->webhookRowState(1));
+    }
+
+    public function testStoppedRowsAreCountedWithoutTheKnownOnes(): void
+    {
+        self::assertSame(3, $this->service()->countStoppedWebhookRows(15, [[922668, 975786]]));
+        [$sql, $parameters] = $this->counted;
+        self::assertStringContainsString('INTERVAL 15 MINUTE', $sql);
+        self::assertStringEndsWith('AND id NOT BETWEEN ? AND ?', $sql);
+        self::assertSame([922668, 975786], array_slice($parameters, -2));
+        self::assertSame(substr_count($sql, '?'), count($parameters));
     }
 
     public function testRowStillRunningIsNeverTouched(): void
@@ -217,7 +230,7 @@ final class StoredThenExecutedTest extends TestCase
 
         $service->executeIntegration($this->rows[1]);
         $service->executeIntegration($this->rows[1], true);
-        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->executeWebhookRow(1));
+        self::assertSame(IntegrationService::EXECUTION_BUSY, $service->webhookRowState(1));
         self::assertSame($stuck, $this->rows[1]->getStatus());
         self::assertNotContains('executed 1', $this->log);
         self::assertSame([], $this->updates);
@@ -313,6 +326,11 @@ final class StoredThenExecutedTest extends TestCase
         $connection->method('fetchOne')->willReturnCallback(function (string $sql, array $params = []): mixed {
             if (str_contains($sql, 'GET_LOCK')) {
                 return $this->locked ? 0 : 1;
+            }
+            if (str_contains($sql, 'COUNT(*)')) {
+                $this->counted = [$sql, $params];
+
+                return 3;
             }
             if (str_contains($sql, 'INTERVAL 3 HOUR')) {
                 return $this->recent ? 1 : false;

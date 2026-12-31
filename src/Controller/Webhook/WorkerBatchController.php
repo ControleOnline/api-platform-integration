@@ -5,7 +5,7 @@ namespace ControleOnline\Controller\Webhook;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookWorker\BatchProcessor;
 use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
-use ControleOnline\Service\WebhookWorker\TenantRowExecutor;
+use ControleOnline\Service\WebhookWorker\TenantRowWatcher;
 use ControleOnline\Service\WebhookWorker\WorkerAuth;
 use ControleOnline\Service\WebhookWorker\WorkerEnv;
 use ControleOnline\Service\WebhookWorker\WorkerIdentity;
@@ -21,9 +21,13 @@ use Symfony\Component\Routing\Attribute\Route;
 /**
  * Internal, versioned endpoint of the webhook worker (api-platform-integration#455). Under /webhook/
  * because that prefix skips the user authentication; it has its own (secret + source IP or Google identity, WorkerAuth).
- * "delete" means the `integration` row is committed; it comes with "execute": {domain, rows}, which the
- * worker sends to POST /webhook/internal/v1/execute after deleting the event, waiting for the end.
+ * "delete" means the `integration` row is committed; Messenger executes it, and it
+ * comes with "execute": {domain, rows}, which the worker sends to POST /webhook/internal/v1/execute after deleting
+ * the event, to wait for the end. Nothing is executed by HTTP.
  *   200 {"rows": {"<id>": "done"|"retry"|"failed"|"busy"}}   retry = failed, Messenger runs it again later
+ *
+ * POST /webhook/internal/v1/stopped   {"minutes": 15, "ignore": {"<server id>": [[from, to]]}}
+ *   200 {"stopped": {"<tenant domain>": rows}}   webhook rows waiting for too long (-1 = database without answer)
  *
  * POST /webhook/internal/v1/batch   {"events": [{provider, id, method, path, query, headers, body,
  *                                    bodyEncoding, attempts, lastAttemptAt?, receivedAt}]}
@@ -38,7 +42,7 @@ class WorkerBatchController extends AbstractController
         private readonly EntityManagerInterface $entityManager,
         private readonly DatabaseSwitchService $databaseSwitchService,
         private readonly WorkerIdentity $workerIdentity,
-        private readonly TenantRowExecutor $rowExecutor,
+        private readonly TenantRowWatcher $rowWatcher,
     ) {
     }
 
@@ -56,13 +60,35 @@ class WorkerBatchController extends AbstractController
             return new JsonResponse(['error' => 'domain and rows are required'], 400);
         }
         try {
-            $states = $this->rowExecutor->execute($domain, array_slice($rows, 0, 100), microtime(true) + (int) (WorkerEnv::get('WEBHOOK_BATCH_SECONDS') ?: 25));
+            $states = $this->rowWatcher->wait($domain, array_slice($rows, 0, 100), microtime(true) + (int) (WorkerEnv::get('WEBHOOK_BATCH_SECONDS') ?: 25));
         } finally {
             $this->databaseSwitchService->switchBackToOriginalDatabase();
             $this->entityManager->clear();
         }
 
         return new JsonResponse(['rows' => (object) $states]);
+    }
+
+    #[Route('/webhook/internal/v1/stopped', name: 'webhook_worker_stopped', methods: ['POST'])]
+    public function stopped(Request $request): JsonResponse
+    {
+        $auth = WorkerAuth::check($request, $this->workerIdentity->email(...));
+        if ($auth !== 200) {
+            return new JsonResponse(['error' => 'refused'], $auth);
+        }
+        $payload = json_decode((string) $request->getContent(), true);
+        $ignore = [];
+        foreach (is_array($payload['ignore'] ?? null) ? $payload['ignore'] : [] as $server => $ranges) {
+            $ignore[(int) $server] = array_values(array_filter((array) $ranges, static fn (mixed $r): bool => is_array($r) && is_int($r[0] ?? null) && is_int($r[1] ?? null)));
+        }
+        try {
+            $stopped = $this->rowWatcher->stopped(max(1, (int) ($payload['minutes'] ?? 15)), $ignore);
+        } finally {
+            $this->databaseSwitchService->switchBackToOriginalDatabase();
+            $this->entityManager->clear();
+        }
+
+        return new JsonResponse(['stopped' => (object) $stopped]);
     }
 
     #[Route('/webhook/internal/v1/batch', name: 'webhook_worker_batch', methods: ['POST'])]
@@ -101,7 +127,7 @@ class WorkerBatchController extends AbstractController
 
             $answer = $this->processor->process(
                 $events,
-                new KernelWebhookDispatcher($this->httpKernel, $target, $this->rowExecutor->domainOf(...)),
+                new KernelWebhookDispatcher($this->httpKernel, $target, $this->rowWatcher->domainOf(...)),
                 function (): void {
                     $this->databaseSwitchService->switchBackToOriginalDatabase();
                     $this->entityManager->clear();

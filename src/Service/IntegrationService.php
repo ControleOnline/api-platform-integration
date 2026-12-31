@@ -40,9 +40,8 @@ class IntegrationService
     private const WEBHOOK_QUEUES = ['iFood', 'Food99', 'Uber', 'Asaas', 'ClickSign', 'WhatsApp', 'WhatsAppCloud', 'WebhookCapture'];
 
     /**
-     * Webhooks do not depend on any cron: the worker asks for the execution as soon as the row is stored, and these
-     * messages, sent in the same transaction, are the reserve when that call is lost (deploy, server restart). A
-     * row already finished ignores them. The last one ends as error, visible, a row that keeps killing its process.
+     * Webhooks do not depend on any cron: these messages, sent in the same transaction as the immediate one, are the
+     * reserve when that one is lost (deploy, server restart). A row already finished ignores them. The last one ends as error, visible, a row that keeps killing its process.
      */
     private const WEBHOOK_RESUME_DELAYS_MS = [180_000, 1_200_000, 7_200_000];
 
@@ -111,10 +110,7 @@ class IntegrationService
                 throw new \RuntimeException('Integration ID was not generated before Messenger dispatch.');
             }
 
-            $calledByWorker = WebhookIntegrationScope::isActive() && self::isWebhookQueue($integration);
-            if (!$calledByWorker) {
-                $this->bus->dispatch(new SendIntegrationMessage($integrationId));
-            }
+            $this->bus->dispatch(new SendIntegrationMessage($integrationId));
             if (self::isWebhookQueue($integration)) {
                 $last = count(self::WEBHOOK_RESUME_DELAYS_MS) - 1;
                 foreach (self::WEBHOOK_RESUME_DELAYS_MS as $index => $delay) {
@@ -122,7 +118,7 @@ class IntegrationService
                 }
             }
             $connection->commit();
-            if ($calledByWorker) {
+            if (self::isWebhookQueue($integration)) {
                 WebhookIntegrationScope::record((int) $integrationId);
             }
         } catch (Throwable $exception) {
@@ -358,24 +354,49 @@ class IntegrationService
         }
     }
 
-    /** Executes one stored webhook row now and tells how it ended, from the status it really has afterwards. */
-    public function executeWebhookRow(int $integrationId): string
+    /**
+     * How a stored webhook row is now, fresh from the database. It is executed by Messenger only, in the command
+     * line: some services behave differently when there is an HTTP request (OrderProductService recalculates the
+     * order), so the endpoint of the worker waits here and never executes.
+     */
+    public function webhookRowState(int $integrationId): string
     {
-        $integration = $this->reloadIntegration($integrationId);
-        if (!$integration instanceof Integration || !self::isWebhookQueue($integration)) {
-            return self::EXECUTION_DONE;
-        }
-        $this->executeIntegration($integration);
         $this->getManager()->clear();
-        $status = $this->reloadIntegration($integrationId)?->getStatus();
+        $integration = $this->reloadIntegration($integrationId);
+        $status = $integration?->getStatus();
         $names = array_map(static fn (?string $name): string => strtolower(trim((string) $name)), [$status?->getStatus(), $status?->getRealStatus()]);
 
         return match (true) {
             in_array('error', $names, true) => self::EXECUTION_FAILED,
             in_array('processing', $names, true) => self::EXECUTION_BUSY,
-            in_array('open', $names, true) => self::EXECUTION_RETRY,
+            // Failed at least once: Messenger already has the message that tries again later.
+            in_array('open', $names, true) => $integration->getRetry() > 0 ? self::EXECUTION_RETRY : self::EXECUTION_BUSY,
             default => self::EXECUTION_DONE,
         };
+    }
+
+    /**
+     * Webhook rows of the current tenant stopped for more than $minutes, so that a long outage never stays silent.
+     * It only counts: old rows are not executed by themselves.
+     *
+     * @param list<array{0: int, 1: int}> $ignore ranges of ids already known
+     */
+    public function countStoppedWebhookRows(int $minutes, array $ignore = []): int
+    {
+        $parameters = [
+            $this->statusService->discoveryStatus('open', 'open', 'integration')->getId(),
+            $this->statusService->discoveryStatus('pending', 'processing', 'integration')->getId(),
+            ...self::WEBHOOK_QUEUES,
+        ];
+        $sql = 'SELECT COUNT(*) FROM integration WHERE queue_status_id IN (?, ?)
+            AND queue_name IN (' . implode(',', array_fill(0, count(self::WEBHOOK_QUEUES), '?')) . ')
+            AND created_at BETWEEN DATE_SUB(NOW(), INTERVAL 30 DAY) AND DATE_SUB(NOW(), INTERVAL ' . max(1, $minutes) . ' MINUTE)';
+        foreach ($ignore as [$from, $to]) {
+            $sql .= ' AND id NOT BETWEEN ? AND ?';
+            array_push($parameters, (int) $from, (int) $to);
+        }
+
+        return (int) $this->getManager()->getConnection()->fetchOne($sql, $parameters);
     }
 
     /**

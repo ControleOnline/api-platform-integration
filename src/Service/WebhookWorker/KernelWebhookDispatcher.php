@@ -15,7 +15,7 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
  * (WebhookCaptureService::capture, later integrate through the Messenger worker).
  *
  * A 2xx means the row is committed in MySQL: the event may leave Firebase. The execution comes after, from
- * the `integration` table: the worker asks for it (stored(), TenantRowExecutor) and Messenger is the reserve.
+ * the `integration` table: by Messenger, and the worker waits for the end (stored(), TenantRowWatcher).
  *
  * The request host comes from WEBHOOK_REPLAY_TARGET (e.g. https://api.controleonline.com) because
  * tenants are resolved from it.
@@ -27,7 +27,7 @@ final class KernelWebhookDispatcher implements WebhookDispatcher
     /** @var array<string, array{domain: string, rows: list<int>}> rows stored by each event */
     private array $stored = [];
 
-    /** @param (\Closure(Request): string)|null $domainOf tenant domain of the rebuilt request (TenantRowExecutor) */
+    /** @param (\Closure(Request): string)|null $domainOf tenant domain of the rebuilt request (TenantRowWatcher) */
     public function __construct(
         private readonly HttpKernelInterface $kernel,
         private readonly string $target,
