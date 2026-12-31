@@ -44,6 +44,16 @@ final class BatchProcessor
             static fn (): bool => microtime(true) >= $deadline,
         ))->run(self::MAX_EVENTS);
 
-        return ['results' => $queue->results(), 'summary' => $summary];
+        $results = $queue->results();
+        if ($dispatcher instanceof KernelWebhookDispatcher) {
+            foreach ($results as $index => $result) {
+                $stored = $result['action'] === 'delete' ? $dispatcher->stored($result['id']) : null;
+                if ($stored !== null) {
+                    $results[$index]['execute'] = $stored;
+                }
+            }
+        }
+
+        return ['results' => $results, 'summary' => $summary];
     }
 }

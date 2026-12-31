@@ -41,7 +41,7 @@ const post = async (event, timeout) => {
   return response.status;
 };
 
-const dispatcher = new Dispatcher({ call: (event) => post(event, 110_000) });
+const dispatcher = new Dispatcher({ call: (event) => post(event, 300_000) });
 const firestore = new Firestore({ projectId, keyFilename });
 
 /** Read by the watchdog (deploy/watch.sh): when it last worked and how old the oldest waiting event is. */

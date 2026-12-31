@@ -57,9 +57,9 @@ function http(): \Closure
     };
 }
 
-function build(\Closure $env, ?\Closure $http = null): Worker
+function build(\Closure $env, ?\Closure $http = null, ?\Closure $sleep = null): Worker
 {
     $http ??= http();
 
-    return new Worker(new Queues($env, $http), $env, $http);
+    return new Worker(new Queues($env, $http), $env, $http, $sleep);
 }

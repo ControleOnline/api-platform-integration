@@ -7,7 +7,7 @@ namespace WebhookReceiver;
 /**
  * Firestore REST writer with a service account (JWT bearer grant signed with openssl, no libraries).
  * Writes webhooks/{provider}/events/{id}. 409 (document already exists) = identical redelivery = success.
- * The service account only needs datastore.entities.create (custom role webhookQueueWriter in controle-online).
+ * The service account only needs datastore.entities.create.
  */
 final class Firestore
 {

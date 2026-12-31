@@ -102,6 +102,8 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/DbalConsolidationStoreTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/WorkerApiTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/WebhookReceiver/ProjectPerIntegrationTest.php
+          composer require --dev --no-interaction --no-progress -W symfony/lock symfony/messenger symfony/security-core symfony/dependency-injection >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/TenantRowExecutorTest.php
       - name: Firestore listener that calls the webhook worker (api-platform-integration#455)
         run: cd webhook-listener && node --test
       - name: Firebase trigger of the webhook worker compiles (TypeScript)
