@@ -15,7 +15,7 @@ require_once __DIR__ . '/Spool.php';
  *   FIRESTORE_PROJECT        controleonline-integrations
  *   FIRESTORE_CREDENTIALS    path to the service account JSON (outside docroot) or the JSON text
  *   FIRESTORE_DATABASE       optional, "(default)"
- *   WEBHOOK_SECRET_<SLUG>    optional global HMAC secret: GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
+ *   WEBHOOK_SECRET_<SLUG>    global HMAC secret, comma separated when there is more than one (IFOOD is required: KEEPALIVE is answered here): GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
  *   WHATSAPP_CLOUD_VERIFY_TOKEN  Meta handshake token, same value as the API (WHATSAPP_VERIFY_TOKEN also accepted)
  *   WEBHOOK_SPOOL_DIR        optional, local fallback directory outside the docroot
  *   WEBHOOK_RECEIVER_ENABLED 1 to receive (flag; anything else answers 503 and nothing is stored)
@@ -33,6 +33,22 @@ function settings(): \Closure
 
         return trim((string) ($value !== false && $value !== '' ? $value : ($file[$name] ?? '')));
     };
+}
+
+/** True once per key on this host; when the marker cannot be written it stays true (the id is the same document). */
+function firstTime(string $key): bool
+{
+    $dir = sys_get_temp_dir() . '/controleonline-webhook-receiver';
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        return true;
+    }
+    $file = $dir . '/last-' . preg_replace('/-\d+$/', '', $key);
+    if ((string) @file_get_contents($file) === $key) {
+        return false;
+    }
+    @file_put_contents($file, $key, LOCK_EX);
+
+    return true;
 }
 
 function build(\Closure $env): Receiver
@@ -56,5 +72,6 @@ function build(\Closure $env): Receiver
         },
         $env,
         $spool !== null ? $spool->put(...) : null,
+        firstTime(...),
     );
 }

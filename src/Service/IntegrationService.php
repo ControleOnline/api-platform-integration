@@ -14,6 +14,7 @@ use ControleOnline\Service\Marketplace\MarketplaceProviderRegistry;
 use ControleOnline\Service\Doctrine\DoctrinePersistRetryHelper;
 use ControleOnline\Service\RealtimeFirebase\RealtimeChannel;
 use ControleOnline\Service\RealtimeFirebase\RealtimeFirebasePublisher;
+use ControleOnline\Service\WebhookWorker\WebhookIntegrationScope;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface as Security;
@@ -29,6 +30,12 @@ class IntegrationService
 {
     private const MAX_RETRIES = 3;
     private const RETRY_DELAY_MS = 60000;
+    private const STALE_PROCESSING_SECONDS = 900;
+
+    public const PROCESS_DONE = 'done';
+    public const PROCESS_RETRY = 'retry';
+    public const PROCESS_FAILED = 'failed';
+    public const PROCESS_BUSY = 'busy';
 
     private $lock;
     private DoctrinePersistRetryHelper $persistRetryHelper;
@@ -84,6 +91,7 @@ class IntegrationService
     {
         $manager = $this->getManager();
         $connection = $manager->getConnection();
+        $inWebhook = WebhookIntegrationScope::isActive() && !IntegrationPureHelpers::isEphemeralQueue($integration);
         $connection->beginTransaction();
 
         try {
@@ -95,8 +103,14 @@ class IntegrationService
                 throw new \RuntimeException('Integration ID was not generated before Messenger dispatch.');
             }
 
-            $this->bus->dispatch(new SendIntegrationMessage($integrationId));
+            $this->bus->dispatch(
+                new SendIntegrationMessage($integrationId),
+                $inWebhook ? [new DelayStamp(WebhookIntegrationScope::SAFETY_NET_DELAY_MS)] : [],
+            );
             $connection->commit();
+            if ($inWebhook) {
+                WebhookIntegrationScope::record((int) $integrationId);
+            }
         } catch (Throwable $exception) {
             if ($connection->isTransactionActive()) {
                 $connection->rollBack();
@@ -299,6 +313,80 @@ class IntegrationService
         }
     }
 
+    /**
+     * Processes one row now and tells how it ended (webhook batch, api-platform-integration#455). The caller
+     * already selected the tenant database. executeIntegration hides failures (it reschedules the row), so
+     * the answer comes from the status the row really has afterwards.
+     */
+    public function processNow(int $integrationId, bool $reopenFailed = false): string
+    {
+        $state = $this->processingState($integrationId);
+        if ($state === self::PROCESS_FAILED && $reopenFailed) {
+            $this->markOpen($integrationId, 0);
+            $state = self::PROCESS_RETRY;
+        }
+        if ($state === self::PROCESS_BUSY && $this->isStaleProcessing($integrationId)) {
+            // The process that claimed it died: without this the event would wait forever.
+            $retry = (int) $this->reloadIntegration($integrationId)?->getRetry() + 1;
+            if ($retry > self::MAX_RETRIES) {
+                $this->setError($this->reloadIntegration($integrationId));
+
+                return self::PROCESS_FAILED;
+            }
+            $this->markOpen($integrationId, $retry);
+            $state = self::PROCESS_RETRY;
+        }
+        if ($state !== self::PROCESS_RETRY) {
+            return $state;
+        }
+
+        $this->executeIntegration($this->reloadIntegration($integrationId));
+
+        return $this->processingState($integrationId);
+    }
+
+    /** Fresh from the database: Messenger may have run the row in another process. A missing row was finished. */
+    private function processingState(int $integrationId): string
+    {
+        $this->getManager()->clear();
+        $status = $this->reloadIntegration($integrationId)?->getStatus();
+        $names = array_map(static fn (?string $name): string => strtolower(trim((string) $name)), [$status?->getStatus(), $status?->getRealStatus()]);
+
+        return match (true) {
+            in_array('error', $names, true) => self::PROCESS_FAILED,
+            in_array('processing', $names, true) => self::PROCESS_BUSY,
+            in_array('open', $names, true) => self::PROCESS_RETRY,
+            default => self::PROCESS_DONE,
+        };
+    }
+
+    private function markOpen(int $integrationId, int $retry): void
+    {
+        $integration = $this->reloadIntegration($integrationId);
+        $integration->setRetry($retry);
+        $integration->setStatus($this->statusService->discoveryStatus('open', 'open', 'integration'));
+        $manager = $this->getManager();
+        $manager->persist($integration);
+        $manager->flush();
+    }
+
+    /** Claimed long ago and nobody holds the execution lock (it is released when the process dies). */
+    private function isStaleProcessing(int $integrationId): bool
+    {
+        // created_at is filled by the database and not mapped on the entity.
+        $old = $this->getManager()->getConnection()->fetchOne(
+            'SELECT 1 FROM integration WHERE id = :id AND created_at <= DATE_SUB(NOW(), INTERVAL '
+                . self::STALE_PROCESSING_SECONDS . ' SECOND)',
+            ['id' => $integrationId],
+        );
+        if (!$old || !$this->acquireIntegrationExecutionLock($integrationId)) {
+            return false;
+        }
+        $this->releaseIntegrationExecutionLock($integrationId);
+
+        return true;
+    }
+
     private function handleRetryableFailure(Integration $integration, ?Throwable $exception = null): void
     {
         $integrationId = (int) $integration->getId();
@@ -430,6 +518,10 @@ class IntegrationService
             return $integration;
         }
 
+        $existing = $this->alreadyQueuedByThisWebhook($integration);
+        if ($existing instanceof Integration) {
+            return $existing;
+        }
         $this->persistAndDispatch($integration);
         $this->realtimeFirebase?->publish($message, $queueNane, [$device]);
 
@@ -678,9 +770,35 @@ class IntegrationService
         $integration->setUser($user);
         $integration->setPeople($people);
 
+        $existing = $this->alreadyQueuedByThisWebhook($integration);
+        if ($existing instanceof Integration) {
+            return $existing;
+        }
         $this->persistAndDispatch($integration);
 
         return $integration;
+    }
+
+    /**
+     * A webhook event tried again must find the row of its first try. Handlers with a provider event id look
+     * for it themselves; the others (Asaas, ClickSign, WhatsApp) get a key made of the event and the position.
+     */
+    private function alreadyQueuedByThisWebhook(Integration $integration): ?Integration
+    {
+        if (!WebhookIntegrationScope::isActive() || IntegrationPureHelpers::isEphemeralQueue($integration)) {
+            return null;
+        }
+        $headers = json_decode((string) $integration->getHeaders(), true);
+        $headers = is_array($headers) ? $headers : [];
+        if (trim((string) ($headers['webhook']['event_id'] ?? '')) !== '') {
+            return null;
+        }
+        $key = (string) WebhookIntegrationScope::nextRowKey();
+        $headers['webhook'] = ['event_id' => $key] + (array) ($headers['webhook'] ?? []);
+        $integration->setHeaders((string) json_encode($headers, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $existing = $this->findRecentIntegrationIdByWebhookEvent((string) $integration->getQueueName(), $key);
+
+        return $existing === null ? null : $this->reloadIntegration($existing);
     }
 
     /** Puts a failed integration (status error) back in the queue and dispatches it (api-platform-integration#436). */
@@ -756,6 +874,11 @@ class IntegrationService
             ]);
         }
 
-        return is_numeric($existingId) ? (int) $existingId : null;
+        if (!is_numeric($existingId)) {
+            return null;
+        }
+        WebhookIntegrationScope::record((int) $existingId);
+
+        return (int) $existingId;
     }
 }

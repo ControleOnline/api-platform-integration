@@ -1,0 +1,26 @@
+[Unit]
+Description=Firestore listener that calls the webhook worker (api-platform-integration#455)
+After=network-online.target webhook-worker.service
+Wants=network-online.target webhook-worker.service
+StartLimitIntervalSec=0
+
+[Service]
+User=webhook-worker
+Group=webhook-worker
+WorkingDirectory=/opt/webhook-worker/webhook-listener
+# The same file as the worker plus WEBHOOK_WORKER_URL=http://127.0.0.1:8095
+EnvironmentFile=/etc/webhook-worker/env
+ExecStart=/usr/local/bin/node index.js
+Restart=always
+RestartSec=5
+MemoryMax=300M
+CPUQuota=50%
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
