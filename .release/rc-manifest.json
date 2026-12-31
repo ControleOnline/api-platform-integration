@@ -1,8 +1,8 @@
 {
-  "version": "1.0.152",
+  "version": "1.0.153",
   "rc": 1,
-  "branch": "rc/1.0.152-rc.1",
-  "baseMaster": "8fbf08fd8ab56ddbc8b67bd9004a411b3733a0c1",
+  "branch": "rc/1.0.153-rc.1",
+  "baseMaster": "52adb2b30f06148cfc67cdf05249a6d68b838baf",
   "tasks": [
     455
   ],
@@ -12,12 +12,11 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "8fbf08fd8ab56ddbc8b67bd9004a411b3733a0c1"
+    "ControleOnline/api-platform-integration": "52adb2b30f06148cfc67cdf05249a6d68b838baf"
   },
   "sources": {
     "task-455": [
-      "e96275f8ebda5bb685c4bea2c4a6da4f5fc8f643",
-      "ec32806745c034721d0b6af2195ee53b510624d6"
+      "e6dbe49ed41724abc55435a3ae530f4414bef798"
     ]
   },
   "validation": "master + commits da task #455, com testes. Sem migration. O endpoint do worker so e chamado pela DD."
