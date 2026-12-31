@@ -143,6 +143,7 @@ jobs:
         run: |
           set -e
           composer require --dev --no-interaction --no-progress -W symfony/framework-bundle symfony/security-core >/dev/null
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Shopee/ShopControllerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Shopee/OAuthControllerTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Amazon/OAuthControllerTest.php
       - name: Mercado Livre client merge (MySQL)
