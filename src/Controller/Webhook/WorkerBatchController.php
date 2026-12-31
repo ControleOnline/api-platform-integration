@@ -5,7 +5,9 @@ namespace ControleOnline\Controller\Webhook;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookWorker\BatchProcessor;
 use ControleOnline\Service\WebhookWorker\KernelWebhookDispatcher;
+use ControleOnline\Service\WebhookWorker\TenantIntegrationRowRunner;
 use ControleOnline\Service\WebhookWorker\WorkerAuth;
+use ControleOnline\Service\WebhookWorker\WorkerIdentity;
 use ControleOnline\Service\WebhookWorker\WorkerEnv;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -18,7 +20,8 @@ use Symfony\Component\Routing\Attribute\Route;
 
 /**
  * Internal, versioned endpoint of the webhook worker (api-platform-integration#455). Under /webhook/
- * because that prefix skips the user authentication; it has its own (secret + source IP, WorkerAuth).
+ * because that prefix skips the user authentication; it has its own (secret + Google identity and/or source IP, WorkerAuth).
+ * An event is only answered "delete" after its `integration` rows were processed (TenantIntegrationRowRunner).
  *
  * POST /webhook/internal/v1/batch   {"events": [{provider, id, method, path, query, headers, body,
  *                                    bodyEncoding, attempts, lastAttemptAt?, receivedAt}]}
@@ -32,13 +35,15 @@ class WorkerBatchController extends AbstractController
         private readonly HttpKernelInterface $httpKernel,
         private readonly EntityManagerInterface $entityManager,
         private readonly DatabaseSwitchService $databaseSwitchService,
+        private readonly TenantIntegrationRowRunner $rowRunner,
+        private readonly WorkerIdentity $workerIdentity,
     ) {
     }
 
     #[Route('/webhook/internal/v1/batch', name: 'webhook_worker_batch', methods: ['POST'])]
     public function batch(Request $request): JsonResponse
     {
-        $auth = WorkerAuth::check($request);
+        $auth = WorkerAuth::check($request, $this->workerIdentity->email(...));
         if ($auth !== 200) {
             return new JsonResponse(['error' => 'refused'], $auth);
         }
@@ -69,14 +74,16 @@ class WorkerBatchController extends AbstractController
             // Host the handlers see: the API's own (WEBHOOK_REPLAY_TARGET overrides it).
             $target = WorkerEnv::get('WEBHOOK_REPLAY_TARGET') ?: $request->getSchemeAndHttpHost();
 
+            $seconds = (int) (WorkerEnv::get('WEBHOOK_BATCH_SECONDS') ?: 25);
+
             $answer = $this->processor->process(
                 $events,
-                new KernelWebhookDispatcher($this->httpKernel, $target),
+                new KernelWebhookDispatcher($this->httpKernel, $target, $this->rowRunner->until(microtime(true) + $seconds)),
                 function (): void {
                     $this->databaseSwitchService->switchBackToOriginalDatabase();
                     $this->entityManager->clear();
                 },
-                (int) (WorkerEnv::get('WEBHOOK_BATCH_SECONDS') ?: 25),
+                $seconds,
             );
             $answer['results'] = array_merge($answer['results'], $busy);
 

@@ -1,0 +1,26 @@
+[Unit]
+Description=Webhook worker (api-platform-integration#455), 127.0.0.1 only
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=webhook-worker
+Group=webhook-worker
+WorkingDirectory=/opt/webhook-worker/webhook-worker
+Environment=PHP_CLI_SERVER_WORKERS=3
+# WEBHOOK_API_URL, WEBHOOK_WORKER_TOKEN, WEBHOOK_TRIGGER_TOKEN, FIRESTORE_PROJECT, FIRESTORE_CREDENTIALS
+EnvironmentFile=/etc/webhook-worker/env
+ExecStart=/usr/bin/php -d display_errors=stderr -S 127.0.0.1:8095 -t public public/index.php
+Restart=always
+RestartSec=3
+MemoryMax=256M
+CPUQuota=50%
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

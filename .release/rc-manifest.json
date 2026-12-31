@@ -1,23 +1,23 @@
 {
-  "version": "1.0.145",
+  "version": "1.0.146",
   "rc": 1,
-  "branch": "rc/1.0.145-rc.1",
-  "baseMaster": "d62312acd6386850ca6565feb92ea23f9d2c5737",
+  "branch": "rc/1.0.146-rc.1",
+  "baseMaster": "266ddf16fa36cc4bd648c03a4866d34d44acdaea",
   "tasks": [
-    1144
+    455
   ],
   "coveredIssues": [
-    "ControleOnline/api-community#1144"
+    "ControleOnline/api-platform-integration#455"
   ],
-  "taskRepository": "ControleOnline/api-community",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d62312acd6386850ca6565feb92ea23f9d2c5737"
+    "ControleOnline/api-platform-integration": "266ddf16fa36cc4bd648c03a4866d34d44acdaea"
   },
   "sources": {
-    "task-1144": [
-      "cc1609c39fd3220f478d9bb1c74b0f66e8792699"
+    "task-455": [
+      "dec4976c39021ec2866580c39cd7c615635f6b6d"
     ]
   },
-  "validation": "master + um commit. Testes do modulo passando. Producao autorizada pelo solicitante."
+  "validation": "master + um commit da task #455. Testes do modulo passando. Virada do webhook autorizada pelo solicitante, condicionada ao teste com evento real."
 }

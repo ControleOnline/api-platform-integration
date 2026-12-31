@@ -22,7 +22,7 @@ final class WorkerApiTest extends TestCase
 {
     protected function tearDown(): void
     {
-        unset($_ENV['WEBHOOK_WORKER_TOKEN'], $_ENV['WEBHOOK_WORKER_ALLOWED_IPS']);
+        unset($_ENV['WEBHOOK_WORKER_TOKEN'], $_ENV['WEBHOOK_WORKER_ALLOWED_IPS'], $_ENV['WEBHOOK_WORKER_SERVICE_ACCOUNT'], $_ENV['WEBHOOK_WORKER_AUDIENCE']);
     }
 
     private function cloud(int $events, ?MemConsolidation $store = null): FakeCloud
@@ -146,6 +146,56 @@ final class WorkerApiTest extends TestCase
         self::assertSame(401, WorkerAuth::check($request('wrong', '191.252.92.186')));
         self::assertSame(403, WorkerAuth::check($request($token, '8.8.8.8')));
         self::assertSame(403, WorkerAuth::check($request($token, '8.8.8.8', ['HTTP_X_FORWARDED_FOR' => '191.252.92.186'])), 'forged header');
+    }
+
+    public function testGoogleIdentityReplacesTheIpAndNeverTheSecret(): void
+    {
+        $_ENV['WEBHOOK_WORKER_TOKEN'] = FakeCloud::TOKEN;
+        $_ENV['WEBHOOK_WORKER_SERVICE_ACCOUNT'] = 'worker@p.iam.gserviceaccount.com';
+        $identity = static fn (string $token, string $audience): ?string => $audience !== 'https://api' ? null
+            : ['good' => 'worker@p.iam.gserviceaccount.com', 'other' => 'someone@p.iam.gserviceaccount.com'][$token] ?? null;
+        $check = static fn (string $secret, string $token, ?\Closure $verify): int => WorkerAuth::check(Request::create('/webhook/internal/v1/batch', 'POST', [], [], [], [
+            'REMOTE_ADDR' => '8.8.8.8', 'HTTP_X_WEBHOOK_WORKER_TOKEN' => $secret, 'HTTP_X_WEBHOOK_WORKER_IDENTITY' => $token,
+        ]), $verify);
+
+        self::assertSame(404, $check(FakeCloud::TOKEN, 'good', $identity), 'account without audience = not configured');
+        $_ENV['WEBHOOK_WORKER_AUDIENCE'] = 'https://api';
+        self::assertSame(200, $check(FakeCloud::TOKEN, 'good', $identity));
+        self::assertSame(401, $check('wrong', 'good', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'other', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, '', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'good', null), 'no verifier = closed');
+        $_ENV['WEBHOOK_WORKER_ALLOWED_IPS'] = '10.0.0.1';
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'good', $identity), 'both configured = both required');
+    }
+
+    public function testWorkerSendsItsIdentityOnlyWhenConfigured(): void
+    {
+        $sent = [];
+        $http = static function (string $method, string $url, string $body, array $headers) use (&$sent): array {
+            if (str_contains($url, '/identity?')) {
+                self::assertStringEndsWith('audience=https%3A%2F%2Fapi', $url);
+
+                return [200, "id-token\n"];
+            }
+            if (str_contains($url, 'metadata.google.internal')) {
+                return [200, '{"access_token":"t"}'];
+            }
+            if (str_ends_with($url, '/batch')) {
+                $sent[] = $headers;
+
+                return [200, '{"results":[]}'];
+            }
+
+            return [200, '{"name":"projects/p/databases/d/documents/webhooks/github/events/e","fields":{}}'];
+        };
+        foreach (['', 'https://api'] as $audience) {
+            $env = static fn (string $name): string => ['WEBHOOK_API_URL' => 'https://api', 'WEBHOOK_WORKER_TOKEN' => 'x', 'FIRESTORE_PROJECT' => 'p', 'WEBHOOK_API_AUDIENCE' => $audience][$name] ?? '';
+            \WebhookWorker\build($env, $http)->one('github', 'e');
+        }
+
+        self::assertNotContains('X-Webhook-Worker-Identity: id-token', $sent[0]);
+        self::assertContains('X-Webhook-Worker-Identity: id-token', $sent[1]);
     }
 
     private static function env(): \Closure
