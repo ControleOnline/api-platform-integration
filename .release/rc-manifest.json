@@ -1,24 +1,25 @@
 {
-  "version": "1.0.143",
+  "version": "1.0.123",
   "rc": 1,
-  "branch": "rc/1.0.143-rc.1",
-  "baseMaster": "68141d634e78ded9219a75e1a01dc90f7e6d83dc",
+  "branch": "rc/1.0.123-rc.1",
+  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
   "tasks": [
-    684
+    586
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#684"
+    "ControleOnline/api-platform-integration#586"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "db11616a2bbd3885d04711060c63abf65b207248"
+    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
   },
   "sources": {
-    "task-684": [
-      "91d8bd8986fa5b1d82d3378c9a1a69d40768bee5",
-      "04a0cbbc5a3c64af25a48de9a16aa2621e88044c"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master 1.0.142-rc.1 + cherry-pick -x só dos commits da task #684 (PR #688), sem conflito. Testes de TicketPushSubscriber, TicketRealtimeSubscriber, TicketAiResumeService e TicketPushService passaram localmente."
+  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
+  "force_deploy": true
 }

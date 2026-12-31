@@ -16,6 +16,9 @@ class LabelSpoolGuard
 {
     public const PREFIX = 'ml-labels:';
     private const ALL = 'all';
+    // File.fileName is varchar(255) (api-platform-common). A longer list falls back to "all": conservative (it only
+    // blocks while that spool is active on the printer) and never truncated, so no id loses its protection.
+    public const MAX_LENGTH = 255;
 
     public function __construct(private readonly EntityManagerInterface $entityManager) {}
 
@@ -28,7 +31,9 @@ class LabelSpoolGuard
         $ids = array_values(array_unique(array_map('intval', $orderIds)));
         sort($ids);
 
-        return self::PREFIX . implode(',', $ids);
+        $key = self::PREFIX . implode(',', $ids);
+
+        return strlen($key) <= self::MAX_LENGTH ? $key : self::PREFIX . self::ALL;
     }
 
     /** Two requests overlap when either is "all" or they share an order. */
