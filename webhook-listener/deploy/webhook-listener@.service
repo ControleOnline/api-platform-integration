@@ -1,0 +1,31 @@
+[Unit]
+Description=Webhook listener of %i (own Firebase project, api-platform-integration#455)
+After=network-online.target webhook-worker.service
+Wants=network-online.target webhook-worker.service
+StartLimitIntervalSec=0
+
+[Service]
+User=webhook-worker
+Group=webhook-worker
+WorkingDirectory=/opt/webhook-worker/webhook-listener
+# The same file as the worker plus WEBHOOK_WORKER_URL=http://127.0.0.1:8095
+EnvironmentFile=/etc/webhook-worker/env
+# Instance name = provider: ifood, food99, asaas... "outros" = the providers without their own project (listen-outros.env).
+Environment=WEBHOOK_LISTEN_PROVIDER=%i
+Environment=WEBHOOK_STATE_FILE=/run/webhook-listener-%i/state.json
+EnvironmentFile=-/etc/webhook-worker/listen-%i.env
+RuntimeDirectory=webhook-listener-%i
+ExecStart=/usr/local/bin/node index.js
+Restart=always
+RestartSec=5
+MemoryMax=200M
+CPUQuota=30%
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

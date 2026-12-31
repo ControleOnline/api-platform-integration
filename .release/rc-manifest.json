@@ -1,28 +1,26 @@
 {
-  "version": "1.0.144",
+  "version": "1.0.154",
   "rc": 1,
-  "branch": "rc/1.0.144-rc.1",
-  "baseMaster": "39780f6e9657d00f3daaf6ec481fd14b105a40f1",
+  "branch": "rc/1.0.154-rc.1",
+  "baseMaster": "fb326ac07a9023c81e28decc00951bbc0812104e",
   "tasks": [
-    1144
+    2343
   ],
   "coveredIssues": [
-    "ControleOnline/api-community#1144"
+    "ControleOnline/api-platform-integration#586"
   ],
-  "taskRepository": "ControleOnline/api-community",
+  "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "39780f6e9657d00f3daaf6ec481fd14b105a40f1"
+    "ControleOnline/api-platform-integration": "fafc6d7c13d20b5b664595ce547c1bf7cff5cb4e"
   },
   "sources": {
-    "task-1144": [
-      "6fe688d",
-      "8eb5627",
-      "f90a144",
-      "bc10959",
-      "fe45a22",
-      "e465862"
+    "task-586": [
+      "839b5ab",
+      "0b635a6"
     ]
   },
-  "validation": "master + cherry-pick -x só dos commits da task #1144. Testado junto com as outras RCs da task no kernel da API: catálogo, acesso e recusas. Aguardando autorização de produção."
+  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
+  "force_deploy": true,
+  "baseTag": "v1.0.123-rc.1"
 }

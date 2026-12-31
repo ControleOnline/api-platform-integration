@@ -7,7 +7,7 @@ namespace WebhookWorker;
 /**
  * webhooks/{provider}/events/{id} in Firestore, written by webhook-receiver/: read, delete and mark a
  * failed attempt. Plain REST. Token: metadata server of the Google runtime (no key file) or, on another
- * host, a service account JSON. Role needed: "Cloud Datastore User".
+ * host, a service account JSON. Needs datastore.entities get, list, update and delete (webhookQueueWorker).
  */
 final class Firestore
 {
@@ -17,9 +17,14 @@ final class Firestore
     private ?string $token = null;
     private int $tokenExpires = 0;
 
-    /** @param \Closure(string): string $env */
+    /** @param \Closure(string): string $env FIRESTORE_PROJECT and FIRESTORE_CREDENTIALS of this queue (Queues) */
     public function __construct(private readonly \Closure $env, private readonly \Closure $http)
     {
+    }
+
+    public function project(): string
+    {
+        return ($this->env)('FIRESTORE_PROJECT');
     }
 
     /** One collection-group query reads every provider at once (an empty queue costs 1 read). */

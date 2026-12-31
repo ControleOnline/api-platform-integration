@@ -63,18 +63,24 @@ class MercadoLivreShippingService
         $groups = [];
         // Shipments packed today that already left (shipped): not pending any more, but part of "worked today".
         $workedFinal = [];
+        // Shipped and not delivered yet (or failed today): candidates of "Entregas de hoje" (CON-1814).
+        $finalGroups = [];
         $today = date('Y-m-d');
         foreach ($orders as $order) {
             if (!$order instanceof Order) {
                 continue;
             }
 
-            $shipment = MercadoLivreService::readOrderShipment($order);
+            $shipment = MercadoLivreOrderShipmentStore::read($order);
             $shipmentId = (string) ($shipment['id'] ?? '');
             if ($shipmentId !== '' && in_array($shipment['status'] ?? '', self::FINAL_STATUSES, true)) {
                 if (($shipment['status'] ?? '') !== 'cancelled' && str_starts_with((string) ($shipment['packed_at'] ?? ''), $today)) {
                     $workedFinal[$shipmentId]['orders'][] = $order;
                     $workedFinal[$shipmentId]['shipment'] = $shipment;
+                }
+                if (MercadoLivreDeliveryStatus::onList($shipment, $today)) {
+                    $finalGroups[$shipmentId]['orders'][] = $order;
+                    $finalGroups[$shipmentId]['shipment'] = $shipment;
                 }
                 continue;
             }
@@ -98,7 +104,7 @@ class MercadoLivreShippingService
             if (!$refresh || !MercadoLivreShipmentSummary::needsSync($group['shipment'], MercadoLivreShipmentOrders::ids($group['orders']), $refreshWanted)) {
                 continue;
             }
-            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->syncOrderShipment($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
+            $groups[$shipmentId]['shipment'] = $this->mercadoLivreService->shipments()->sync($group['order'], (string) $shipmentId, $provider) ?? $group['shipment'];
             $groups[$shipmentId]['synced'] = true;
             $synced = true;
         }
@@ -112,7 +118,7 @@ class MercadoLivreShippingService
             unset($group['synced']);
             if ($storeSiblings) {
                 foreach (array_slice($group['orders'], 1) as $sibling) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $group['shipment']));
+                    $this->mercadoLivreService->shipments()->store($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $group['shipment']));
                 }
             }
 
@@ -137,7 +143,15 @@ class MercadoLivreShippingService
             $this->queueMissingLabels($provider, $printable, $labelCached);
         }
 
+        $deliveries = [];
+        foreach ($groups as $group) {
+            if (MercadoLivreDeliveryStatus::onList($group['shipment'], $today)) {
+                $deliveries[] = ['orders' => $group['orders'], 'shipment' => $group['shipment']];
+            }
+        }
+
         return [
+            'deliveries' => array_merge($deliveries, array_values($finalGroups)),
             'label_cached' => $labelCached,
             'printable' => $printable,
             'waiting' => $waiting,
@@ -183,6 +197,13 @@ class MercadoLivreShippingService
             }
         }
 
+        $deliveries = [];
+        foreach ($collected['deliveries'] ?? [] as $entry) {
+            $deliveries[] = $this->deliveryRow($this->describe($entry['orders'], $entry['shipment']), $entry['shipment']);
+        }
+        // Parcels that already left first (collected, on the way), then by delivery day.
+        usort($deliveries, static fn (array $a, array $b): int => [(int) !$a['left'], (string) $a['delivery_day']] <=> [(int) !$b['left'], (string) $b['delivery_day']]);
+
         return [
             'total' => count($rows),
             'unprinted' => count(array_filter($rows, static fn (array $row): bool => !$row['printed'])),
@@ -194,6 +215,24 @@ class MercadoLivreShippingService
             'worked_today' => $worked,
             // Packed today and already left (Flex collected, shipped, delivered): not on "Embalados" any more.
             'left_today' => $left,
+            // Due today and not delivered yet, with the Mercado Livre status in Portuguese (CON-1814): delivered or
+            // cancelled is off; the `marketplace.shipment.updated` event refreshes it in real time.
+            'delivery_today' => $deliveries,
+        ];
+    }
+
+    /** Card of "Entregas de hoje": the worked row plus the shipment status and the delivery day. */
+    private function deliveryRow(array $row, array $shipment): array
+    {
+        $status = MercadoLivreDeliveryStatus::describe($shipment, (bool) $row['packed']);
+
+        return $this->workedRow($row, MercadoLivreShipmentSummary::hasLeft($shipment['status'] ?? null, $shipment['substatus'] ?? null)) + [
+            'receiver_name' => $row['receiver_name'],
+            'status' => (string) ($shipment['status'] ?? ''),
+            'substatus' => (string) ($shipment['substatus'] ?? ''),
+            'delivery_status' => $status['key'],
+            'delivery_label' => $status['label'],
+            'delivery_day' => MercadoLivreDeliveryStatus::deliveryDay($shipment),
         ];
     }
 
@@ -336,14 +375,14 @@ class MercadoLivreShippingService
         }
 
         $order = $parsed['type'] === 'invoice_key'
-            ? $this->mercadoLivreService->findOrderByInvoiceKey($parsed['value'])
-            : $this->mercadoLivreService->findOrderByShipmentId($parsed['value']);
+            ? $this->mercadoLivreService->shipments()->findOrderByInvoiceKey($parsed['value'])
+            : $this->mercadoLivreService->shipments()->findOrderByShipmentId($parsed['value']);
 
         if (!$order instanceof Order || $order->getProvider()?->getId() !== $provider->getId()) {
             return ['found' => false, 'reason' => 'not_found', 'code_type' => $parsed['type']];
         }
 
-        $shipment = MercadoLivreService::readOrderShipment($order);
+        $shipment = MercadoLivreOrderShipmentStore::read($order);
         if (!MercadoLivreShipmentSummary::usesLabel($shipment)) {
             return ['found' => false, 'reason' => 'not_a_label_shipment', 'order_id' => (int) $order->getId()];
         }
@@ -351,10 +390,10 @@ class MercadoLivreShippingService
         $orders = $this->mercadoLivreService->findShipmentOrders($order);
         $shipmentId = (string) ($shipment['id'] ?? '');
         if ($shipmentId !== '' && MercadoLivreShipmentSummary::isStale($shipment, self::SCAN_REFRESH_SECONDS)) {
-            $shipment = $this->mercadoLivreService->syncOrderShipment($order, $shipmentId, $provider) ?? $shipment;
+            $shipment = $this->mercadoLivreService->shipments()->sync($order, $shipmentId, $provider) ?? $shipment;
             foreach ($orders as $sibling) {
                 if ($sibling !== $order) {
-                    $this->mercadoLivreService->storeOrderShipment($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $shipment));
+                    $this->mercadoLivreService->shipments()->store($sibling, MercadoLivreShipmentOrders::mergeShipment($sibling, $shipment));
                 }
             }
             $this->entityManager->flush();
@@ -386,9 +425,9 @@ class MercadoLivreShippingService
         $now = date('Y-m-d H:i:s');
         $summary = [];
         foreach ($this->mercadoLivreService->findShipmentOrders($order) as $shipmentOrder) {
-            $shipment = MercadoLivreService::readOrderShipment($shipmentOrder);
+            $shipment = MercadoLivreOrderShipmentStore::read($shipmentOrder);
             $shipment['packed_at'] = $now;
-            $this->mercadoLivreService->storeOrderShipment($shipmentOrder, $shipment);
+            $this->mercadoLivreService->shipments()->store($shipmentOrder, $shipment);
             if ($shipmentOrder === $order) {
                 $summary = $shipment;
             }
@@ -438,7 +477,7 @@ class MercadoLivreShippingService
             $shipment = MercadoLivreShipmentOrders::mergeShipment($order, $entry['shipment']);
             $shipment['printed_at'] = $now;
             $shipment['printed_by'] = $printedBy?->getId();
-            $this->mercadoLivreService->storeOrderShipment($order, $shipment);
+            $this->mercadoLivreService->shipments()->store($order, $shipment);
         }
     }
 
@@ -485,7 +524,7 @@ class MercadoLivreShippingService
         // Picking (separação) done before packing, api-platform-integration#274: the packing display shows "separado".
         $picked = $this->pickingLedger->pickedByOrderProduct($orderProductIds);
         foreach ($orders as $order) {
-            $packed = $packed && !empty(MercadoLivreService::readOrderShipment($order)['packed_at']);
+            $packed = $packed && !empty(MercadoLivreOrderShipmentStore::read($order)['packed_at']);
             foreach ($order->getOrderProducts() as $orderProduct) {
                 if (!$orderProduct instanceof OrderProduct) {
                     continue;
@@ -498,7 +537,7 @@ class MercadoLivreShippingService
                     'name' => $product ? (string) $product->getProduct() : '',
                     'sku' => $product ? (string) $product->getSku() : '',
                     'quantity' => (float) $orderProduct->getQuantity(),
-                    'variation' => $this->mercadoLivreService->getOrderProductVariation($orderProduct),
+                    'variation' => $this->mercadoLivreService->shipments()->getVariation($orderProduct),
                     'picked_quantity' => min((float) $orderProduct->getQuantity(), $picked[(int) $orderProduct->getId()] ?? 0.0),
                 ];
             }

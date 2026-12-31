@@ -29,19 +29,20 @@ final class Spool
     }
 
     /** @param \Closure(string, string, array): void $store @return int events drained */
-    public function drain(\Closure $store, int $limit = 200): int
+    public function drain(\Closure $store, int $limit = 200, ?string $provider = null): int
     {
         $count = 0;
-        foreach (glob($this->dir . '/*.json') ?: [] as $file) {
+        foreach (glob($this->dir . '/' . ($provider === null ? '' : $provider . '__') . '*.json') ?: [] as $file) {
             if ($count >= $limit) {
                 break;
             }
-            $event = json_decode((string) file_get_contents($file), true);
+            $event = json_decode((string) @file_get_contents($file), true);
             if (!is_array($event) || !isset($event['provider'], $event['id'], $event['document'])) {
                 continue;
             }
             $store($event['provider'], $event['id'], $event['document']);
-            unlink($file);
+            // Another request may have sent the same file: the document id makes it the same write.
+            @unlink($file);
             ++$count;
         }
 

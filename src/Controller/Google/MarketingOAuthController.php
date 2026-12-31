@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ControleOnline\Controller\Google;
 
 use ControleOnline\Entity\People;
+use ControleOnline\Service\Google\GoogleMarketingCompanyService;
 use ControleOnline\Service\Google\GoogleMarketingOAuthService;
 use ControleOnline\Service\Google\GoogleMarketingScopes;
 use Doctrine\ORM\EntityManagerInterface;
@@ -26,6 +27,7 @@ class MarketingOAuthController extends AbstractController
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly GoogleMarketingOAuthService $oauthService,
+        private readonly GoogleMarketingCompanyService $companies,
     ) {
     }
 
@@ -39,7 +41,7 @@ class MarketingOAuthController extends AbstractController
             return new JsonResponse(['error' => 'Invalid JSON'], Response::HTTP_BAD_REQUEST);
         }
 
-        $provider = $this->resolveProvider($payload);
+        $provider = $this->companies->find($payload['provider_id'] ?? $payload['people'] ?? $payload['people_id'] ?? null);
         if (!$provider instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -95,7 +97,7 @@ class MarketingOAuthController extends AbstractController
             return new JsonResponse(['error' => 'Invalid JSON'], Response::HTTP_BAD_REQUEST);
         }
 
-        $provider = $this->resolveProvider($payload);
+        $provider = $this->companies->find($payload['provider_id'] ?? $payload['people'] ?? $payload['people_id'] ?? null);
         if (!$provider instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -118,7 +120,7 @@ class MarketingOAuthController extends AbstractController
             return new JsonResponse(['error' => 'Invalid JSON'], Response::HTTP_BAD_REQUEST);
         }
 
-        $provider = $this->resolveProvider($payload);
+        $provider = $this->companies->find($payload['provider_id'] ?? $payload['people'] ?? $payload['people_id'] ?? null);
         if (!$provider instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -129,24 +131,6 @@ class MarketingOAuthController extends AbstractController
         }
 
         return new JsonResponse($this->oauthService->disconnect($provider, $scopeSet));
-    }
-
-    private function resolveProvider(array $payload): ?People
-    {
-        $reference = $payload['provider_id'] ?? $payload['people'] ?? $payload['people_id'] ?? null;
-        if ($reference === null) {
-            return null;
-        }
-
-        if (is_string($reference) && preg_match('#/people/(\d+)$#', $reference, $m)) {
-            $reference = (int) $m[1];
-        }
-
-        if (!is_numeric($reference)) {
-            return null;
-        }
-
-        return $this->entityManager->getRepository(People::class)->find((int) $reference);
     }
 
     /**

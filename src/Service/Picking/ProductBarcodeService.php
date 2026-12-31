@@ -6,7 +6,9 @@ use ControleOnline\Entity\People;
 use ControleOnline\Entity\ProductBarcode;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Product barcodes (table product_barcode), api-platform-integration#274. Generic: any marketplace or the
@@ -14,7 +16,10 @@ use Doctrine\ORM\EntityManagerInterface;
  */
 class ProductBarcodeService
 {
-    public function __construct(private readonly EntityManagerInterface $entityManager) {}
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly ?LoggerInterface $logger = null,
+    ) {}
 
     /**
      * Stores the GTINs of a Mercado Livre listing for its ERP product.
@@ -26,7 +31,13 @@ class ProductBarcodeService
         $codes = PickingRules::mercadoLivreGtins($item);
         try {
             foreach ($codes as $row) {
-                $this->store($productId, $row['variation_id'], $row['variation'], $row['code'], ProductBarcode::SOURCE_MERCADO_LIVRE);
+                $conflict = $this->store($productId, $row['variation_id'], $row['variation'], $row['code'], ProductBarcode::SOURCE_MERCADO_LIVRE);
+                if ($conflict !== null) {
+                    // The import goes on: only this code is left out.
+                    $this->logger?->warning('Barcode skipped: it belongs to another product of the company', [
+                        'product_id' => $productId, 'code' => $row['code'], 'other_product_id' => $conflict['id'],
+                    ]);
+                }
             }
         } catch (\Doctrine\DBAL\Exception $exception) {
             // Barcodes are a helper of the picking display: a failure here never stops the listing import.
@@ -36,26 +47,60 @@ class ProductBarcodeService
         return count($codes);
     }
 
-    /** Idempotent insert of one code. */
-    public function store(int $productId, string $variationId, ?string $variation, string $code, string $source): void
+    /**
+     * Idempotent insert of one code. A barcode belongs to only one product of each company (app-community#2343):
+     * when another product has it, nothing is written.
+     *
+     * @return array{id: int, name: string}|null the product that already has the code
+     */
+    public function store(int $productId, string $variationId, ?string $variation, string $code, string $source): ?array
     {
         $code = PickingRules::normalizeBarcode($code);
         if ($productId <= 0 || $code === '' || strlen($code) > 64) {
-            return;
+            return null;
+        }
+        $conflict = $this->conflict($productId, $code);
+        if ($conflict !== null) {
+            return $conflict;
         }
 
-        $this->connection()->executeStatement(
-            'INSERT INTO product_barcode (product_id, variation_id, variation, code, source, created_at)
-             VALUES (:product, :variation_id, :variation, :code, :source, NOW())
-             ON DUPLICATE KEY UPDATE variation = COALESCE(VALUES(variation), variation)',
-            [
-                'product' => $productId,
-                'variation_id' => mb_substr(trim($variationId), 0, 64),
-                'variation' => $variation !== null && trim($variation) !== '' ? mb_substr(trim($variation), 0, 255) : null,
-                'code' => $code,
-                'source' => $source,
-            ]
+        try {
+            $this->connection()->executeStatement(
+                'INSERT INTO product_barcode (product_id, variation_id, variation, code, source, created_at)
+                 VALUES (:product, :variation_id, :variation, :code, :source, NOW())
+                 ON DUPLICATE KEY UPDATE variation = IF(product_id = VALUES(product_id), COALESCE(VALUES(variation), variation), variation)',
+                [
+                    'product' => $productId,
+                    'variation_id' => mb_substr(trim($variationId), 0, 64),
+                    'variation' => $variation !== null && trim($variation) !== '' ? mb_substr(trim($variation), 0, 255) : null,
+                    'code' => $code,
+                    'source' => $source,
+                ]
+            );
+            // Database lock of api-platform-products, for databases where its triggers do not exist.
+            if (class_exists(\ControleOnline\Service\ProductBarcodeRule::class)) {
+                (new \ControleOnline\Service\ProductBarcodeRule())->sync($this->connection(), $productId);
+            }
+        } catch (UniqueConstraintViolationException $exception) {
+            return $this->conflict($productId, $code) ?? throw $exception;
+        }
+
+        return null;
+    }
+
+    /** @return array{id: int, name: string}|null another product of the same company with this normalized code */
+    private function conflict(int $productId, string $code): ?array
+    {
+        $row = $this->connection()->fetchAssociative(
+            "SELECT p.id, p.product AS name FROM product own
+               JOIN product p ON p.company_id = own.company_id AND p.id <> own.id
+               JOIN product_barcode b ON b.product_id = p.id
+              WHERE own.id = :product AND IF(b.code REGEXP '^[0-9]+$', TRIM(LEADING '0' FROM b.code), UPPER(b.code)) = :code
+              ORDER BY p.id LIMIT 1",
+            ['product' => $productId, 'code' => $code]
         );
+
+        return $row ? ['id' => (int) $row['id'], 'name' => (string) $row['name']] : null;
     }
 
     /**

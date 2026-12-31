@@ -305,7 +305,7 @@ class MercadoLivreLabelCacheService
         if (!$order instanceof Order) {
             return null;
         }
-        $shipment = MercadoLivreService::readOrderShipment($order);
+        $shipment = MercadoLivreOrderShipmentStore::read($order);
         $status = (string) ($shipment['status'] ?? '');
 
         return in_array($status, self::FINAL_STATUSES, true) && !MercadoLivreShipmentSummary::leftToday($shipment, date('Y-m-d'));

@@ -22,7 +22,7 @@ final class WorkerApiTest extends TestCase
 {
     protected function tearDown(): void
     {
-        unset($_ENV['WEBHOOK_WORKER_TOKEN'], $_ENV['WEBHOOK_WORKER_ALLOWED_IPS']);
+        unset($_ENV['WEBHOOK_WORKER_TOKEN'], $_ENV['WEBHOOK_WORKER_ALLOWED_IPS'], $_ENV['WEBHOOK_WORKER_SERVICE_ACCOUNT'], $_ENV['WEBHOOK_WORKER_AUDIENCE']);
     }
 
     private function cloud(int $events, ?MemConsolidation $store = null): FakeCloud
@@ -60,6 +60,23 @@ final class WorkerApiTest extends TestCase
         }
     }
 
+    /** A deploy answers 500 to everything for a minute or two: any number of tries, no attempt counted. */
+    public function testDeployOfTheApiKeepsTheEventUntilItComesBack(): void
+    {
+        $cloud = $this->cloud(1);
+        $before = $cloud->documents;
+        $run = static fn (): int => Endpoint::handle($cloud->worker(), self::env(), 'POST', '/run', str_repeat('t', 32), '{"provider":"mercadolivre","id":"e0"}')[0];
+        $cloud->apiStatus = 500;
+        for ($i = 0; $i < 30; ++$i) {
+            self::assertSame(503, $run());
+        }
+        self::assertSame($before, $cloud->documents, 'attempts still 0');
+
+        $cloud->apiStatus = 200;
+        self::assertSame(200, $run());
+        self::assertSame([], $cloud->documents);
+    }
+
     public function testTriggerProcessesOnlyTheAnnouncedEventAndIgnoresAGoneOne(): void
     {
         $cloud = $this->cloud(2);
@@ -69,6 +86,25 @@ final class WorkerApiTest extends TestCase
         self::assertSame(['mercadolivre/e0'], array_keys($cloud->documents));
         self::assertSame(200, $run('{"provider":"mercadolivre","id":"e1"}')[0]);
         self::assertSame(1, $cloud->batches, 'nothing sent for a removed event');
+    }
+
+    public function testRefusedEventAnswers409UntilItLeavesFirebase(): void
+    {
+        $store = new MemConsolidation();
+        $cloud = new FakeCloud(new ProviderHandlers(200), $store);
+        $cloud->write('github', 'g', ['method' => 'POST', 'path' => '/webhook/github', 'query' => '', 'headers' => [], 'body' => '{}', 'bodyEncoding' => 'raw', 'attempts' => 0, 'receivedAt' => '2026-12-29T10:00:00Z']);
+        $run = static fn (): int => Endpoint::handle($cloud->worker(), self::env(), 'POST', '/run', str_repeat('t', 32), '{"provider":"github","id":"g"}')[0];
+
+        self::assertSame(409, $run(), 'bad signature: attempt 1 counted');
+        $counted = $cloud->documents;
+        self::assertSame(409, $run(), 'inside the back-off');
+        self::assertSame($counted, $cloud->documents, 'no attempt counted');
+
+        $cloud->documents['github/g']['attempts'] = ['integerValue' => '9'];
+        unset($cloud->documents['github/g']['lastAttemptAt']);
+        self::assertSame(200, $run());
+        self::assertSame([], $cloud->documents);
+        self::assertSame('dead', current($store->rows)['status']);
     }
 
     public function testEndpointOfTheWorkerRequiresTheTriggerToken(): void
@@ -146,6 +182,56 @@ final class WorkerApiTest extends TestCase
         self::assertSame(401, WorkerAuth::check($request('wrong', '191.252.92.186')));
         self::assertSame(403, WorkerAuth::check($request($token, '8.8.8.8')));
         self::assertSame(403, WorkerAuth::check($request($token, '8.8.8.8', ['HTTP_X_FORWARDED_FOR' => '191.252.92.186'])), 'forged header');
+    }
+
+    public function testGoogleIdentityReplacesTheIpAndNeverTheSecret(): void
+    {
+        $_ENV['WEBHOOK_WORKER_TOKEN'] = FakeCloud::TOKEN;
+        $_ENV['WEBHOOK_WORKER_SERVICE_ACCOUNT'] = 'worker@p.iam.gserviceaccount.com';
+        $identity = static fn (string $token, string $audience): ?string => $audience !== 'https://api' ? null
+            : ['good' => 'worker@p.iam.gserviceaccount.com', 'other' => 'someone@p.iam.gserviceaccount.com'][$token] ?? null;
+        $check = static fn (string $secret, string $token, ?\Closure $verify): int => WorkerAuth::check(Request::create('/webhook/internal/v1/batch', 'POST', [], [], [], [
+            'REMOTE_ADDR' => '8.8.8.8', 'HTTP_X_WEBHOOK_WORKER_TOKEN' => $secret, 'HTTP_X_WEBHOOK_WORKER_IDENTITY' => $token,
+        ]), $verify);
+
+        self::assertSame(404, $check(FakeCloud::TOKEN, 'good', $identity), 'account without audience = not configured');
+        $_ENV['WEBHOOK_WORKER_AUDIENCE'] = 'https://api';
+        self::assertSame(200, $check(FakeCloud::TOKEN, 'good', $identity));
+        self::assertSame(401, $check('wrong', 'good', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'other', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, '', $identity));
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'good', null), 'no verifier = closed');
+        $_ENV['WEBHOOK_WORKER_ALLOWED_IPS'] = '10.0.0.1';
+        self::assertSame(403, $check(FakeCloud::TOKEN, 'good', $identity), 'both configured = both required');
+    }
+
+    public function testWorkerSendsItsIdentityOnlyWhenConfigured(): void
+    {
+        $sent = [];
+        $http = static function (string $method, string $url, string $body, array $headers) use (&$sent): array {
+            if (str_contains($url, '/identity?')) {
+                self::assertStringEndsWith('audience=https%3A%2F%2Fapi', $url);
+
+                return [200, "id-token\n"];
+            }
+            if (str_contains($url, 'metadata.google.internal')) {
+                return [200, '{"access_token":"t"}'];
+            }
+            if (str_ends_with($url, '/batch')) {
+                $sent[] = $headers;
+
+                return [200, '{"results":[]}'];
+            }
+
+            return [200, '{"name":"projects/p/databases/d/documents/webhooks/github/events/e","fields":{}}'];
+        };
+        foreach (['', 'https://api'] as $audience) {
+            $env = static fn (string $name): string => ['WEBHOOK_API_URL' => 'https://api', 'WEBHOOK_WORKER_TOKEN' => 'x', 'FIRESTORE_PROJECT' => 'p', 'WEBHOOK_API_AUDIENCE' => $audience][$name] ?? '';
+            \WebhookWorker\build($env, $http)->one('github', 'e');
+        }
+
+        self::assertNotContains('X-Webhook-Worker-Identity: id-token', $sent[0]);
+        self::assertContains('X-Webhook-Worker-Identity: id-token', $sent[1]);
     }
 
     private static function env(): \Closure

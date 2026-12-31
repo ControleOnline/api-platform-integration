@@ -24,6 +24,8 @@ use Doctrine\ORM\EntityManagerInterface;
  *   the integration screen and every run becomes the new mark: only sales created after it move stock.
  * - From then on each ML sale takes the stock out of the warehouse of its logistic type, once per order item,
  *   and a cancellation or return puts it back in the same warehouse.
+ * - The Full warehouse also follows ML every hour (reconcileFulfillment, #694): units enter and leave the ML
+ *   warehouses (inbound, transfer, withdrawal, loss) with no ERP event, so the sales alone are not enough there.
  * - While "marketplace-stock-master" is "mercadolivre" (default) the ERP never sends stock to ML.
  */
 class MercadoLivreStockService
@@ -31,7 +33,11 @@ class MercadoLivreStockService
     public const CONFIG_INVENTORIES = 'mercado-livre-stock-inventories';
     public const CONFIG_LOAD = 'mercado-livre-stock-load';
     public const CONFIG_SNAPSHOT = 'mercado-livre-stock-snapshot';
+    public const CONFIG_FULL_RECONCILE = 'mercado-livre-stock-full-reconcile';
     public const CONFIG_STOCK_MASTER = 'marketplace-stock-master';
+    public const FULL_RECONCILE_INTERVAL_SECONDS = 3600;
+    private const FULL_RECENT_SALE_SECONDS = 1800;
+    private const FULL_STOCK_INTERVAL_US = 200000;
     public const MASTER_MARKETPLACE = 'mercadolivre';
     public const MASTER_ERP = 'erp';
 
@@ -279,7 +285,8 @@ class MercadoLivreStockService
             $restored = $out !== 0 && $this->extraValue($id, self::FIELD_RESTORED) !== null;
             $move = self::decideMove($realStatus, $inventoryId, $out, $restored);
             if ($move === 'out') {
-                $this->moveStock($inventoryId, $productId, -$quantity);
+                // Full never goes below zero: ML only sells what it has there (api-platform-integration#694).
+                $this->moveStock($inventoryId, $productId, -$quantity, $type === 'fulfillment');
                 $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'OrderProduct', $id, self::FIELD_OUT, (string) $inventoryId, 'text', 'mercadolivre');
             } elseif ($move === 'restore') {
                 $this->moveStock($out, $productId, $quantity);
@@ -490,21 +497,7 @@ class MercadoLivreStockService
     private function buildRows(People $company, array $mapping): array
     {
         $connection = $this->connection();
-        // A merged duplicate (api-platform-integration#206) keeps the link of its listing; the listing counts for
-        // the main product it was merged into.
-        $linked = $connection->fetchAllAssociative(
-            "SELECT COALESCE(mp.id, p.id) AS product_id, COALESCE(mp.product, p.product) AS product,
-                    COALESCE(mp.sku, p.sku) AS sku, de.data_value AS item_id
-               FROM extra_data de
-               JOIN extra_fields ef ON ef.id = de.extra_fields_id
-               JOIN product p ON p.id = de.entity_id
-               LEFT JOIN extra_data mi ON mi.entity_name = 'Product' AND mi.entity_id = p.id
-                    AND mi.extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :merged)
-               LEFT JOIN product mp ON mp.id = mi.data_value
-              WHERE ef.context = :context AND ef.field_name = 'id' AND de.entity_name = 'Product' AND p.company_id = :company
-              ORDER BY product_id, p.id",
-            ['context' => self::CONTEXT, 'company' => (int) $company->getId(), 'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO]
-        );
+        $linked = $this->linkedListings($company);
 
         $items = [];
         foreach (array_chunk(array_values(array_unique(array_column($linked, 'item_id'))), self::MULTIGET_SIZE) as $chunk) {
@@ -621,6 +614,160 @@ class MercadoLivreStockService
         }
 
         return $rows;
+    }
+
+    /**
+     * ML listings linked to the company products. A merged duplicate (api-platform-integration#206) keeps the link
+     * of its listing; the listing counts for the main product it was merged into.
+     *
+     * @return list<array{product_id: int|string, product: string, sku: ?string, item_id: string}>
+     */
+    private function linkedListings(People $company): array
+    {
+        return $this->connection()->fetchAllAssociative(
+            "SELECT COALESCE(mp.id, p.id) AS product_id, COALESCE(mp.product, p.product) AS product,
+                    COALESCE(mp.sku, p.sku) AS sku, de.data_value AS item_id
+               FROM extra_data de
+               JOIN extra_fields ef ON ef.id = de.extra_fields_id
+               JOIN product p ON p.id = de.entity_id
+               LEFT JOIN extra_data mi ON mi.entity_name = 'Product' AND mi.entity_id = p.id
+                    AND mi.extra_fields_id IN (SELECT id FROM extra_fields WHERE context = :context AND field_name = :merged)
+               LEFT JOIN product mp ON mp.id = mi.data_value
+              WHERE ef.context = :context AND ef.field_name = 'id' AND de.entity_name = 'Product' AND p.company_id = :company
+              ORDER BY product_id, p.id",
+            ['context' => self::CONTEXT, 'company' => (int) $company->getId(), 'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO]
+        );
+    }
+
+    /** Hourly Full reconciliation (api-platform-integration#694), called by the orders sync routine. Null when not due. */
+    public function reconcileFulfillmentIfDue(People $company): ?array
+    {
+        if ($this->getMapping($company) === null) {
+            return null;
+        }
+        $last = $this->configService->getConfig($company, self::CONFIG_FULL_RECONCILE, true);
+        if (!MercadoLivreFullStockRules::isDue(is_array($last) ? ($last['ran_at'] ?? null) : null, self::FULL_RECONCILE_INTERVAL_SECONDS, time())) {
+            return null;
+        }
+        $result = $this->reconcileFulfillment($company);
+        $this->writeConfig($company, self::CONFIG_FULL_RECONCILE, [
+            'ran_at' => date('Y-m-d H:i:s'),
+            'success' => (bool) ($result['success'] ?? false),
+            'error' => $result['error'] ?? null,
+            'changed' => count($result['changes'] ?? []),
+            'snapshot_file_id' => $result['snapshot_file_id'] ?? null,
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * The Full warehouse follows the units ML has available in its warehouses (api-platform-integration#694).
+     * Units enter and leave Full without any ERP event (inbound, transfer, withdrawal, loss, adjustment), so the
+     * sales alone drove the ERP balance below zero. Writes only the products that differ, keeping the ERP balance
+     * before in a company file; products sold in Full in the last minutes wait for the next run.
+     *
+     * @param list<int>|null $productIds only these products (null = every linked product)
+     */
+    public function reconcileFulfillment(People $company, bool $dryRun = false, ?array $productIds = null): array
+    {
+        $mapping = $this->getMapping($company);
+        if ($mapping === null) {
+            return ['success' => false, 'error' => 'missing_mapping'];
+        }
+        $fullInventoryId = $mapping['fulfillment'];
+        $only = $productIds === null ? null : array_flip(array_map('intval', $productIds));
+
+        $itemsByProduct = [];
+        foreach ($this->linkedListings($company) as $link) {
+            $productId = (int) $link['product_id'];
+            if ($only === null || isset($only[$productId])) {
+                $itemsByProduct[$productId][] = (string) $link['item_id'];
+            }
+        }
+
+        $items = [];
+        foreach (array_chunk(array_values(array_unique(array_merge([], ...array_values($itemsByProduct)))), self::MULTIGET_SIZE) as $chunk) {
+            $response = $this->fetchItems($chunk, $company);
+            if ($response === null) {
+                return ['success' => false, 'error' => 'items_request_failed'];
+            }
+            foreach ($response as $entry) {
+                $body = is_array($entry['body'] ?? null) ? $entry['body'] : null;
+                if ((int) ($entry['code'] ?? 0) === 200 && $body !== null && isset($body['id'])) {
+                    $items[(string) $body['id']] = $body;
+                }
+            }
+        }
+
+        $inventoryIdsByProduct = [];
+        $available = [];
+        foreach ($itemsByProduct as $productId => $itemIds) {
+            foreach ($itemIds as $itemId) {
+                foreach (isset($items[$itemId]) ? MercadoLivreFullStockRules::inventoryIds($items[$itemId]) : [] as $inventoryId) {
+                    $inventoryIdsByProduct[$productId][] = $inventoryId;
+                    $available[$inventoryId] = null;
+                }
+            }
+        }
+        foreach (array_keys($available) as $inventoryId) {
+            usleep(self::FULL_STOCK_INTERVAL_US);
+            $available[$inventoryId] = MercadoLivreFullStockRules::availableOf(
+                $this->client->requestApi('GET', '/inventories/' . rawurlencode((string) $inventoryId) . '/stock/fulfillment', [], $company)
+            );
+        }
+        $ml = MercadoLivreFullStockRules::quantities($inventoryIdsByProduct, $available);
+        if ($ml === []) {
+            return ['success' => true, 'dry_run' => $dryRun, 'read' => 0, 'changes' => []];
+        }
+
+        $connection = $this->connection();
+        $erp = [];
+        foreach ($connection->fetchAllAssociative(
+            'SELECT product_id, available FROM product_inventory WHERE inventory_id = :inventory AND product_id IN (:products)',
+            ['inventory' => $fullInventoryId, 'products' => array_keys($ml)],
+            ['products' => \Doctrine\DBAL\ArrayParameterType::INTEGER]
+        ) as $row) {
+            $erp[(int) $row['product_id']] = (float) $row['available'];
+        }
+        $recent = array_map('intval', $connection->fetchFirstColumn(
+            'SELECT DISTINCT op.product_id FROM order_product op INNER JOIN orders o ON o.id = op.order_id
+              WHERE o.provider_id = :company AND o.app = :app AND op.out_inventory_id = :inventory
+                AND o.order_date >= :since',
+            ['company' => (int) $company->getId(), 'app' => self::CONTEXT, 'inventory' => $fullInventoryId, 'since' => date('Y-m-d H:i:s', time() - self::FULL_RECENT_SALE_SECONDS)]
+        ));
+
+        $changes = MercadoLivreFullStockRules::adjustments($erp, $ml, $recent);
+        $result = ['success' => true, 'dry_run' => $dryRun, 'read' => count($ml), 'skipped_recent_sale' => count(array_intersect(array_keys($ml), $recent)), 'changes' => $changes];
+        if ($dryRun || $changes === []) {
+            return $result;
+        }
+
+        $snapshot = $this->fileService->addFile(
+            $company,
+            (string) json_encode(['taken_at' => date('Y-m-d H:i:s'), 'inventory_id' => $fullInventoryId, 'changes' => $changes], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'import',
+            'ml-full-reconcile-' . date('YmdHis') . '.json',
+            'text',
+            'json'
+        );
+        $connection->beginTransaction();
+        try {
+            foreach ($changes as $change) {
+                $connection->executeStatement(
+                    'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
+                     VALUES (:inventory, :product, :quantity, 0, 0, 0, 0, 0)
+                     ON DUPLICATE KEY UPDATE available = VALUES(available)',
+                    ['inventory' => $fullInventoryId, 'product' => $change['product_id'], 'quantity' => $change['ml']]
+                );
+            }
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+
+        return $result + ['snapshot_file_id' => $snapshot->getId()];
     }
 
     /**
@@ -826,8 +973,17 @@ class MercadoLivreStockService
         return max(0, (int) $response['paging']['total'] - $linked);
     }
 
-    private function moveStock(int $inventoryId, int $productId, float $delta): void
+    private function moveStock(int $inventoryId, int $productId, float $delta, bool $floorZero = false): void
     {
+        if ($floorZero) {
+            $this->connection()->executeStatement(
+                'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
+                 VALUES (:inventory, :product, :initial, 0, 0, 0, 0, 0)
+                 ON DUPLICATE KEY UPDATE available = GREATEST(0, available + :delta)',
+                ['inventory' => $inventoryId, 'product' => $productId, 'initial' => max(0.0, $delta), 'delta' => $delta]
+            );
+            return;
+        }
         $this->connection()->executeStatement(
             'INSERT INTO product_inventory (inventory_id, product_id, available, sales, purchases, transit, minimum, maximum)
              VALUES (:inventory, :product, :delta, 0, 0, 0, 0, 0)
