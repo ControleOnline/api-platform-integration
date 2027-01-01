@@ -4,6 +4,7 @@ namespace ControleOnline\Controller\Webhook;
 
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\WebhookCaptureService;
+use ControleOnline\Service\WebhookWorker\WorkerEnv;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -40,6 +41,17 @@ class CaptureController extends AbstractController
     #[Route('/github/webhook', name: 'github_webhook_notifications_legacy', methods: ['POST'])]
     public function github(Request $request): Response
     {
+        // Same env as the receiver (webhook-receiver). Without it nothing is accepted.
+        $secret = WorkerEnv::get('WEBHOOK_SECRET_GITHUB');
+        if ($secret === '') {
+            return new JsonResponse(['error' => 'github secret not configured'], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
+        $expected = 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret);
+        if (!hash_equals($expected, (string) $request->headers->get('X-Hub-Signature-256', ''))) {
+            return new JsonResponse(['error' => 'invalid signature'], Response::HTTP_UNAUTHORIZED);
+        }
+
         $capture = $this->webhookCaptureService->capture($request, 'GitHub');
 
         return new JsonResponse([

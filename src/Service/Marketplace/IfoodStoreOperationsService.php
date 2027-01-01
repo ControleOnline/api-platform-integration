@@ -2021,24 +2021,23 @@ class IfoodStoreOperationsService extends AbstractMarketplaceService
     private function autoConfirmOrder(Order $order, string $orderId): bool
     {
         try {
-            $raw = $this->confirmOrder($orderId);
-            if ($raw) {
-                $result = $this->persistOrderActionResult(
-                    $order,
-                    'confirm',
-                    $raw,
-                    'confirmed',
-                    ['realStatus' => 'open', 'status' => 'preparing']
-                );
-                $this->entityManager->flush();
-                if ((string) ($result['errno'] ?? '') === '0') {
-                    self::$logger->info('iFood order auto-confirmed on entry', [
-                        'order_id' => $orderId,
-                        'local_order_id' => $order->getId(),
-                    ]);
-                    return true;
-                }
+            // The confirmation belongs to the order service (this class has no confirmOrder).
+            $result = $this->resolveIfoodOrderOperationsService()?->performConfirmAction($order);
+            if (is_array($result) && (string) ($result['errno'] ?? '') === '0') {
+                self::$logger->info('iFood order auto-confirmed on entry', [
+                    'order_id' => $orderId,
+                    'local_order_id' => $order->getId(),
+                ]);
+
+                return true;
             }
+
+            self::$logger->warning('iFood order auto-confirm refused', [
+                'order_id' => $orderId,
+                'local_order_id' => $order->getId(),
+                'errno' => $result['errno'] ?? null,
+                'error' => $result['errmsg'] ?? 'confirmation service unavailable',
+            ]);
         } catch (\Throwable $e) {
             self::$logger->warning('iFood order auto-confirm failed', [
                 'order_id' => $orderId,

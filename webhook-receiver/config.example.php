@@ -11,7 +11,7 @@ return [
     'WEBHOOK_SPOOL_DIR' => __DIR__ . '/spool',
     'WHATSAPP_CLOUD_VERIFY_TOKEN' => '', // same value as the API
     // Global HMAC secrets (optional; empty = the API handler validates).
-    'WEBHOOK_SECRET_GITHUB' => '',
+    'WEBHOOK_SECRET_GITHUB' => '', // REQUIRED: without it GitHub deliveries answer 503 (same value as the API)
     'WEBHOOK_SECRET_WHATSAPP' => '', // Meta app secret, /webhook/whatsapp-cloud only
     'WEBHOOK_SECRET_IFOOD' => '', // REQUIRED: KEEPALIVE is answered here (comma separated for more than one app)
     'WEBHOOK_SECRET_UBER' => '',

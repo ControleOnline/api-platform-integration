@@ -8,6 +8,7 @@ use ControleOnline\Entity\Category;
 use ControleOnline\Entity\Integration;
 use ControleOnline\Entity\Invoice;
 use ControleOnline\Entity\Order;
+use ControleOnline\Entity\OrderInvoice;
 use ControleOnline\Entity\OrderProduct;
 use ControleOnline\Entity\OrderProductQueue;
 use ControleOnline\Entity\PaymentType;
@@ -241,6 +242,34 @@ class IfoodFinancialOperationsService extends AbstractMarketplaceService
         $this->entityManager->flush();
     }
 
+    private function findActiveOrderInvoiceByPurpose(Order $order, string $purpose): ?Invoice
+    {
+        if ((int) $order->getId() <= 0) {
+            return null;
+        }
+
+        // From the database: the collection of the order may not have what this process just created.
+        foreach ($this->entityManager->getRepository(OrderInvoice::class)->findBy(['order' => $order]) as $link) {
+            $invoice = $link->getInvoice();
+            if (!$invoice instanceof Invoice || $this->invoiceService->isCanceledStatus($invoice->getStatus())) {
+                continue;
+            }
+
+            // Saved rows may be encoded more than once.
+            $raw = $invoice->getOtherInformations(false);
+            for ($depth = 0; is_string($raw) && $depth < 3; $depth++) {
+                $raw = json_decode($raw, true);
+            }
+            $informations = $this->decodeEntityOtherInformationsValue($raw);
+            $metadata = $this->decodeEntityOtherInformationsValue($informations[self::APP_CONTEXT] ?? null);
+            if (($metadata['invoice_purpose'] ?? null) === $purpose) {
+                return $invoice;
+            }
+        }
+
+        return null;
+    }
+
     public function createIfoodPayableInvoice(
         Order $order,
         PaymentType $paymentType,
@@ -254,6 +283,17 @@ class IfoodFinancialOperationsService extends AbstractMarketplaceService
         $normalizedAmount = round($amount, 2);
         if ($normalizedAmount <= 0) {
             return null;
+        }
+
+        // The fees of a canceled order were canceled with it.
+        if ($this->invoiceService->isCanceledStatus($order->getStatus())) {
+            return null;
+        }
+
+        // Every event of an order may come back here until its address is saved: one fee per purpose is enough.
+        $existing = $this->findActiveOrderInvoiceByPurpose($order, $purpose);
+        if ($existing instanceof Invoice) {
+            return $existing;
         }
 
         $invoice = $this->invoiceService->createInvoice(

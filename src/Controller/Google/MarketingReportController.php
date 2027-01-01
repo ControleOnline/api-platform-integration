@@ -11,10 +11,10 @@ use ControleOnline\Service\Google\GoogleAdsReaderService;
 use ControleOnline\Service\Google\GoogleAdsRequestException;
 use ControleOnline\Service\Google\GoogleAnalyticsRequestException;
 use ControleOnline\Service\Google\GoogleAnalyticsService;
+use ControleOnline\Service\Google\GoogleMarketingCompanyService;
 use ControleOnline\Service\Google\GoogleMarketingNotConnectedException;
 use ControleOnline\Service\Google\GoogleSearchConsoleRequestException;
 use ControleOnline\Service\Google\GoogleSearchConsoleService;
-use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -29,7 +29,7 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
 class MarketingReportController extends AbstractController
 {
     public function __construct(
-        private readonly EntityManagerInterface $entityManager,
+        private readonly GoogleMarketingCompanyService $companies,
         private readonly GoogleAnalyticsService $analyticsService,
         private readonly GoogleAdsReaderService $adsReader,
         private readonly AdSenseService $adsenseService,
@@ -41,7 +41,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function ga4Report(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -59,7 +59,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function adsCampaigns(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -77,7 +77,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function adsReport(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -95,7 +95,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function adsenseReport(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -113,7 +113,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function adsenseAccounts(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -131,7 +131,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function searchConsoleSites(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -149,7 +149,7 @@ class MarketingReportController extends AbstractController
     #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
     public function searchConsoleReport(Request $request): JsonResponse
     {
-        $people = $this->resolvePeople($request);
+        $people = $this->companies->find($request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id'));
         if (!$people instanceof People) {
             return new JsonResponse(['error' => 'provider_not_found'], Response::HTTP_BAD_REQUEST);
         }
@@ -161,19 +161,6 @@ class MarketingReportController extends AbstractController
         } catch (GoogleSearchConsoleRequestException $e) {
             return new JsonResponse(['error' => 'search_console_failed', 'message' => $e->getMessage()], Response::HTTP_BAD_GATEWAY);
         }
-    }
-
-    private function resolvePeople(Request $request): ?People
-    {
-        $reference = $request->query->get('people') ?? $request->query->get('people_id') ?? $request->query->get('provider_id');
-        if (is_string($reference) && preg_match('#/people/(\d+)$#', $reference, $m)) {
-            $reference = (int) $m[1];
-        }
-        if (!is_numeric($reference)) {
-            return null;
-        }
-
-        return $this->entityManager->getRepository(People::class)->find((int) $reference);
     }
 
     /**

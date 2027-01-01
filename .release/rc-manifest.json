@@ -1,25 +1,24 @@
 {
-  "version": "1.0.123",
+  "version": "1.0.158",
   "rc": 1,
-  "branch": "rc/1.0.123-rc.1",
-  "baseMaster": "d1beee7914461bad8d4781db477d2799076e4f52",
+  "branch": "rc/1.0.158-rc.1",
+  "baseMaster": "b75efdff926be879dac755bde6fcea2fb40e57f0",
   "tasks": [
-    586
+    2343
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#586"
+    "ControleOnline/api-platform-integration#455"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "d1beee7914461bad8d4781db477d2799076e4f52"
+    "ControleOnline/api-platform-integration": "f1776ba75689ccb787bcbb76003f70b97e60d790"
   },
   "sources": {
-    "task-586": [
-      "839b5ab",
-      "0b635a6"
+    "task-455": [
+      "acc0ce5187c21c04c6f24238596f75e49d2922d3"
     ]
   },
-  "validation": "master + cherry-pick -x dos commits da task (Firebase acorda o serviço de impressão). QA e Security aceitos (CON-1681/1682, CON-1690). CI verde no PR da task.",
-  "force_deploy": true
+  "validation": "move-to-main --products (app-community#2343).",
+  "baseTag": "v1.0.157-rc.1"
 }
