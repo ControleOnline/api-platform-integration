@@ -1,30 +1,37 @@
 {
-  "version": "1.0.160",
+  "version": "1.0.163",
   "rc": 1,
-  "branch": "rc/1.0.160-rc.1",
-  "baseMaster": "ae508448304ede91d85806db2751fb6bf457964e",
+  "branch": "rc/1.0.163-rc.1",
+  "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
+  "baseStaging": "9eca53eb27ff098195a86de6233608e99488aa8a",
   "tasks": [
-    492,
-    494
+    664
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#492",
-    "ControleOnline/api-platform-integration#494"
+    "ControleOnline/api-platform-integration#664"
   ],
+  "preservedTasks": [
+    758
+  ],
+  "preservedRc": "rc/1.0.162-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "477ea28bb42c4e69a607a92d60b2d749f9257125"
+    "ControleOnline/api-platform-integration": "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
   },
   "sources": {
-    "task-492": [
-      "61060d0b9fab661acacfa731db30916cb1743a1d"
-    ],
-    "task-494": [
-      "477ea28bb42c4e69a607a92d60b2d749f9257125"
+    "task-664": [
+      "c06b7f499920024dcd96ccede55c85208b9cb50b",
+      "6746c629c3cec0009236068fb0527a4f4c30a1c7"
     ]
   },
-  "supersedes": "rc/1.0.159-rc.1",
-  "validation": "Webhooks fail-closed: GitHub (#492) and Clicksign (#494) — receiver 503 without WEBHOOK_SECRET_*, 401 forged/unsigned; ClickSignController public route verifies Content-Hmac (503/401/202).",
-  "baseTag": "v1.0.159-rc.1"
+  "picks": {
+    "task-664": [
+      "fb2d5f103a164fb96ff3072a6346cff902916738",
+      "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
+    ]
+  },
+  "validation": "origin/master 5ecc35e + cherry-pick -x of the two #664 commits (c06b7f4 single ML price routine/Firebase queue per stock, 6746c62 maintenance service split + ack in finally); the 11 touched files are blob-identical to task-664 5b4e6cc accepted by QA and Security. No migration/Doctrine mapping (DBA gate n/a). Snapshot-merged over staging preserving rc/1.0.162-rc.1 (#758 migrations). 1.0.161 reserved by PR #765/#766. Burn/promotion scope split to #767 (not in this RC).",
+  "baseTag": "v1.0.160-rc.1",
+  "force_deploy": true
 }
