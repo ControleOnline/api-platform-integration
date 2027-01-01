@@ -147,13 +147,14 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
         $result = $this->pricing->syncCompany($company, null, max(1, (int) $input->getOption('limit')), $dryRun, $snapshotPrices, $correctToFloor);
         $rows = $result['results'];
         $raises = array_values(array_filter($rows, static fn(array $r): bool => (bool) ($r['raises_price'] ?? false)));
-        // Floor violation: a minimum (or a corrected price) below the floor of the listing (snapshot price).
+        // Floor violation: a corrected price sent below the snapshot floor of the listing. Products with the floor
+        // (estimated cost) no longer get a minimum pushed (#664), so only an applied new price can violate it.
         $below = array_values(array_filter($rows, static function (array $r) use ($snapshotPrices): bool {
             $floor = $snapshotPrices[(string) ($r['item_id'] ?? '')] ?? ($r['floor_price'] ?? null);
             if (!($r['floor'] ?? false) || $floor === null) {
                 return false;
             }
-            return $r['min_price'] < $floor - 0.004 || (isset($r['new_price']) && $r['new_price'] < $floor - 0.004);
+            return isset($r['new_price']) && $r['new_price'] < $floor - 0.004;
         }));
         unset($result['results']);
         $result['listings'] = count($rows);
