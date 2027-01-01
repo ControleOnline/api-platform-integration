@@ -50,15 +50,20 @@ painel usa outro `config.php`, exportar `WEBHOOK_RECEIVER_CONFIG` no cron.
 1. `WEBHOOK_RECEIVER_ENABLED = '1'`.
 2. `GET /health` → 200 `{"ok":true}`.
 3. `GET /webhook/whatsapp-cloud?hub.mode=subscribe&hub.verify_token=<token>&hub.challenge=123` → 200 `123`.
-4. `POST /webhook/github` com corpo `{"zen":"teste"}` (sem `WEBHOOK_SECRET_GITHUB` definido) → 200 + `id`, **sem**
-   `"spooled": true`; o documento aparece em `webhooks/github/events`. `spooled` = o Firestore não aceitou.
-5. `ls spool/` vazio.
+4. `POST /webhook/github` com corpo `{"zen":"teste"}` **sem** `X-Hub-Signature-256` → 401 (com `WEBHOOK_SECRET_GITHUB`
+   definido) ou 503 (sem ele); nos dois casos nada aparece em `webhooks/github/events` (#492).
+5. `POST /webhook/github` com o mesmo corpo e `X-Hub-Signature-256: sha256=<HMAC-SHA256 do corpo com WEBHOOK_SECRET_GITHUB>`
+   → 200 + `id`, **sem** `"spooled": true`; o documento aparece em `webhooks/github/events`. `spooled` = o Firestore
+   não aceitou. O mesmo valor de `WEBHOOK_SECRET_GITHUB` tem de estar na API (o handler confere de novo).
+6. `ls spool/` vazio.
 
 ## 6. Ordem da virada
 
-1. API publicada com o endpoint interno e as variáveis (`docs/technical/webhook-worker.md`).
-2. Firestore, contas de serviço, worker e listener de cada integração no ar; testar com o documento do passo 5
-   (o GitHub sem assinatura será recusado pelo handler: vira `retry`, o que já prova o caminho).
+1. API publicada com o endpoint interno e as variáveis (`docs/technical/webhook-worker.md`), incluindo
+   `WEBHOOK_SECRET_GITHUB` (sem ele a API responde 503 ao GitHub; assinatura errada, 401).
+2. Firestore, contas de serviço, worker e listener de cada integração no ar; testar com o documento assinado do
+   passo 5 da seção anterior: o handler confere o HMAC de novo, aceita, e o evento é apagado do Firebase e consolidado.
+   Se o segredo da API for diferente do receptor, o handler responde 401: vira `retry` e depois `dead`.
 3. Só então o DNS de `webhook.` passa para a Locaweb (hoje é proxy da API no VPS; TTL baixo antes).
 4. Acompanhar `webhooks/*/events` (tem de ficar perto de zero) e a tabela `webhook_consolidation`.
 
