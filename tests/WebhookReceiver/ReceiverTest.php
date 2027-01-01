@@ -63,10 +63,12 @@ final class ReceiverTest extends TestCase
     public function testRoutesOfTheConsoleSwitch(string $path, string $provider, int $status): void
     {
         self::assertSame($provider, Receiver::provider('POST', $path));
-        // GitHub is only accepted signed with its global secret (#492).
-        [$env, $headers] = $provider === 'github'
-            ? [['WEBHOOK_SECRET_GITHUB' => 'gh'], ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', '{}', 'gh')]]
-            : [[], []];
+        // GitHub and Clicksign are only accepted signed with their global secret (#492, #494).
+        [$env, $headers] = match ($provider) {
+            'github' => [['WEBHOOK_SECRET_GITHUB' => 'gh'], ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', '{}', 'gh')]],
+            'clicksign' => [['WEBHOOK_SECRET_CLICKSIGN' => 'cs'], ['content-hmac' => 'sha256=' . hash_hmac('sha256', '{}', 'cs')]],
+            default => [[], []],
+        };
         self::assertSame($status, $this->receiver($env)->handle('POST', $path, '', $headers, '{}')[0]);
         self::assertSame($provider, $this->stored[0][0]);
     }
@@ -144,8 +146,8 @@ final class ReceiverTest extends TestCase
         self::assertSame([$provider, 'ok'], [$this->stored[0][0], $this->stored[0][2]['signature']]);
         self::assertSame($good, $this->stored[0][2]['headers'][$header], 'signature header kept for the handler');
 
-        if ($provider === 'github') {
-            self::assertSame(503, $this->receiver()->handle('POST', $path, '', [$header => $good], $body)[0], 'no GitHub secret: refused');
+        if ($provider === 'github' || $provider === 'clicksign') {
+            self::assertSame(503, $this->receiver()->handle('POST', $path, '', [$header => $good], $body)[0], 'no global secret: refused');
             self::assertCount(1, $this->stored, 'nothing stored without proof of origin');
 
             return;
@@ -173,6 +175,21 @@ final class ReceiverTest extends TestCase
     public static function githubPaths(): array
     {
         return [['/webhook/github'], ['/github/webhook'], ['/oauth/github/notifications']];
+    }
+
+    /** Clicksign has no per-tenant secret either: without WEBHOOK_SECRET_CLICKSIGN nothing reaches Firestore (#494). */
+    public function testClicksignWithoutSecretIsRefusedAndNeverStored(): void
+    {
+        $body = '{"event":{"name":"sign"}}';
+        $signed = ['content-hmac' => 'sha256=' . hash_hmac('sha256', $body, '')];
+
+        foreach ([[], $signed] as $headers) {
+            [$status, $answer, $extra] = $this->receiver()->handle('POST', '/webhook/clicksign', 'company=7', $headers, $body);
+            self::assertSame(503, $status);
+            self::assertFalse($answer['accepted']);
+            self::assertArrayHasKey('Retry-After', $extra);
+        }
+        self::assertSame([], $this->stored);
     }
 
     /** The API answers a KEEPALIVE with the stores that stay online (iFoodController): same answer here. */
