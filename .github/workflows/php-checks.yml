@@ -91,6 +91,7 @@ jobs:
           composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpListingBuilderTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpAttributeResolverTest.php
       - name: Webhook receiver, worker without database, API batch endpoint (api-platform-integration#455)
         run: |
           set -e
