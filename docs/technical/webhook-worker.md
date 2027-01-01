@@ -38,6 +38,10 @@ worker (webhook-worker/, sem credencial de banco)
   vírgula). Sem o segredo responde 503. Só uma amostra a cada 5 min vai ao Firebase, para o monitor da API
   (`/webhook/health/ifood`).
 - **iFood, pedido com assinatura que o receptor não reconhece**: é guardado e a API decide; nunca é perdido.
+- **GitHub** (`/webhook/github`, `/github/webhook`, `/oauth/github/notifications`): `WEBHOOK_SECRET_GITHUB` é
+  obrigatório no receptor e na API, com o mesmo valor. Sem o segredo o receptor responde 503 e não grava nada;
+  assinatura `X-Hub-Signature-256` ausente ou errada, 401. O handler da API (`CaptureController::github`) confere o
+  HMAC de novo antes de gravar a `integration` (#492).
 - **99Food**: `{"errno": 0, "errmsg": "ok"}`. **Meta**: `hub.challenge` respondido pelo próprio receptor.
 
 ## Regras de processamento (na API)
