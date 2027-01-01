@@ -1,8 +1,8 @@
 {
-  "version": "1.0.157",
+  "version": "1.0.158",
   "rc": 1,
-  "branch": "rc/1.0.157-rc.1",
-  "baseMaster": "7495c5f47ff5312d438e570de5eb13ca40cd1e5d",
+  "branch": "rc/1.0.158-rc.1",
+  "baseMaster": "b75efdff926be879dac755bde6fcea2fb40e57f0",
   "tasks": [
     2343
   ],
@@ -12,13 +12,13 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "4c07a93cd2436ea2aa4e353f34bc7e5a44c0eed0"
+    "ControleOnline/api-platform-integration": "f1776ba75689ccb787bcbb76003f70b97e60d790"
   },
   "sources": {
     "task-455": [
       "acc0ce5187c21c04c6f24238596f75e49d2922d3"
     ]
   },
-  "validation": "Anúncios do Mercado Livre separados do produto: vários anúncios por produto (tabela mercadolivre_listing) e comando mercadolivre:listings:move-to-main (app-community#2343).",
-  "baseTag": "v1.0.156-rc.1"
+  "validation": "move-to-main --products (app-community#2343).",
+  "baseTag": "v1.0.157-rc.1"
 }

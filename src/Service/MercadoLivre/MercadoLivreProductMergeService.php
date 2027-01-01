@@ -419,12 +419,18 @@ class MercadoLivreProductMergeService
      * Moves the listing link of every inactive duplicate merged before (extra_data "merged_into") to its main
      * product, keeping a backup file of the company (app-community#2343). Dry run writes nothing.
      *
+     * $only limits the move to these duplicate product ids (empty = all).
+     *
+     * @param list<int> $only
      * @return array{success:bool,dry_run:bool,moved:list<array>,skipped:list<array>,backup_file_id?:int}
      */
-    public function moveListings(People $company, bool $dryRun = false): array
+    public function moveListings(People $company, bool $dryRun = false, array $only = []): array
     {
         $companyId = (int) $company->getId();
         $holders = $this->listings()->holders($companyId);
+        if ($only !== []) {
+            $holders = array_values(array_filter($holders, static fn (array $h): bool => in_array((int) $h['product_id'], $only, true)));
+        }
         $move = array_values(array_filter($holders, static fn (array $h): bool => $h['skip'] === null));
         $result = [
             'success' => true,
