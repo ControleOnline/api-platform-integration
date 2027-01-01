@@ -143,6 +143,19 @@ final class MercadoLivrePricingAutomation
         return $hours > 0 && ($now - $since) >= $hours * 3600;
     }
 
+    /**
+     * True when the ERP range of a stock comes from a real cost (purchase invoice/order, supplier, real CSV). An
+     * estimated or unknown cost (cost_source empty or "estimated…", or the snapshot floor of api-platform-products#48
+     * still active) never sets a price on Mercado Livre anymore (api-platform-integration#664): the listing keeps
+     * its price and is flagged to reconcile the real cost.
+     */
+    public static function hasRealCost(?string $costSource, bool $floorActive): bool
+    {
+        $costSource = strtolower(trim((string) $costSource));
+
+        return !$floorActive && $costSource !== '' && $costSource !== 'null' && !str_starts_with($costSource, 'estimated');
+    }
+
     /** Raise-only rule for listings without automation: true only when the minimum is above the current price. */
     public static function shouldRaise(float $currentPrice, float $minimum): bool
     {
