@@ -11,7 +11,8 @@ namespace WebhookReceiver;
  * (webhooks/{provider}/events/{id}) and answers 2xx at once. All business logic runs in the API,
  * fed by the worker (webhook-worker/). Signature is checked here only for providers whose secret is global
  * (env WEBHOOK_SECRET_*, see SIGNATURES); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
- * database) are checked by the real handler when the worker processes the event.
+ * database) are checked by the real handler when the worker processes the event. GitHub has no per-tenant secret,
+ * so without WEBHOOK_SECRET_GITHUB its deliveries are refused here (SECRET_REQUIRED).
  *
  * iFood KEEPALIVE is the only delivery answered with content: iFood keeps online the stores listed in the
  * answer (see ifoodKeepalive).
@@ -53,6 +54,12 @@ final class Receiver
         'uber' => ['x-uber-signature', 'hex', 'WEBHOOK_SECRET_UBER'],
         'clicksign' => ['content-hmac', 'sha256=', 'WEBHOOK_SECRET_CLICKSIGN'],
     ];
+
+    /**
+     * Providers refused with 503 when their global secret is missing (api-platform-integration#492): that secret is
+     * their only proof of origin, so an unchecked delivery would be a forged event stored as a real one.
+     */
+    private const SECRET_REQUIRED = ['github'];
 
     /** One KEEPALIVE per interval still goes to the API: its monitor alerts after 15 minutes without iFood (#390). */
     private const KEEPALIVE_SAMPLE_SECONDS = 300;
@@ -112,6 +119,10 @@ final class Receiver
         }
 
         $signature = $this->checkSignature($provider, $headers, $body);
+        if ($signature === 'unchecked' && in_array($provider, self::SECRET_REQUIRED, true)) {
+            // Never a 2xx without proof of origin: the provider redelivers once the secret is configured.
+            return [503, ['accepted' => false, 'error' => $provider . ' secret not configured'], ['Retry-After' => '300']];
+        }
         $keepalive = $provider === 'ifood' ? $this->ifoodKeepalive($signature, $body) : null;
         if ($keepalive !== null && $keepalive['only'] && $keepalive['status'] === 202) {
             $bucket = 'keepalive-' . intdiv($now, self::KEEPALIVE_SAMPLE_SECONDS);

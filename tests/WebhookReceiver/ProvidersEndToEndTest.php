@@ -23,7 +23,8 @@ require_once __DIR__ . '/../Service/WebhookWorker/WebhookConsumerTest.php';
  *
  * The fake kernel stands in for the API handler of each route and checks what the real one checks
  * (HMAC of the raw body, Asaas token, Mercado Livre appDomain): it proves the stored delivery reaches
- * the handler byte for byte, with the signature headers intact, on the API host.
+ * the handler byte for byte, with the signature headers intact, on the API host. The real GitHub handler
+ * (CaptureController::github) is covered by tests/Controller/Webhook/GithubWebhookSignatureTest.php.
  */
 final class ProvidersEndToEndTest extends TestCase
 {
@@ -57,6 +58,8 @@ final class ProvidersEndToEndTest extends TestCase
             'WhatsApp' => ['/webhook/whatsapp', '', 'whatsapp', ['authorization' => 'Bearer gateway', 'content-type' => 'application/json'], $whats, 202],
             'WhatsApp Cloud' => ['/webhook/whatsapp-cloud', '', 'whatsapp_cloud', ['x-hub-signature-256' => 'sha256=' . $hmac($cloud), 'content-type' => 'application/json'], $cloud, 200],
             'GitHub' => ['/webhook/github', '', 'github', ['x-hub-signature-256' => 'sha256=' . $hmac($github), 'x-github-event' => 'issues', 'x-github-delivery' => 'd-1'], $github, 200],
+            'GitHub legacy' => ['/github/webhook', '', 'github', ['x-hub-signature-256' => 'sha256=' . $hmac($github), 'x-github-event' => 'issues', 'x-github-delivery' => 'd-2'], $github, 200],
+            'GitHub OAuth app' => ['/oauth/github/notifications', '', 'github', ['x-hub-signature-256' => 'sha256=' . $hmac($github), 'x-github-event' => 'issues', 'x-github-delivery' => 'd-3'], $github, 200],
             'Asaas' => ['/webhook/asaas/return/42', '', 'asaas', ['asaas-access-token' => self::SECRET, 'content-type' => 'application/json'], $asaas, 202],
             'Clicksign' => ['/webhook/clicksign', 'company=7', 'clicksign', ['content-hmac' => 'sha256=' . $hmac($clicksign), 'content-type' => 'application/json'], $clicksign, 202],
         ];
@@ -101,6 +104,14 @@ final class ProvidersEndToEndTest extends TestCase
 
             return;
         }
+        if ($provider === 'github') {
+            // Global secret known by the receiver (#492): the forged delivery never reaches Firestore.
+            $cloud = new FakeCloud(new ProviderHandlers($handlerStatus), new MemConsolidation());
+            self::assertSame(401, $this->receiver($cloud)->handle('POST', $path, $query, $headers, $body . ' ')[0]);
+            self::assertSame([], $cloud->documents);
+
+            return;
+        }
         // Per-tenant secrets are not known by the receiver: it stores, the handler refuses.
         // Asaas authenticates with a token header instead of a body signature.
         $kernel = new ProviderHandlers($handlerStatus);
@@ -124,11 +135,15 @@ final class ProvidersEndToEndTest extends TestCase
 
     private function receiver(FakeCloud $cloud): Receiver
     {
-        return new Receiver($cloud->write(...), static fn (string $name): string => '');
+        // Only GitHub has a global secret here: without it the receiver refuses GitHub (#492).
+        return new Receiver($cloud->write(...), static fn (string $name): string => $name === 'WEBHOOK_SECRET_GITHUB' ? self::SECRET : '');
     }
 }
 
-/** Contract of each API handler route, as far as the delivery is concerned (signature, token, path). */
+/**
+ * Contract of each API handler route, as far as the delivery is concerned (signature, token, path).
+ * GitHub mirrors CaptureController::github: HMAC of X-Hub-Signature-256 with WEBHOOK_SECRET_GITHUB, 401 otherwise.
+ */
 final class ProviderHandlers implements HttpKernelInterface
 {
     /** @var list<Request> */
@@ -149,7 +164,7 @@ final class ProviderHandlers implements HttpKernelInterface
             $path === '/webhook/ifood' => hash_equals($hmac, (string) $request->headers->get('x-ifood-signature')),
             $path === '/webhook/99food' => hash_equals($hmac, (string) $request->headers->get('didi-header-sign')),
             $path === '/webhook/uber' => hash_equals($hmac, (string) $request->headers->get('x-uber-signature')),
-            $path === '/webhook/whatsapp-cloud', $path === '/webhook/github' => hash_equals('sha256=' . $hmac, (string) $request->headers->get('x-hub-signature-256')),
+            $path === '/webhook/whatsapp-cloud', (bool) preg_match('#^/(webhook/github|github/webhook|oauth/github/notifications)$#', $path) => hash_equals('sha256=' . $hmac, (string) $request->headers->get('x-hub-signature-256')),
             $path === '/webhook/clicksign' => hash_equals('sha256=' . $hmac, (string) $request->headers->get('content-hmac')),
             $path === '/webhook/whatsapp' => $request->headers->get('authorization') === 'Bearer gateway',
             (bool) preg_match('#^/webhook/asaas/return/\d+$#', $path) => $request->headers->get('asaas-access-token') === 'tenant-or-app-secret' && json_decode($body, true) !== null,

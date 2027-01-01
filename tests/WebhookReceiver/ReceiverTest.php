@@ -63,7 +63,11 @@ final class ReceiverTest extends TestCase
     public function testRoutesOfTheConsoleSwitch(string $path, string $provider, int $status): void
     {
         self::assertSame($provider, Receiver::provider('POST', $path));
-        self::assertSame($status, $this->receiver()->handle('POST', $path, '', [], '{}')[0]);
+        // GitHub is only accepted signed with its global secret (#492).
+        [$env, $headers] = $provider === 'github'
+            ? [['WEBHOOK_SECRET_GITHUB' => 'gh'], ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', '{}', 'gh')]]
+            : [[], []];
+        self::assertSame($status, $this->receiver($env)->handle('POST', $path, '', $headers, '{}')[0]);
         self::assertSame($provider, $this->stored[0][0]);
     }
 
@@ -140,8 +144,35 @@ final class ReceiverTest extends TestCase
         self::assertSame([$provider, 'ok'], [$this->stored[0][0], $this->stored[0][2]['signature']]);
         self::assertSame($good, $this->stored[0][2]['headers'][$header], 'signature header kept for the handler');
 
+        if ($provider === 'github') {
+            self::assertSame(503, $this->receiver()->handle('POST', $path, '', [$header => $good], $body)[0], 'no GitHub secret: refused');
+            self::assertCount(1, $this->stored, 'nothing stored without proof of origin');
+
+            return;
+        }
         self::assertSame($ok, $this->receiver()->handle('POST', $path, '', [], $body)[0], 'no global secret: stored unchecked, the handler validates');
         self::assertSame('unchecked', $this->stored[1][2]['signature']);
+    }
+
+    /** GitHub has no per-tenant secret: without WEBHOOK_SECRET_GITHUB nothing reaches Firestore (#492). */
+    #[DataProvider('githubPaths')]
+    public function testGithubWithoutSecretIsRefusedAndNeverStored(string $path): void
+    {
+        $body = '{"zen":"teste"}';
+        $signed = ['x-hub-signature-256' => 'sha256=' . hash_hmac('sha256', $body, '')];
+
+        foreach ([[], $signed] as $headers) {
+            [$status, $answer, $extra] = $this->receiver()->handle('POST', $path, '', $headers, $body);
+            self::assertSame(503, $status);
+            self::assertFalse($answer['accepted']);
+            self::assertArrayHasKey('Retry-After', $extra);
+        }
+        self::assertSame([], $this->stored);
+    }
+
+    public static function githubPaths(): array
+    {
+        return [['/webhook/github'], ['/github/webhook'], ['/oauth/github/notifications']];
     }
 
     /** The API answers a KEEPALIVE with the stores that stay online (iFoodController): same answer here. */
