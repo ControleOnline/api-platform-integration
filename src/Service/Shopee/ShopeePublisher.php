@@ -21,6 +21,7 @@ class ShopeePublisher
 {
     public const LINK_FIELD = 'item_id';
     private const ML_CONTEXT = 'MercadoLivre';
+    private const MAX_SHOP_ITEMS = 5000;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -29,6 +30,7 @@ class ShopeePublisher
         private readonly ShopeeStockPolicy $stockPolicy,
         private readonly ShopeeConnectionStore $store,
         private readonly ExtraDataService $extraData,
+        private readonly ShopeeProductOperations $products,
     ) {
     }
 
@@ -52,12 +54,27 @@ class ShopeePublisher
         $cache = ['attributes' => [], 'brands' => []];
         $channels = null;
         $done = 0;
+        // Items already in the shop (including unpublished ones) must never be created twice: index them by SKU first.
+        $shopIndex = null;
+        if ($connected && $candidates !== []) {
+            $scan = $this->products->skuIndex($company, self::MAX_SHOP_ITEMS);
+            if (empty($scan['success'])) {
+                return ['success' => false, 'dry_run' => $dryRun, 'error' => 'shop_index_failed:' . ($scan['error'] ?? 'unknown'), 'connected' => true, 'source_inventory' => $inventory, 'candidates' => count($candidates), 'rows' => []];
+            }
+            $shopIndex = $scan['index'] ?? [];
+        }
         foreach ($candidates as $candidate) {
+            $row = ['product_id' => (int) $candidate['id'], 'sku' => $candidate['sku'], 'ml_item' => $candidate['ml_id'], 'stock' => (int) $candidate['available']];
+            $existing = $shopIndex[trim((string) $candidate['sku'])][0]['item_id'] ?? null;
+            if ($existing !== null) {
+                // Linking creates nothing on Shopee, so it does not consume the publish limit.
+                $rows[] = $this->linkExisting($candidate, $row, (int) $existing, $dryRun);
+                continue;
+            }
             if ($done >= $limit) {
-                break;
+                continue;
             }
             $done++;
-            $row = ['product_id' => (int) $candidate['id'], 'sku' => $candidate['sku'], 'ml_item' => $candidate['ml_id'], 'stock' => (int) $candidate['available']];
             try {
                 if ($connected && $channels === null) {
                     $channels = $this->catalog->logisticsChannels($company);
@@ -69,6 +86,15 @@ class ShopeePublisher
         }
 
         return ['success' => true, 'dry_run' => $dryRun, 'connected' => $connected, 'source_inventory' => $inventory, 'candidates' => count($candidates), 'rows' => $rows];
+    }
+
+    private function linkExisting(array $candidate, array $row, int $itemId, bool $dryRun): array
+    {
+        if (!$dryRun) {
+            $this->extraData->upsertExtraDataValue(ShopeeConnectionStore::APP_CONTEXT, 'Product', (int) $candidate['id'], self::LINK_FIELD, (string) $itemId, 'text', 'shopee');
+        }
+
+        return $row + ['status' => $dryRun ? 'would_link_existing' : 'linked_existing', 'blocked' => [], 'item_id' => $itemId];
     }
 
     private function one(People $company, array $candidate, array $row, bool $dryRun, bool $connected, array $options, array &$cache, array $channels, ?string $channelError): array
