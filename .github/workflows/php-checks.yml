@@ -167,6 +167,10 @@ jobs:
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Catalog/MercadoLivreCatalogTest.php
           # Real IntegrationService over rows in memory: needs the services of common (api-platform-integration#455).
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/WebhookWorker/StoredThenExecutedTest.php
+          # Real GitHub handler: HMAC of X-Hub-Signature-256, 401 forged, 503 without secret (api-platform-integration#492).
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/Webhook/GithubWebhookSignatureTest.php
+          # Real Clicksign handler: public route, Content-Hmac checked, 401 forged, 503 without secret (api-platform-integration#494).
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Controller/ClickSign/ClickSignWebhookSignatureTest.php
       - name: Mercado Livre client merge (MySQL)
         env:
           CLIENT_MERGE_TEST_HOST: 127.0.0.1
