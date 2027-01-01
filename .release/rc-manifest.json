@@ -1,7 +1,7 @@
 {
   "version": "1.0.161",
-  "rc": 1,
-  "branch": "rc/1.0.161-rc.1",
+  "rc": 2,
+  "branch": "rc/1.0.161-rc.2",
   "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
   "tasks": [
     352
@@ -12,14 +12,15 @@
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "966deff39eb4a3f40ee8b697081945e213e89c16"
+    "ControleOnline/api-platform-integration": "5a87b109eb8f1e82941fc2306c028072c429557a"
   },
   "sources": {
     "task-352": [
       "2061832439604c2afc27e6a212729f559c810fa4",
-      "e51121237032e884e82b2f227f5ad72ccf70a8d1"
+      "e51121237032e884e82b2f227f5ad72ccf70a8d1",
+      "e5115bb6ffdc84d6e44152f71e535655bdd3746f"
     ]
   },
-  "validation": "shopee:publish links items already in the shop by SKU instead of creating duplicates (PR #762, tests/Service/Shopee/ShopeePublisherTest.php).",
+  "validation": "shopee:publish links items already in the shop by SKU instead of creating duplicates (PR #762, tests/Service/Shopee/ShopeePublisherTest.php). OAUTH_SHOPEE_REDIRECT_BASE moves only the Shopee OAuth return to auth.controleonline.com so the Connect Shopee button works (PR #773, tests/Service/OAuthRedirectBaseTest.php).",
   "baseTag": "v1.0.160-rc.1"
 }
