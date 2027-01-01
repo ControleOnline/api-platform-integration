@@ -24,7 +24,8 @@ require_once __DIR__ . '/../Service/WebhookWorker/WebhookConsumerTest.php';
  * The fake kernel stands in for the API handler of each route and checks what the real one checks
  * (HMAC of the raw body, Asaas token, Mercado Livre appDomain): it proves the stored delivery reaches
  * the handler byte for byte, with the signature headers intact, on the API host. The real GitHub handler
- * (CaptureController::github) is covered by tests/Controller/Webhook/GithubWebhookSignatureTest.php.
+ * (CaptureController::github) is covered by tests/Controller/Webhook/GithubWebhookSignatureTest.php and the real
+ * Clicksign handler (ClickSignController) by tests/Controller/ClickSign/ClickSignWebhookSignatureTest.php.
  */
 final class ProvidersEndToEndTest extends TestCase
 {
@@ -104,8 +105,8 @@ final class ProvidersEndToEndTest extends TestCase
 
             return;
         }
-        if ($provider === 'github') {
-            // Global secret known by the receiver (#492): the forged delivery never reaches Firestore.
+        if ($provider === 'github' || $provider === 'clicksign') {
+            // Global secret known by the receiver (#492, #494): the forged delivery never reaches Firestore.
             $cloud = new FakeCloud(new ProviderHandlers($handlerStatus), new MemConsolidation());
             self::assertSame(401, $this->receiver($cloud)->handle('POST', $path, $query, $headers, $body . ' ')[0]);
             self::assertSame([], $cloud->documents);
@@ -135,14 +136,16 @@ final class ProvidersEndToEndTest extends TestCase
 
     private function receiver(FakeCloud $cloud): Receiver
     {
-        // Only GitHub has a global secret here: without it the receiver refuses GitHub (#492).
-        return new Receiver($cloud->write(...), static fn (string $name): string => $name === 'WEBHOOK_SECRET_GITHUB' ? self::SECRET : '');
+        // Only GitHub and Clicksign have a global secret here: without it the receiver refuses them (#492, #494).
+        return new Receiver($cloud->write(...), static fn (string $name): string => in_array($name, ['WEBHOOK_SECRET_GITHUB', 'WEBHOOK_SECRET_CLICKSIGN'], true) ? self::SECRET : '');
     }
 }
 
 /**
  * Contract of each API handler route, as far as the delivery is concerned (signature, token, path).
  * GitHub mirrors CaptureController::github: HMAC of X-Hub-Signature-256 with WEBHOOK_SECRET_GITHUB, 401 otherwise.
+ * Clicksign mirrors ClickSignController: no user token, "sha256=" HMAC of Content-Hmac with WEBHOOK_SECRET_CLICKSIGN
+ * (same value as the receiver), 401 otherwise, 202 when queued.
  */
 final class ProviderHandlers implements HttpKernelInterface
 {

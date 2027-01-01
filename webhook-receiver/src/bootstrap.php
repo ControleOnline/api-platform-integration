@@ -15,7 +15,7 @@ require_once __DIR__ . '/Spool.php';
  *   FIRESTORE_CREDENTIALS_<PROVIDER>  service account of the provider's own project (path outside docroot or JSON)
  *   FIRESTORE_CREDENTIALS             the same, for the providers without a project of their own
  *   FIRESTORE_DATABASE       optional, "(default)"
- *   WEBHOOK_SECRET_<SLUG>    global HMAC secret, comma separated when there is more than one (IFOOD is required: KEEPALIVE is answered here): GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
+ *   WEBHOOK_SECRET_<SLUG>    global HMAC secret, comma separated when there is more than one (IFOOD is required: KEEPALIVE is answered here; GITHUB and CLICKSIGN are required: without them the delivery answers 503): GITHUB, WHATSAPP (Meta app secret, /webhook/whatsapp-cloud only), IFOOD, UBER, CLICKSIGN
  *   WHATSAPP_CLOUD_VERIFY_TOKEN  Meta handshake token, same value as the API (WHATSAPP_VERIFY_TOKEN also accepted)
  *   WEBHOOK_SPOOL_DIR        optional, local fallback directory outside the docroot
  *   WEBHOOK_RECEIVER_ENABLED 1 to receive (flag; anything else answers 503 and nothing is stored)

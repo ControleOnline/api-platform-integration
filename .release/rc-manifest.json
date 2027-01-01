@@ -1,24 +1,30 @@
 {
-  "version": "1.0.159",
+  "version": "1.0.160",
   "rc": 1,
-  "branch": "rc/1.0.159-rc.1",
+  "branch": "rc/1.0.160-rc.1",
   "baseMaster": "ae508448304ede91d85806db2751fb6bf457964e",
   "tasks": [
-    492
+    492,
+    494
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#492"
+    "ControleOnline/api-platform-integration#492",
+    "ControleOnline/api-platform-integration#494"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "c3a6ed256ef5c0fb7f684b68db2563cc4d0a13c4"
+    "ControleOnline/api-platform-integration": "477ea28bb42c4e69a607a92d60b2d749f9257125"
   },
   "sources": {
     "task-492": [
       "61060d0b9fab661acacfa731db30916cb1743a1d"
+    ],
+    "task-494": [
+      "477ea28bb42c4e69a607a92d60b2d749f9257125"
     ]
   },
-  "validation": "GitHub webhook fail-closed: receiver 503 without WEBHOOK_SECRET_GITHUB, 401 forged/unsigned on /webhook/github, /github/webhook, /oauth/github/notifications (api-platform-integration#492).",
-  "baseTag": "v1.0.158-rc.1"
+  "supersedes": "rc/1.0.159-rc.1",
+  "validation": "Webhooks fail-closed: GitHub (#492) and Clicksign (#494) — receiver 503 without WEBHOOK_SECRET_*, 401 forged/unsigned; ClickSignController public route verifies Content-Hmac (503/401/202).",
+  "baseTag": "v1.0.159-rc.1"
 }
