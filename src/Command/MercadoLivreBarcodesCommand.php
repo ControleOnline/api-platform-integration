@@ -6,6 +6,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Service\Client\MercadoLivreClient;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\LoggerService;
+use ControleOnline\Service\MercadoLivre\MercadoLivreListingStore;
 use ControleOnline\Service\MercadoLivre\MercadoLivreProductMergeService;
 use ControleOnline\Service\Picking\PickingRules;
 use ControleOnline\Service\Picking\ProductBarcodeService;
@@ -86,6 +87,8 @@ class MercadoLivreBarcodesCommand extends DefaultCommand
               ORDER BY de.entity_id",
             ['context' => self::CONTEXT, 'company' => (int) $company->getId()]
         );
+
+        $links = (new MercadoLivreListingStore($this->entityManager))->withAdditional($links, (int) $company->getId());
 
         $before = $this->barcodes->coverage($company);
         $report = ['listings' => count($links), 'read' => 0, 'failed' => 0, 'listings_with_gtin' => 0, 'variation_codes' => 0, 'codes' => 0, 'products_with_gtin' => []];
