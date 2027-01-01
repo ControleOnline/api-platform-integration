@@ -8,6 +8,9 @@ namespace ControleOnline\Library\PriceIntelligence;
  *   landed cost = supplier price x (1 + import tax% + other%) + freight per unit
  *   profit      = sale price - landed cost - sale price x (fee% + tax%) - fixed fee - shipping
  *   margin%     = profit / sale price
+ *
+ * $channel is the ChannelFees shape plus tax_percent: the fixed fee follows the API bands of the price (or the flat
+ * fixed_fee without bands) and the shipping is paid by the seller only from shipping_from on.
  */
 final class MarginCalculator
 {
@@ -67,8 +70,9 @@ final class MarginCalculator
             return null;
         }
         // Fixed fee and shipping change with the price band: try every combination and keep the cheapest consistent one.
+        $fixedOptions = array_unique([0.0, (float) $channel['fixed_fee'], ...array_map(static fn (array $band): float => (float) $band['fixed_fee'], $channel['fixed_fee_bands'] ?? [])]);
         $candidates = [];
-        foreach ([0.0, (float) $channel['fixed_fee']] as $fixed) {
+        foreach ($fixedOptions as $fixed) {
             foreach ([0.0, (float) $channel['shipping_cost']] as $shipping) {
                 $price = ceil(($landedCost + $fixed + $shipping) / $keep * 100 - 0.000001) / 100;
                 if (self::fixedFee($price, $channel) <= $fixed && self::shipping($price, $channel) <= $shipping) {
@@ -82,7 +86,13 @@ final class MarginCalculator
 
     private static function fixedFee(float $price, array $channel): float
     {
-        return $channel['fixed_fee_below'] <= 0 || $price < $channel['fixed_fee_below'] ? (float) $channel['fixed_fee'] : 0.0;
+        foreach ($channel['fixed_fee_bands'] ?? [] as $band) {
+            if ($price + 0.001 >= (float) $band['price_from'] && ($band['price_to'] === null || $price <= (float) $band['price_to'] + 0.001)) {
+                return (float) $band['fixed_fee'];
+            }
+        }
+
+        return (float) $channel['fixed_fee'];
     }
 
     private static function shipping(float $price, array $channel): float
