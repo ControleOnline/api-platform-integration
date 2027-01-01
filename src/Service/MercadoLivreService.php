@@ -907,24 +907,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
         $product = $this->findProductByRemoteId($itemId);
         if ($product instanceof Product) {
-            $this->extraDataService->upsertExtraDataValue(
-                self::APP_CONTEXT,
-                'Product',
-                (int) $product->getId(),
-                'available_quantity',
-                (string) $availableQuantity,
-                'text',
-                'mercadolivre'
-            );
-            $this->extraDataService->upsertExtraDataValue(
-                self::APP_CONTEXT,
-                'Product',
-                (int) $product->getId(),
-                'stock_pushed_at',
-                date('c'),
-                'text',
-                'mercadolivre'
-            );
+            $this->setListingValue($product, $itemId, 'available_quantity', (string) $availableQuantity);
+            $this->setListingValue($product, $itemId, 'stock_pushed_at', date('c'));
         }
 
         $statusChange = $this->syncItemStatusWithStock($provider, $itemId, $availableQuantity, $remote + (is_array($item) ? $item : []));
@@ -979,7 +963,8 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             ];
         }
 
-        $itemId = $this->resolveRemoteItemIdForProduct($product);
+        $itemIds = $this->listingIdsForProduct($product);
+        $itemId = $itemIds[0] ?? '';
         if ($itemId === '') {
             return [
                 'success' => false,
@@ -1020,6 +1005,15 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         }
 
         $result = $this->pushItemStock($provider, $itemId, $availableQuantity);
+        // The other listings of the product take the same stock (app-community#2343).
+        if (count($itemIds) > 1) {
+            $listings = [$result];
+            foreach (array_slice($itemIds, 1) as $otherItemId) {
+                $listings[] = $this->pushItemStock($provider, $otherItemId, $availableQuantity);
+            }
+            $result['success'] = !in_array(false, array_map(static fn (array $r): bool => !empty($r['success']), $listings), true);
+            $result['listings'] = $listings;
+        }
         $result['product_id'] = $productId;
         if ($showcase instanceof ProductShowcase) {
             $result['showcase_id'] = (int) $showcase->getId();
@@ -1055,30 +1049,28 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if (count($results) >= $limit) {
                 break;
             }
-            $itemId = $this->resolveRemoteItemIdForProduct($product);
-            if ($itemId === '') {
-                continue;
-            }
-            $qty = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product));
-            if ($qty === null) {
-                $skipped++;
-                $results[] = [
-                    'success' => false,
-                    'product_id' => (int) $product->getId(),
-                    'item_id' => $itemId,
-                    'error' => 'missing_quantity',
-                ];
-                continue;
-            }
-            $row = $this->pushItemStock($provider, $itemId, $qty);
-            $row['product_id'] = (int) $product->getId();
-            $results[] = $row;
-            if (!empty($row['skipped'])) {
-                $skipped++;
-            } elseif (!empty($row['success'])) {
-                $pushed++;
-            } else {
-                $failed++;
+            foreach ($this->listingIdsForProduct($product) as $itemId) {
+                $qty = $this->resolveLocalAvailableQuantity($this->canonicalProduct($product));
+                if ($qty === null) {
+                    $skipped++;
+                    $results[] = [
+                        'success' => false,
+                        'product_id' => (int) $product->getId(),
+                        'item_id' => $itemId,
+                        'error' => 'missing_quantity',
+                    ];
+                    continue;
+                }
+                $row = $this->pushItemStock($provider, $itemId, $qty);
+                $row['product_id'] = (int) $product->getId();
+                $results[] = $row;
+                if (!empty($row['skipped'])) {
+                    $skipped++;
+                } elseif (!empty($row['success'])) {
+                    $pushed++;
+                } else {
+                    $failed++;
+                }
             }
         }
 
@@ -1113,18 +1105,13 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $status = strtolower(trim((string) ($remote['status'] ?? '')));
         $subStatus = array_map(static fn ($value): string => strtolower((string) $value), (array) ($remote['sub_status'] ?? []));
         $product = $this->findProductByRemoteId($itemId);
-        $pausedByErp = $product instanceof Product && trim((string) ($this->extraDataService->getExtraDataValue(
-            self::APP_CONTEXT,
-            'Product',
-            (int) $product->getId(),
-            'paused_by_erp'
-        ) ?? '')) === '1';
+        $pausedByErp = $product instanceof Product && $this->listingValue($product, $itemId, 'paused_by_erp') === '1';
 
         if ($availableQuantity === 0 && $status === 'active') {
             if (!is_array($this->mercadoLivreClient->updateItemStatus($itemId, 'paused', $provider))) {
                 return 'pause_failed';
             }
-            $this->markPausedByErp($product, true);
+            $this->markPausedByErp($product, $itemId, true);
 
             return 'paused';
         }
@@ -1133,32 +1120,65 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if (!is_array($this->mercadoLivreClient->updateItemStatus($itemId, 'active', $provider))) {
                 return 'activate_failed';
             }
-            $this->markPausedByErp($product, false);
+            $this->markPausedByErp($product, $itemId, false);
 
             return 'activated';
         }
 
         if ($pausedByErp && $status === 'active') {
-            $this->markPausedByErp($product, false);
+            $this->markPausedByErp($product, $itemId, false);
         }
 
         return null;
     }
 
-    private function markPausedByErp(?Product $product, bool $paused): void
+    private function markPausedByErp(?Product $product, string $itemId, bool $paused): void
     {
         if (!$product instanceof Product) {
             return;
         }
-        $this->extraDataService->upsertExtraDataValue(
-            self::APP_CONTEXT,
-            'Product',
-            (int) $product->getId(),
-            'paused_by_erp',
-            $paused ? '1' : '0',
-            'text',
-            'mercadolivre'
-        );
+        $this->setListingValue($product, $itemId, 'paused_by_erp', $paused ? '1' : '0');
+    }
+
+    private ?MercadoLivre\MercadoLivreListingStore $listingStore = null;
+
+    private function listingStore(): MercadoLivre\MercadoLivreListingStore
+    {
+        return $this->listingStore ??= new MercadoLivre\MercadoLivreListingStore($this->entityManager);
+    }
+
+    /** Every listing of the product: its own (extra_data) and the additional ones (app-community#2343). */
+    private function listingIdsForProduct(Product $product): array
+    {
+        $ids = array_merge([$this->resolveRemoteItemIdForProduct($product)], $this->listingStore()->itemsByProduct((int) $product->getId()));
+
+        return array_values(array_unique(array_filter($ids, static fn (string $id): bool => $id !== '')));
+    }
+
+    private function isAdditionalListing(Product $product, string $itemId): bool
+    {
+        return (int) $product->getId() > 0
+            && $this->listingStore()->data((int) $product->getId(), $itemId) !== null
+            && $this->resolveRemoteItemIdForProduct($product) !== $itemId;
+    }
+
+    private function listingValue(Product $product, string $itemId, string $field): string
+    {
+        if ($this->isAdditionalListing($product, $itemId)) {
+            return (string) ($this->listingStore()->data((int) $product->getId(), $itemId)[$field] ?? '');
+        }
+
+        return trim((string) ($this->extraDataService->getExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), $field) ?? ''));
+    }
+
+    private function setListingValue(Product $product, string $itemId, string $field, string $value): void
+    {
+        if ($this->isAdditionalListing($product, $itemId)) {
+            $this->listingStore()->update((int) $product->getId(), $itemId, [$field => $value]);
+
+            return;
+        }
+        $this->extraDataService->upsertExtraDataValue(self::APP_CONTEXT, 'Product', (int) $product->getId(), $field, $value, 'text', 'mercadolivre');
     }
 
     /**
@@ -1185,35 +1205,33 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
             if (!$product instanceof Product) {
                 continue;
             }
-            $itemId = $this->resolveRemoteItemIdForProduct($product);
-            if ($itemId === '') {
-                continue;
-            }
-            $row = $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]);
-            if (!$row instanceof ProductInventory) {
-                $counts['skipped']++;
-                continue;
-            }
+            foreach ($this->listingIdsForProduct($product) as $itemId) {
+                $row = $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]);
+                if (!$row instanceof ProductInventory) {
+                    $counts['skipped']++;
+                    continue;
+                }
 
-            try {
-                $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
-            } catch (\Throwable $exception) {
-                $result = ['success' => false, 'error' => $exception->getMessage()];
-            }
+                try {
+                    $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
+                } catch (\Throwable $exception) {
+                    $result = ['success' => false, 'error' => $exception->getMessage()];
+                }
 
-            match (true) {
-                !empty($result['skipped']) => $counts['skipped']++,
-                !empty($result['unchanged']) => $counts['unchanged']++,
-                !empty($result['success']) => $counts['pushed']++,
-                default => $counts['failed']++,
-            };
-            if (in_array($result['status_change'] ?? null, ['paused', 'activated'], true)) {
-                $counts[$result['status_change']]++;
-            } elseif (in_array($result['status_change'] ?? null, ['pause_failed', 'activate_failed'], true)) {
-                $counts['failed']++;
-            }
-            if (empty($result['success']) && count($errors) < 5) {
-                $errors[] = $itemId . ': ' . (string) ($result['error'] ?? 'error');
+                match (true) {
+                    !empty($result['skipped']) => $counts['skipped']++,
+                    !empty($result['unchanged']) => $counts['unchanged']++,
+                    !empty($result['success']) => $counts['pushed']++,
+                    default => $counts['failed']++,
+                };
+                if (in_array($result['status_change'] ?? null, ['paused', 'activated'], true)) {
+                    $counts[$result['status_change']]++;
+                } elseif (in_array($result['status_change'] ?? null, ['pause_failed', 'activate_failed'], true)) {
+                    $counts['failed']++;
+                }
+                if (empty($result['success']) && count($errors) < 5) {
+                    $errors[] = $itemId . ': ' . (string) ($result['error'] ?? 'error');
+                }
             }
         }
 
@@ -1247,23 +1265,25 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $inventoryRepository = $this->entityManager->getRepository(ProductInventory::class);
         $counts = ['pushed' => 0, 'unchanged' => 0, 'skipped' => 0, 'failed' => 0];
         foreach ($this->entityManager->getRepository(Product::class)->findBy(['company' => $provider, 'id' => $productIds]) as $product) {
-            $itemId = $product instanceof Product ? $this->resolveRemoteItemIdForProduct($product) : '';
-            $row = $itemId !== '' ? $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]) : null;
+            $itemIds = $product instanceof Product ? $this->listingIdsForProduct($product) : [];
+            $row = $itemIds !== [] ? $inventoryRepository->findOneBy(['product' => $this->canonicalProduct($product), 'inventory' => $mapping['own']]) : null;
             if (!$row instanceof ProductInventory) {
                 $counts['skipped']++;
                 continue;
             }
-            try {
-                $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
-            } catch (\Throwable) {
-                $result = ['success' => false];
+            foreach ($itemIds as $itemId) {
+                try {
+                    $result = $this->pushItemStock($provider, $itemId, max(0, (int) $row->getAvailable()));
+                } catch (\Throwable) {
+                    $result = ['success' => false];
+                }
+                match (true) {
+                    !empty($result['skipped']) => $counts['skipped']++,
+                    !empty($result['unchanged']) => $counts['unchanged']++,
+                    !empty($result['success']) => $counts['pushed']++,
+                    default => $counts['failed']++,
+                };
             }
-            match (true) {
-                !empty($result['skipped']) => $counts['skipped']++,
-                !empty($result['unchanged']) => $counts['unchanged']++,
-                !empty($result['success']) => $counts['pushed']++,
-                default => $counts['failed']++,
-            };
         }
 
         return ['success' => $counts['failed'] === 0] + $counts;
@@ -1872,6 +1892,22 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
         $productDescription = $description !== '' ? $description : 'Produto importado do Mercado Livre.';
 
         $product = $this->findProductByRemoteId($remoteId);
+        // An additional listing of the product only refreshes its own data: name, price and status of the
+        // product come from the listing the product holds (app-community#2343).
+        if ($product instanceof Product && $this->isAdditionalListing($product, $remoteId)) {
+            $this->listingStore()->update((int) $product->getId(), $remoteId, [
+                'permalink' => $permalink,
+                'seller_id' => trim((string) ($item['seller_id'] ?? '')),
+                'category_id' => (string) ($item['category_id'] ?? ''),
+                'listing_type_id' => (string) ($item['listing_type_id'] ?? ''),
+                'catalog_product_id' => (string) ($item['catalog_product_id'] ?? ''),
+                'logistic_type' => (string) ($item['shipping']['logistic_type'] ?? ''),
+                'inventory_id' => (string) ($item['inventory_id'] ?? ''),
+            ] + (empty($item['user_product_id']) ? [] : ['user_product_id' => (string) $item['user_product_id']]));
+            $this->productBarcodes?->syncMercadoLivreItem((int) $product->getId(), $item);
+
+            return $product;
+        }
         if (!$product instanceof Product) {
             $product = new Product();
             $product->setCompany($provider);
@@ -2633,6 +2669,11 @@ class MercadoLivreService implements MarketplaceIntegrationHandlerInterface, Mar
 
     private function findProductByRemoteId(string $remoteId): ?Product
     {
+        $listed = $this->listingStore()->productIdByItem($remoteId);
+        $product = $listed !== null ? $this->entityManager->find(Product::class, $listed) : null;
+        if ($product instanceof Product) {
+            return $product;
+        }
         $product = $this->extraDataService->getEntityByExtraData(self::APP_CONTEXT, 'id', $remoteId, Product::class);
 
         return $product instanceof Product ? $product : null;

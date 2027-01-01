@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ControleOnline\Service\Fulfillment;
 
+use ControleOnline\Service\MercadoLivre\MercadoLivreListingStore;
 use ControleOnline\Entity\Inventory;
 use ControleOnline\Entity\Order;
 use ControleOnline\Entity\OrderProduct;
@@ -481,11 +482,28 @@ class FulfillmentShipmentService
                 $line['inventory_id'] = $this->extra((int) $r['product_id'], 'inventory_id');
                 $line['user_product_id'] = $this->extra((int) $r['product_id'], 'user_product_id');
                 $line['listing_id'] = $this->extra((int) $r['product_id'], 'id');
+                if ($line['inventory_id'] === null) {
+                    $line = $this->fullListingCodes((int) $r['product_id'], $line);
+                }
             }
             $out[] = $line;
         }
 
         return $out;
+    }
+
+    /** Codes of the additional listing of the product that is in Full, when its own one is not (app-community#2343). */
+    private function fullListingCodes(int $productId, array $line): array
+    {
+        $store = new MercadoLivreListingStore($this->entityManager);
+        foreach ($store->itemsByProduct($productId) as $itemId) {
+            $data = $store->data($productId, $itemId) ?? [];
+            if (!empty($data['inventory_id'])) {
+                return ['inventory_id' => $data['inventory_id'], 'user_product_id' => $data['user_product_id'] ?? null, 'listing_id' => $itemId] + $line;
+            }
+        }
+
+        return $line;
     }
 
     private function extra(int $productId, string $field): ?string
