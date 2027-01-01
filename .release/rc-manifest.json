@@ -1,26 +1,24 @@
 {
-  "version": "1.0.154",
+  "version": "1.0.157",
   "rc": 1,
-  "branch": "rc/1.0.154-rc.1",
-  "baseMaster": "fb326ac07a9023c81e28decc00951bbc0812104e",
+  "branch": "rc/1.0.157-rc.1",
+  "baseMaster": "7495c5f47ff5312d438e570de5eb13ca40cd1e5d",
   "tasks": [
     2343
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#586"
+    "ControleOnline/api-platform-integration#455"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "fafc6d7c13d20b5b664595ce547c1bf7cff5cb4e"
+    "ControleOnline/api-platform-integration": "4c07a93cd2436ea2aa4e353f34bc7e5a44c0eed0"
   },
   "sources": {
-    "task-586": [
-      "839b5ab",
-      "0b635a6"
+    "task-455": [
+      "acc0ce5187c21c04c6f24238596f75e49d2922d3"
     ]
   },
-  "validation": "Trava de código de barras por empresa (app-community#2343) e item de NF-e como insumo (accounting#68).",
-  "force_deploy": true,
-  "baseTag": "v1.0.123-rc.1"
+  "validation": "Anúncios do Mercado Livre separados do produto: vários anúncios por produto (tabela mercadolivre_listing) e comando mercadolivre:listings:move-to-main (app-community#2343).",
+  "baseTag": "v1.0.156-rc.1"
 }

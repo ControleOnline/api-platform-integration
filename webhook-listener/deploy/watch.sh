@@ -20,5 +20,21 @@ while read -r unit; do
   [ -f "$mark" ] && [ $(( $(date +%s) - $(stat -c %Y "$mark") )) -lt 600 ] && continue
   touch "$mark"; systemctl restart "$unit"
 done < /run/webhook-watch.units
-[ "${1:-}" = status ] && exit $bad
+if [ "${1:-}" = status ]; then
+  # Rows already stored in MySQL that nobody finished. It only warns: old rows are never executed by themselves.
+  # WEBHOOK_STOPPED_IGNORE: rows already known, {"<server id>": [[from, to]]}.
+  rows=$(set -a; . /etc/webhook-worker/env; set +a; /usr/local/bin/node -e '
+    fetch(process.env.WEBHOOK_API_URL + "/webhook/internal/v1/stopped", {
+      method: "POST", signal: AbortSignal.timeout(60000),
+      headers: { "X-Webhook-Worker-Token": process.env.WEBHOOK_WORKER_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ minutes: 15, ignore: JSON.parse(process.env.WEBHOOK_STOPPED_IGNORE || "{}") }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      for (const [tenant, n] of Object.entries((await r.json()).stopped)) {
+        console.log(n < 0 ? `${tenant}: banco sem resposta` : `${tenant}: ${n} linha(s) de webhook parada(s) ha mais de 15 min`);
+      }
+    }).catch((e) => console.log(`API: contagem de linhas paradas falhou (${e.message})`));')
+  [ -z "$rows" ] || { bad=1; echo "$rows"; }
+  exit $bad
+fi
 exit 0
