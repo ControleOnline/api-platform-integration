@@ -48,7 +48,8 @@ class MercadoLivreListingsMoveCommand extends DefaultCommand
             ->addOption('company', null, InputOption::VALUE_REQUIRED, 'ID da empresa (people) conectada ao Mercado Livre')
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Só mostra o que seria movido')
             ->addOption('revert', null, InputOption::VALUE_NONE, 'Desfaz a última movimentação (ou a de --file)')
-            ->addOption('file', null, InputOption::VALUE_REQUIRED, 'ID do arquivo de backup a desfazer');
+            ->addOption('file', null, InputOption::VALUE_REQUIRED, 'ID do arquivo de backup a desfazer')
+            ->addOption('products', null, InputOption::VALUE_REQUIRED, 'Só estes produtos duplicados (IDs separados por vírgula)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -78,7 +79,8 @@ class MercadoLivreListingsMoveCommand extends DefaultCommand
             return $result['success'] ? Command::SUCCESS : Command::FAILURE;
         }
 
-        $result = $this->mergeService->moveListings($company, (bool) $input->getOption('dry-run'));
+        $only = array_values(array_filter(array_map('intval', explode(',', (string) $input->getOption('products')))));
+        $result = $this->mergeService->moveListings($company, (bool) $input->getOption('dry-run'), $only);
         foreach ($result['moved'] as $row) {
             $output->writeln(sprintf(
                 'Produto %d -> principal %d: anúncio %s, campos: %s',
