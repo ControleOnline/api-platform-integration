@@ -1,30 +1,25 @@
 {
-  "version": "1.0.160",
+  "version": "1.0.161",
   "rc": 1,
-  "branch": "rc/1.0.160-rc.1",
-  "baseMaster": "ae508448304ede91d85806db2751fb6bf457964e",
+  "branch": "rc/1.0.161-rc.1",
+  "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
   "tasks": [
-    492,
-    494
+    352
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#492",
-    "ControleOnline/api-platform-integration#494"
+    "ControleOnline/api-platform-integration#352"
   ],
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "477ea28bb42c4e69a607a92d60b2d749f9257125"
+    "ControleOnline/api-platform-integration": "966deff39eb4a3f40ee8b697081945e213e89c16"
   },
   "sources": {
-    "task-492": [
-      "61060d0b9fab661acacfa731db30916cb1743a1d"
-    ],
-    "task-494": [
-      "477ea28bb42c4e69a607a92d60b2d749f9257125"
+    "task-352": [
+      "2061832439604c2afc27e6a212729f559c810fa4",
+      "e51121237032e884e82b2f227f5ad72ccf70a8d1"
     ]
   },
-  "supersedes": "rc/1.0.159-rc.1",
-  "validation": "Webhooks fail-closed: GitHub (#492) and Clicksign (#494) — receiver 503 without WEBHOOK_SECRET_*, 401 forged/unsigned; ClickSignController public route verifies Content-Hmac (503/401/202).",
-  "baseTag": "v1.0.159-rc.1"
+  "validation": "shopee:publish links items already in the shop by SKU instead of creating duplicates (PR #762, tests/Service/Shopee/ShopeePublisherTest.php).",
+  "baseTag": "v1.0.160-rc.1"
 }
