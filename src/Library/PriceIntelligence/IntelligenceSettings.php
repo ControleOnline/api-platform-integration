@@ -6,8 +6,10 @@ namespace ControleOnline\Library\PriceIntelligence;
  * Per-company settings of the price intelligence (config "price-intelligence", api-platform-integration#576/#604),
  * edited on the screen. Pure: fills the defaults and drops anything out of range.
  *
- * Channel fees are what selling costs in that channel; competitors are the sellers registered per channel. With
- * "only_registered" the competitor price of the channel considers only their offers.
+ * Channel fees are never kept here: they come from the API of each marketplace (ChannelFees). A channel without a
+ * connected account has no fees and therefore no calculated price (owner rule, 01/01/2027). Per channel the company
+ * keeps its own tax, the automatic adjustment below the competitor ("undercut", e.g. Shopee R$10 and ML R$15 on
+ * the same product) and the registered competitors; with "only_registered" only their offers count.
  */
 final class IntelligenceSettings
 {
@@ -23,12 +25,12 @@ final class IntelligenceSettings
         'max_identical_units' => 0,
         'anvisa_categories' => ['perfume'],
     ];
+    public const CHANNEL_AMAZON = 'amazon';
     private const CHANNELS = [
-        self::CHANNEL_MERCADO_LIVRE => ['label' => 'Mercado Livre', 'fee_percent' => null, 'fixed_fee' => 6.5, 'fixed_fee_below' => 79.0, 'shipping_cost' => 20.0, 'shipping_from' => 79.0, 'tax_percent' => 0.0],
-        self::CHANNEL_SHOPEE => ['label' => 'Shopee', 'fee_percent' => 20.0, 'fixed_fee' => 4.0, 'fixed_fee_below' => 0.0, 'shipping_cost' => 0.0, 'shipping_from' => 0.0, 'tax_percent' => 0.0],
+        self::CHANNEL_MERCADO_LIVRE => 'Mercado Livre',
+        self::CHANNEL_SHOPEE => 'Shopee',
+        self::CHANNEL_AMAZON => 'Amazon',
     ];
-    /** Mercado Livre commission used when neither the screen nor the fee sync of the company has one. */
-    public const ML_DEFAULT_FEE_PERCENT = 17.0;
 
     /** @return array<string, mixed> */
     public static function normalize(array $raw): array
@@ -56,16 +58,12 @@ final class IntelligenceSettings
                 continue;
             }
             $input = (array) ($channels[$key] ?? []);
-            $base = self::CHANNELS[$key] ?? ['label' => $key, 'fee_percent' => 0.0, 'fixed_fee' => 0.0, 'fixed_fee_below' => 0.0, 'shipping_cost' => 0.0, 'shipping_from' => 0.0, 'tax_percent' => 0.0];
             $channel = [
                 'enabled' => (bool) ($input['enabled'] ?? isset(self::CHANNELS[$key])),
-                'label' => mb_substr(trim((string) ($input['label'] ?? $base['label'])), 0, 60),
-                'fee_percent' => isset($input['fee_percent']) && is_numeric($input['fee_percent']) ? self::number($input['fee_percent'], 0, 0, 90) : $base['fee_percent'],
-                'fixed_fee' => self::number($input['fixed_fee'] ?? null, $base['fixed_fee'], 0, 100000),
-                'fixed_fee_below' => self::number($input['fixed_fee_below'] ?? null, $base['fixed_fee_below'], 0, 100000),
-                'shipping_cost' => self::number($input['shipping_cost'] ?? null, $base['shipping_cost'], 0, 100000),
-                'shipping_from' => self::number($input['shipping_from'] ?? null, $base['shipping_from'], 0, 100000),
-                'tax_percent' => self::number($input['tax_percent'] ?? null, $base['tax_percent'], 0, 90),
+                'label' => mb_substr(trim((string) ($input['label'] ?? self::CHANNELS[$key] ?? $key)), 0, 60),
+                // Company tax on a sale of the channel; null = the company tax of the automatic price (#664).
+                'tax_percent' => isset($input['tax_percent']) && is_numeric($input['tax_percent']) ? self::number($input['tax_percent'], 0, 0, 90) : null,
+                'undercut' => self::number($input['undercut'] ?? null, 0, 0, 100000),
                 'only_registered' => !empty($input['only_registered']),
                 'competitors' => [],
             ];

@@ -11,9 +11,9 @@ interface CompetitorSource
     public function channel(): string;
 
     /**
-     * Offers for a supplier item, already restricted to titles that match its name.
+     * Offers for a supplier item or own product, already restricted to titles that match its name.
      *
-     * @return list<array{title: string, price: float, seller: string, url: ?string}>
+     * @return list<array{title: string, price: float, seller: string, url: ?string, item?: string}> item = marketplace listing id, used to drop the company's own listings
      *
      * @throws CompetitorSourceException when the marketplace cannot be read (the previous price is then kept)
      */
