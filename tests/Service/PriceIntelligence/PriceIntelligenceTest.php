@@ -3,6 +3,7 @@
 namespace ControleOnline\Tests\Service\PriceIntelligence;
 
 use ControleOnline\Library\Dropshipping\SupplierTransport;
+use ControleOnline\Library\PriceIntelligence\ChannelFees;
 use ControleOnline\Library\PriceIntelligence\Comparison;
 use ControleOnline\Library\PriceIntelligence\CompetitorSource;
 use ControleOnline\Library\PriceIntelligence\CompetitorSourceException;
@@ -21,10 +22,24 @@ class PriceIntelligenceTest extends TestCase
 {
     private function settings(array $raw = []): array
     {
-        $settings = IntelligenceSettings::normalize($raw);
-        $settings['channels']['mercadolivre']['fee_percent'] ??= 17.0;
+        return IntelligenceSettings::normalize($raw);
+    }
 
-        return $settings;
+    /** Fee sync snapshot (config "mercado-livre-fees"); same fixture as ChannelPricingTest (tests are not autoloaded in CI). */
+    private function snapshot(): array
+    {
+        return [
+            'commission_by_listing_type' => ['gold_special' => ['avg' => 17.0]],
+            'shipping_by_logistic' => ['cross_docking' => ['avg' => 20.0, 'count' => 5]],
+            'fixed_fee_bands' => ['cross_docking' => [['price_from' => 0.0, 'price_to' => 78.99, 'fixed_fee' => 6.5], ['price_from' => 79.0, 'price_to' => null, 'fixed_fee' => 0.0]]],
+            'free_shipping_threshold' => 79.0,
+        ];
+    }
+
+    /** Mercado Livre fees as read by the fee sync (17%, R$6.50 below R$79, R$20 seller shipping from R$79) + no tax. */
+    private function mercadoLivre(): array
+    {
+        return ['tax_percent' => 0.0] + ChannelFees::mercadoLivre($this->snapshot());
     }
 
     private function item(string $ref, string $name, float $price): array
@@ -49,13 +64,13 @@ class PriceIntelligenceTest extends TestCase
         self::assertSame(232.62, $cost['landed_cost']);
         self::assertSame(['requires_invoice', 'requires_anvisa'], $cost['warnings']);
         // 297.50 - 232.62 - 17% (50.58) - no fixed fee above 79 - 20 shipping = -5.70
-        $margin = MarginCalculator::margin(297.50, $cost['landed_cost'], $settings['channels']['mercadolivre']);
+        $margin = MarginCalculator::margin(297.50, $cost['landed_cost'], $this->mercadoLivre());
         self::assertSame(-5.7, $margin['profit']);
         self::assertSame(-1.92, $margin['margin_percent']);
-        $floor = MarginCalculator::priceFor(0, $cost['landed_cost'], $settings['channels']['mercadolivre']);
+        $floor = MarginCalculator::priceFor(0, $cost['landed_cost'], $this->mercadoLivre());
         self::assertSame(304.37, $floor);
-        self::assertEqualsWithDelta(0, MarginCalculator::margin($floor, $cost['landed_cost'], $settings['channels']['mercadolivre'])['profit'], 0.02);
-        self::assertNull(MarginCalculator::priceFor(90, 10.0, $settings['channels']['mercadolivre']));
+        self::assertEqualsWithDelta(0, MarginCalculator::margin($floor, $cost['landed_cost'], $this->mercadoLivre())['profit'], 0.02);
+        self::assertNull(MarginCalculator::priceFor(90, 10.0, $this->mercadoLivre()));
         self::assertContains('unit_above_land_quota', MarginCalculator::landedCost(['price_brl' => 3000, 'price_usd' => 600], $settings['cost'])['warnings']);
         self::assertNotContains('requires_invoice', MarginCalculator::landedCost(['price_brl' => 10], $settings['cost'], '', false)['warnings']);
     }
@@ -64,13 +79,17 @@ class PriceIntelligenceTest extends TestCase
     {
         $settings = $this->settings();
         $items = [$this->item('a', 'A', 100.0) + ['previous_price_brl' => 120.0], $this->item('b', 'B', 100.0)];
-        $rows = Comparison::opportunities($items, [
-            'mercadolivre' => ['a' => ['price' => 200.0]],
-            'shopee' => ['a' => ['price' => 260.0]],
-        ], $settings);
+        $competitor = ['mercadolivre' => ['a' => ['price' => 200.0]], 'shopee' => ['a' => ['price' => 260.0]]];
+        $rows = Comparison::opportunities($items, $competitor, $settings, ['mercadolivre' => ChannelFees::mercadoLivre($this->snapshot()), 'shopee' => null, 'amazon' => null]);
 
         self::assertSame(['a', 'b'], array_column($rows, 'ref'));
-        self::assertSame('shopee', $rows[0]['best_channel']);
+        // Shopee fees are not read from its API yet: shown, never calculated, never the best channel.
+        self::assertSame('mercadolivre', $rows[0]['best_channel']);
+        self::assertSame('no_channel_fees', $rows[0]['channels'][1]['status']);
+        self::assertArrayNotHasKey('profit', $rows[0]['channels'][1]);
+        // 200 - 100 cost - 17% (34) - 20 shipping = 46 (23%)
+        self::assertSame(46.0, $rows[0]['best_profit']);
+        self::assertSame(200.0, $rows[0]['channels'][0]['target_price']);
         self::assertTrue($rows[0]['worth_buying']);
         self::assertTrue($rows[0]['cost_dropped']);
         self::assertNull($rows[1]['worth_buying']);
