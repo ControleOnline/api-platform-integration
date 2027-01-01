@@ -8,10 +8,11 @@ final class Comparison
     /**
      * @param list<array<string, mixed>> $supplierItems each with ref, name, price_brl, price_usd, source, category, imported
      * @param array<string, array<string, array<string, mixed>>> $competitor channel => ref => collected price
-     * @param array<string, mixed> $settings normalized, with fee_percent resolved for every channel
+     * @param array<string, mixed> $settings normalized, with tax_percent and cost.packaging resolved
+     * @param array<string, array<string, mixed>|null> $fees channel => ChannelFees (null = not read from the API)
      * @return list<array<string, mixed>> best margin first; items without any competitor price go last
      */
-    public static function opportunities(array $supplierItems, array $competitor, array $settings): array
+    public static function opportunities(array $supplierItems, array $competitor, array $settings, array $fees): array
     {
         $rows = [];
         foreach ($supplierItems as $item) {
@@ -19,6 +20,8 @@ final class Comparison
             if ($cost === null) {
                 continue;
             }
+            $cost['packaging'] = round((float) ($settings['cost']['packaging'] ?? 0), 2);
+            $cost['landed_cost'] = round($cost['landed_cost'] + $cost['packaging'], 2);
             $channels = [];
             $best = null;
             foreach ($settings['channels'] as $key => $channel) {
@@ -29,12 +32,21 @@ final class Comparison
                 if (!is_array($found) || !is_numeric($found['price'] ?? null) || (float) $found['price'] <= 0) {
                     continue;
                 }
-                $result = ['channel' => $key, 'label' => $channel['label']]
-                    + MarginCalculator::margin((float) $found['price'], $cost['landed_cost'], $channel)
+                $seen = ['title' => $found['title'] ?? null, 'url' => $found['url'] ?? null, 'seller' => $found['seller'] ?? null, 'offers' => $found['offers'] ?? null, 'collected_at' => $found['collected_at'] ?? null];
+                if (($fees[$key] ?? null) === null) {
+                    // No fees read from the channel API: show the competitor, calculate nothing (no invented fee).
+                    $channels[] = ['channel' => $key, 'label' => $channel['label'], 'status' => ChannelPricing::NO_FEES, 'competitor_price' => (float) $found['price'], 'competitor' => $seen, 'worth_buying' => null];
+                    continue;
+                }
+                $rules = ['tax_percent' => (float) $channel['tax_percent']] + $fees[$key];
+                $plan = ChannelPricing::plan($cost['landed_cost'], $fees[$key], (float) $channel['tax_percent'], $settings['min_margin_percent'], $channel['undercut'], (float) $found['price'], null);
+                $result = ['channel' => $key, 'label' => $channel['label'], 'status' => $plan['status'], 'fees_source' => $fees[$key]['source']]
+                    + MarginCalculator::margin((float) $found['price'], $cost['landed_cost'], $rules)
                     + [
-                        'floor_price' => MarginCalculator::priceFor(0, $cost['landed_cost'], $channel),
-                        'min_price' => MarginCalculator::priceFor($settings['min_margin_percent'], $cost['landed_cost'], $channel),
-                        'competitor' => ['title' => $found['title'] ?? null, 'url' => $found['url'] ?? null, 'seller' => $found['seller'] ?? null, 'offers' => $found['offers'] ?? null, 'collected_at' => $found['collected_at'] ?? null],
+                        'floor_price' => MarginCalculator::priceFor(0, $cost['landed_cost'], $rules),
+                        'min_price' => $plan['floor_price'],
+                        'target_price' => $plan['target_price'],
+                        'competitor' => $seen,
                     ];
                 $result['worth_buying'] = $result['margin_percent'] >= $settings['min_margin_percent'] && $result['profit'] > 0;
                 $channels[] = $result;

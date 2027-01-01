@@ -55,6 +55,7 @@ class MercadoLivreCompetitorSource implements CompetitorSource
                     'title' => $title,
                     'price' => round((float) $offer['price'], 2),
                     'seller' => (string) ($offer['seller_id'] ?? ''),
+                    'item' => (string) ($offer['item_id'] ?? ''),
                     'url' => 'https://www.mercadolivre.com.br/p/' . $id,
                 ];
             }

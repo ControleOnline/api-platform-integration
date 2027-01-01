@@ -9,6 +9,7 @@ use ControleOnline\Library\ComprasParaguai\ComprasParaguaiClient;
 use ControleOnline\Library\Dropshipping\SupplierException;
 use ControleOnline\Service\Dropshipping\GuzzleSupplierTransport;
 use ControleOnline\Service\PeopleService;
+use ControleOnline\Service\PriceIntelligence\ChannelPricingReport;
 use ControleOnline\Service\PriceIntelligence\CompetitorPriceService;
 use ControleOnline\Service\PriceIntelligence\PriceIntelligenceService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -22,7 +23,8 @@ use Symfony\Component\Security\Http\Attribute\Security as SecurityAttribute;
 
 /**
  * Price intelligence (api-platform-integration#576, #577, #604), all scoped to a company the user can access:
- * settings (GET/PUT), Compras Paraguai categories, opportunities, typed competitor prices and on demand collection.
+ * settings (GET/PUT), Compras Paraguai categories, opportunities, typed competitor prices, on demand collection and
+ * the per channel pricing report (read only).
  */
 class PriceIntelligenceController extends AbstractController
 {
@@ -37,6 +39,7 @@ class PriceIntelligenceController extends AbstractController
         private readonly PriceIntelligenceService $intelligence,
         private readonly CompetitorPriceService $competitorPrices,
         private readonly GuzzleSupplierTransport $transport,
+        private readonly ChannelPricingReport $report,
     ) {
     }
 
@@ -139,6 +142,20 @@ class PriceIntelligenceController extends AbstractController
         }
 
         return new JsonResponse($this->intelligence->collectCompetitorPrices($company, false, time() + self::COLLECT_SECONDS));
+    }
+
+    /** Before/after per product and channel: floor, target next to the channel competitor, margins, deviation. */
+    #[Route('/integrations/price-intelligence/channel-prices', name: 'integrations_price_intelligence_channel_prices', methods: ['GET'])]
+    #[SecurityAttribute("is_granted('ROLE_HUMAN')")]
+    public function channelPrices(Request $request): JsonResponse
+    {
+        $company = $this->company($request->query->get('provider_id'));
+        if ($company === null) {
+            return $this->noCompany();
+        }
+        $product = (int) $request->query->get('product_id', 0);
+
+        return new JsonResponse($this->report->build($company, $product > 0 ? $product : null));
     }
 
     private function noCompany(): JsonResponse
