@@ -6,6 +6,7 @@ use ControleOnline\Entity\People;
 use ControleOnline\Service\DatabaseSwitchService;
 use ControleOnline\Service\LoggerService;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePricingAutomationService;
+use ControleOnline\Service\MercadoLivre\MercadoLivrePricingMaintenanceService;
 use ControleOnline\Service\SkyNetService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -32,6 +33,7 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
         LoggerService $loggerService,
         SkyNetService $skyNetService,
         private readonly MercadoLivrePricingAutomationService $pricing,
+        private readonly MercadoLivrePricingMaintenanceService $maintenance,
         private readonly EntityManagerInterface $entityManager,
     ) {
         $this->lockFactory = $lockFactory;
@@ -82,7 +84,7 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
         $dryRun = (bool) $input->getOption('dry-run');
 
         if ($input->getOption('snapshot')) {
-            $rows = $this->pricing->snapshot($company);
+            $rows = $this->maintenance->snapshot($company);
             $dir = rtrim((string) ($input->getOption('backup-dir') ?: getcwd() . '/var/backups'), '/');
             if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
                 $output->writeln('<error>Não consegui criar ' . $dir . '</error>');
@@ -105,7 +107,7 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
                 $output->writeln('<error>Snapshot inválido.</error>');
                 return Command::FAILURE;
             }
-            $output->writeln(json_encode($this->pricing->restore($company, $data['rows'], $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            $output->writeln(json_encode($this->maintenance->restore($company, $data['rows'], $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return Command::SUCCESS;
         }
 
@@ -117,11 +119,11 @@ class MercadoLivrePricingSyncCommand extends DefaultCommand
                     $prices[(int) $id] = (float) str_replace(',', '.', $price);
                 }
             }
-            $output->writeln(json_encode($this->pricing->refloorRelinked($company, $dryRun, $prices), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            $output->writeln(json_encode($this->maintenance->refloorRelinked($company, $dryRun, $prices), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return Command::SUCCESS;
         }
         if ($input->getOption('relink-closed')) {
-            $output->writeln(json_encode($this->pricing->relinkClosed($company, $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            $output->writeln(json_encode($this->maintenance->relinkClosed($company, $dryRun), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
             return Command::SUCCESS;
         }
 
