@@ -21,14 +21,15 @@ use Doctrine\ORM\EntityManagerInterface;
  * became separate products with mirrored stock and split sales. Merging keeps one main product per user product
  * (the one with more orders; on a tie, the oldest) and, for each duplicate:
  * - moves its order items, stock rows (adding reservations, purchases and transit) and suppliers to the main one;
- * - keeps the duplicate and the link of its listing, inactive, with "merged_into" pointing to the main product, so
- *   new orders of that listing go to the main product and the stock preview/load add the listings up there;
+ * - moves the link of its listing to the main product (MercadoLivreListingStore: one product, many listings,
+ *   app-community#2343), so new orders of that listing go to the main product; the duplicate stays inactive;
  * - records every row it touched in a backup file of the company, so revert() undoes exactly that.
  */
 class MercadoLivreProductMergeService
 {
     public const FIELD_MERGED_INTO = 'merged_into';
     public const CONFIG_MERGE = 'mercado-livre-product-merge';
+    public const CONFIG_LISTINGS_MOVE = 'mercado-livre-listings-move';
     /** Mercado Livre prevails over the ERP in a merge (main = listing with more ML sales, ML stock); default on. */
     public const CONFIG_PREFER_ML = 'mercado-livre-product-merge-prefer-ml';
 
@@ -37,6 +38,8 @@ class MercadoLivreProductMergeService
 
     /** @var array<int,int> */
     private array $canonical = [];
+
+    private ?MercadoLivreListingStore $listingStore = null;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -101,7 +104,9 @@ class MercadoLivreProductMergeService
                   ORDER BY de.id DESC LIMIT 1",
                 ['context' => self::CONTEXT, 'field' => self::FIELD_MERGED_INTO, 'id' => (string) $productId]
             );
-            $this->canonical[$productId] = is_numeric($target) && (int) $target > 0 ? (int) $target : $productId;
+            $this->canonical[$productId] = is_numeric($target) && (int) $target > 0
+                ? (int) $target
+                : ($this->listings()->mainOfOrigin($productId) ?? $productId);
         }
 
         return $this->canonical[$productId];
@@ -130,6 +135,7 @@ class MercadoLivreProductMergeService
               ORDER BY p.id",
             ['context' => self::CONTEXT, 'company' => (int) $company->getId()]
         );
+        $links = $this->listings()->withAdditional($links, (int) $company->getId());
         $links = array_values(array_filter($links, fn (array $l): bool => !$this->isMerged((int) $l['product_id'])));
         if ($links === []) {
             return ['success' => true, 'groups' => [], 'totals' => $this->totals([]), 'warnings' => []];
@@ -327,7 +333,7 @@ class MercadoLivreProductMergeService
                     if ($this->isMerged($id) || $id === $main) {
                         continue;
                     }
-                    $groupBackup['duplicates'][] = $this->mergeOne($connection, $fieldId, $id, $main);
+                    $groupBackup['duplicates'][] = $this->mergeOne($connection, (int) $company->getId(), $fieldId, $id, $main);
                     $this->canonical[$id] = $main;
                     $merged++;
                 }
@@ -409,15 +415,108 @@ class MercadoLivreProductMergeService
         return ['success' => true, 'reverted' => $reverted, 'file_id' => (int) $history[$index]['file_id']];
     }
 
-    /** @return list<array{merged_at:string,file_id:int,groups:int,merged:int,reverted_at:?string}> */
-    public function history(People $company): array
+    /**
+     * Moves the listing link of every inactive duplicate merged before (extra_data "merged_into") to its main
+     * product, keeping a backup file of the company (app-community#2343). Dry run writes nothing.
+     *
+     * @return array{success:bool,dry_run:bool,moved:list<array>,skipped:list<array>,backup_file_id?:int}
+     */
+    public function moveListings(People $company, bool $dryRun = false): array
     {
-        $value = $this->configService->getConfig($company, self::CONFIG_MERGE, true);
+        $companyId = (int) $company->getId();
+        $holders = $this->listings()->holders($companyId);
+        $move = array_values(array_filter($holders, static fn (array $h): bool => $h['skip'] === null));
+        $result = [
+            'success' => true,
+            'dry_run' => $dryRun,
+            'moved' => $move,
+            'skipped' => array_values(array_filter($holders, static fn (array $h): bool => $h['skip'] !== null)),
+        ];
+        if ($dryRun || $move === []) {
+            return $result;
+        }
+
+        $connection = $this->connection();
+        $backup = ['company_id' => $companyId, 'moved_at' => date('Y-m-d H:i:s'), 'moves' => []];
+        $connection->beginTransaction();
+        try {
+            foreach ($move as $holder) {
+                $record = $this->listings()->move($companyId, $holder['product_id'], $holder['main']);
+                if ($record !== null) {
+                    $backup['moves'][] = $record;
+                }
+            }
+            $file = $this->fileService->addFile(
+                $company,
+                (string) json_encode($backup, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'import',
+                'ml-listings-move-' . date('YmdHis') . '.json',
+                'text',
+                'json'
+            );
+            $history = $this->history($company, self::CONFIG_LISTINGS_MOVE);
+            $history[] = ['moved_at' => $backup['moved_at'], 'file_id' => $file->getId(), 'moved' => count($backup['moves']), 'reverted_at' => null];
+            $this->writeConfig($company, ['runs' => $history], self::CONFIG_LISTINGS_MOVE);
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+        $this->canonical = [];
+
+        return $result + ['backup_file_id' => $file->getId()];
+    }
+
+    /**
+     * Undoes the last moveListings() not reverted yet (or the one of $fileId).
+     *
+     * @return array{success:bool,error?:string,reverted?:int,file_id?:int}
+     */
+    public function revertListingsMove(People $company, ?int $fileId = null): array
+    {
+        $history = $this->history($company, self::CONFIG_LISTINGS_MOVE);
+        $index = null;
+        foreach ($history as $i => $run) {
+            if (($run['reverted_at'] ?? null) === null && ($fileId === null || (int) $run['file_id'] === $fileId)) {
+                $index = $i;
+            }
+        }
+        if ($index === null) {
+            return ['success' => false, 'error' => 'nothing_to_revert'];
+        }
+        $file = $this->entityManager->find(File::class, (int) $history[$index]['file_id']);
+        $backup = $file instanceof File ? json_decode($file->getContent(true), true) : null;
+        if (!is_array($backup) || !is_array($backup['moves'] ?? null)) {
+            return ['success' => false, 'error' => 'backup_not_found'];
+        }
+
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            foreach (array_reverse($backup['moves']) as $record) {
+                $this->listings()->restore($record);
+            }
+            $history[$index]['reverted_at'] = date('Y-m-d H:i:s');
+            $this->writeConfig($company, ['runs' => $history], self::CONFIG_LISTINGS_MOVE);
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+        $this->canonical = [];
+
+        return ['success' => true, 'reverted' => count($backup['moves']), 'file_id' => (int) $history[$index]['file_id']];
+    }
+
+    /** @return list<array{merged_at:string,file_id:int,groups:int,merged:int,reverted_at:?string}> */
+    public function history(People $company, string $config = self::CONFIG_MERGE): array
+    {
+        $value = $this->configService->getConfig($company, $config, true);
 
         return is_array($value) && is_array($value['runs'] ?? null) ? array_values($value['runs']) : [];
     }
 
-    private function mergeOne(Connection $connection, int $fieldId, int $id, int $main): array
+    private function mergeOne(Connection $connection, int $companyId, int $fieldId, int $id, int $main): array
     {
         $record = ['product_id' => $id, 'active' => (int) $connection->fetchOne('SELECT active FROM product WHERE id = ?', [$id])];
 
@@ -481,10 +580,15 @@ class MercadoLivreProductMergeService
             );
         }
 
-        $connection->executeStatement(
-            "INSERT INTO extra_data (extra_fields_id, entity_id, entity_name, data_value, source) VALUES (?, ?, 'Product', ?, 'mercadolivre')",
-            [$fieldId, (string) $id, (string) $main]
-        );
+        // The listing moves to the main product; without a listing id the duplicate only points to it.
+        $record['listing_rows_remapped'] = $this->listings()->repoint($id, $main);
+        $record['listing'] = $this->listings()->move($companyId, $id, $main);
+        if ($record['listing'] === null) {
+            $connection->executeStatement(
+                "INSERT INTO extra_data (extra_fields_id, entity_id, entity_name, data_value, source) VALUES (?, ?, 'Product', ?, 'mercadolivre')",
+                [$fieldId, (string) $id, (string) $main]
+            );
+        }
         $connection->executeStatement('UPDATE product SET active = 0 WHERE id = ?', [$id]);
 
         return $record;
@@ -523,6 +627,10 @@ class MercadoLivreProductMergeService
             "DELETE FROM extra_data WHERE extra_fields_id = ? AND entity_name = 'Product' AND entity_id = ?",
             [$fieldId, (string) $id]
         );
+        if (is_array($record['listing'] ?? null)) {
+            $this->listings()->restore($record['listing']);
+        }
+        $this->listings()->repointBack($record['listing_rows_remapped'] ?? [], $id);
         $connection->executeStatement('UPDATE product SET active = ? WHERE id = ?', [(int) ($record['active'] ?? 1), $id]);
     }
 
@@ -562,9 +670,14 @@ class MercadoLivreProductMergeService
         return (int) $this->extraDataService->discoveryExtraFields(self::FIELD_MERGED_INTO, self::CONTEXT, '{}', 'text')->getId();
     }
 
-    private function writeConfig(People $company, array $value): void
+    private function listings(): MercadoLivreListingStore
     {
-        $config = $this->configService->discoveryConfig($company, self::CONFIG_MERGE);
+        return $this->listingStore ??= new MercadoLivreListingStore($this->entityManager);
+    }
+
+    private function writeConfig(People $company, array $value, string $key = self::CONFIG_MERGE): void
+    {
+        $config = $this->configService->discoveryConfig($company, $key);
         if ($config === null) {
             return;
         }
