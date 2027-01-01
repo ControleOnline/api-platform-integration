@@ -835,6 +835,10 @@ class MercadoLivreInvoiceService
                     AND de.data_value = :item AND p.company_id = :company",
                 ['item' => $itemId, 'company' => $company]
             ));
+            $listed = (new MercadoLivreListingStore($this->entityManager))->productIdByItem($itemId, $company);
+            if ($listed !== null && !in_array($listed, $productIds, true)) {
+                $productIds[] = $listed;
+            }
             foreach ($productIds as $productId) {
                 $out = array_merge($out, $connection->fetchFirstColumn(
                     "SELECT de.data_value FROM extra_data de JOIN extra_fields ef ON ef.id = de.extra_fields_id

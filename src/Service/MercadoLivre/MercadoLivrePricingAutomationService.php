@@ -319,6 +319,9 @@ class MercadoLivrePricingAutomationService
                 $mergedInto[(int) $row['entity_id']] = (int) $row['data_value'];
             }
         }
+        foreach ((new MercadoLivreListingStore($this->entityManager))->listings((int) $company->getId()) as $listing) {
+            $owners[$listing['item_id']] ??= $listing['product_id'];
+        }
         $linked = array_map('strval', array_keys($owners));
         $summary = ['closed' => 0, 'relinked' => 0, 'would_relink' => 0, 'not_safe' => 0, 'dry_run' => $dryRun, 'results' => []];
         foreach (array_keys($this->eligibleRanges($company, null)) as $productId) {
@@ -359,7 +362,7 @@ class MercadoLivrePricingAutomationService
                 }
             }
             // A listing of a duplicate already merged into this product is not "linked to another product".
-            $linkedElsewhere = array_values(array_filter($linked, static fn (string $id): bool => ($mergedInto[$owners[$id] ?? 0] ?? null) !== $productId));
+            $linkedElsewhere = array_values(array_filter($linked, static fn (string $id): bool => ($owners[$id] ?? 0) !== $productId && ($mergedInto[$owners[$id] ?? 0] ?? null) !== $productId));
             $target = MercadoLivrePricingAutomation::relinkTarget($closed, $candidates, $linkedElsewhere);
             $row = [
                 'product_id' => $productId, 'closed_item' => $itemId, 'title' => (string) ($closed['title'] ?? ''), 'sku' => $sku, 'user_product' => $up,

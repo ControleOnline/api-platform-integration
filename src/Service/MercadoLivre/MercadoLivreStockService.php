@@ -617,14 +617,14 @@ class MercadoLivreStockService
     }
 
     /**
-     * ML listings linked to the company products. A merged duplicate (api-platform-integration#206) keeps the link
-     * of its listing; the listing counts for the main product it was merged into.
+     * ML listings linked to the company products, additional ones included (app-community#2343). A merged duplicate
+     * still holding its link (api-platform-integration#206) counts for the main product it was merged into.
      *
      * @return list<array{product_id: int|string, product: string, sku: ?string, item_id: string}>
      */
     private function linkedListings(People $company): array
     {
-        return $this->connection()->fetchAllAssociative(
+        $rows = $this->connection()->fetchAllAssociative(
             "SELECT COALESCE(mp.id, p.id) AS product_id, COALESCE(mp.product, p.product) AS product,
                     COALESCE(mp.sku, p.sku) AS sku, de.data_value AS item_id
                FROM extra_data de
@@ -637,6 +637,8 @@ class MercadoLivreStockService
               ORDER BY product_id, p.id",
             ['context' => self::CONTEXT, 'company' => (int) $company->getId(), 'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO]
         );
+
+        return (new MercadoLivreListingStore($this->entityManager))->withAdditional($rows, (int) $company->getId());
     }
 
     /** Hourly Full reconciliation (api-platform-integration#694), called by the orders sync routine. Null when not due. */

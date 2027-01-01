@@ -128,6 +128,7 @@ jobs:
           set -e
           composer require --dev --no-interaction --no-progress doctrine/orm:^3.2 >/dev/null
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MarketplaceClientLinkServiceTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MercadoLivreListingStoreTest.php
       - name: Compras Paraguai quotes (SQLite, api-platform-integration#576)
         run: |
           set -e

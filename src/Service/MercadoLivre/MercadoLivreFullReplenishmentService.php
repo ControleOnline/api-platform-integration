@@ -146,6 +146,22 @@ class MercadoLivreFullReplenishmentService
                 $map[$userProduct] = $productId;
             }
         }
+        $store = new MercadoLivreListingStore($this->entityManager);
+        foreach ($store->listings((int) $company->getId()) as $listing) {
+            $userProduct = trim((string) ($listing['data']['user_product_id'] ?? ''));
+            if ($userProduct === '' && $lookups < self::ITEM_LOOKUPS_PER_RUN) {
+                $lookups++;
+                $item = $this->client->getItem($listing['item_id'], $company);
+                $userProduct = is_array($item) ? trim((string) ($item['user_product_id'] ?? '')) : '';
+                if ($userProduct !== '') {
+                    $store->update($listing['product_id'], $listing['item_id'], ['user_product_id' => $userProduct]
+                        + (empty($item['inventory_id']) ? [] : ['inventory_id' => (string) $item['inventory_id']]));
+                }
+            }
+            if ($userProduct !== '') {
+                $map[$userProduct] ??= $listing['product_id'];
+            }
+        }
 
         return $map;
     }

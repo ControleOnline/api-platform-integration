@@ -504,6 +504,8 @@ class MercadoLivreFeesService
             ['context' => self::CONTEXT, 'company' => (int) $company->getId(), 'merged' => MercadoLivreProductMergeService::FIELD_MERGED_INTO]
         );
 
+        $rows = (new MercadoLivreListingStore($this->entityManager))->withAdditional($rows, (int) $company->getId());
+
         return array_map(static fn (array $row): array => ['product_id' => (int) $row['product_id'], 'item_id' => trim((string) $row['item_id'])], $rows);
     }
 
