@@ -56,7 +56,7 @@ class ShopeeService
             'return_url' => $returnUrl,
         ]);
         // Shopee appends code and shop_id to this URL, keeping our signed state.
-        $redirectUri = \ControleOnline\Service\OAuthRedirectBase::resolve($apiBaseUrl) . self::OAUTH_CALLBACK_PATH . '?' . http_build_query(['state' => $state]);
+        $redirectUri = \ControleOnline\Service\OAuthRedirectBase::resolve($apiBaseUrl, 'OAUTH_SHOPEE_REDIRECT_BASE') . self::OAUTH_CALLBACK_PATH . '?' . http_build_query(['state' => $state]);
         $built = $this->shopeeClient->buildAuthorizationUrl($partnerId, $partnerKey, $redirectUri);
 
         return ['success' => true, 'authorization_url' => $built['authorization_url'], 'redirect_uri' => $redirectUri];
