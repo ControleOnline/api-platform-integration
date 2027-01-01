@@ -1,37 +1,27 @@
 {
-  "version": "1.0.163",
+  "version": "1.0.164",
   "rc": 1,
-  "branch": "rc/1.0.163-rc.1",
-  "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
-  "baseStaging": "9eca53eb27ff098195a86de6233608e99488aa8a",
+  "branch": "rc/1.0.164-rc.1",
+  "baseMaster": "7ff0ff84bd72aad782e7500d4100abbb5292c4db",
+  "baseStaging": "12d4e5063a45ffd4546cb75575b03efc12e34c7c",
   "tasks": [
-    664
+    352
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#664"
+    "ControleOnline/api-platform-integration#352"
   ],
-  "preservedTasks": [
-    758
-  ],
-  "preservedRc": "rc/1.0.162-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
+    "ControleOnline/api-platform-integration": "f5886efab0f2ad26e6a58881138e4c1ddcc7ff2d"
   },
   "sources": {
-    "task-664": [
-      "c06b7f499920024dcd96ccede55c85208b9cb50b",
-      "6746c629c3cec0009236068fb0527a4f4c30a1c7"
+    "task-352": [
+      "4c3fd4bb7b1f492f6466374b0b0a7937791cb6b1",
+      "9d8aa843306cf16bd6c9df4ddf4289b7cc514b07",
+      "8c6883935ebb9994a2e8e5830c871347c90d6400"
     ]
   },
-  "picks": {
-    "task-664": [
-      "fb2d5f103a164fb96ff3072a6346cff902916738",
-      "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
-    ]
-  },
-  "validation": "origin/master 5ecc35e + cherry-pick -x of the two #664 commits (c06b7f4 single ML price routine/Firebase queue per stock, 6746c62 maintenance service split + ack in finally); the 11 touched files are blob-identical to task-664 5b4e6cc accepted by QA and Security. No migration/Doctrine mapping (DBA gate n/a). Snapshot-merged over staging preserving rc/1.0.162-rc.1 (#758 migrations). 1.0.161 reserved by PR #765/#766. Burn/promotion scope split to #767 (not in this RC).",
-  "baseTag": "v1.0.160-rc.1",
-  "force_deploy": true
+  "validation": "Replaces rc/1.0.161-rc.2 (conflicted after 1.0.163 reached master). shopee:publish links existing shop items by SKU instead of creating duplicates (PR #762, tests/Service/Shopee/ShopeePublisherTest.php). OAUTH_SHOPEE_REDIRECT_BASE moves only the Shopee OAuth return to auth.controleonline.com (PR #773, tests/Service/OAuthRedirectBaseTest.php).",
+  "baseTag": "v1.0.163-rc.1"
 }
