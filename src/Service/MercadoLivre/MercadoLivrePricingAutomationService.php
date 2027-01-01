@@ -15,6 +15,10 @@ use Doctrine\ORM\EntityManagerInterface;
  * (api-platform-integration#167). Only stocks with auto_manage_price on that sell on Mercado Livre (linked to a
  * "mercadolivre" showcase, or the Full warehouse). Result and pushed range are kept in the product extra data
  * ("pricing_automation_*"), so errors are visible and unchanged ranges are not sent again.
+ *
+ * Single owner of the price (api-platform-integration#664): it runs only for the stocks a trigger queued
+ * (MercadoLivrePricingQueueRoutine) or an operator asked for (mercadolivre:pricing:sync), never as a daily sweep, and
+ * a range from an estimated cost never sets a price (the product is flagged needs_real_cost instead).
  */
 class MercadoLivrePricingAutomationService
 {
@@ -64,14 +68,20 @@ class MercadoLivrePricingAutomationService
                     $this->snapshotPrices = [$itemId => (float) $range['floor_price']];
                 }
             }
-            // Competition/catalog policy (api-platform-products#72): may move the minimum, never below the ERP minimum
-            // while the cost is only an estimate. The floor of pushProduct still applies afterwards.
+            // Estimated cost never sets a price (#664): no raise, no range pushed, only the lowering corrections.
+            if (!$range['real_cost']) {
+                $result = $this->holdWithoutRealCost($productId, $range, $dryRun, $company);
+                $summary[$result['status']] = ($summary[$result['status']] ?? 0) + 1;
+                $summary['results'][] = $result;
+                continue;
+            }
+            // Competition/catalog policy (api-platform-products#72): may move the minimum, never below the ERP minimum.
             $policy = $this->policyDecision($company, $productId, $range['minimum']);
             if ($policy !== null && ($policy['action'] ?? '') === 'set_minimum' && ($policy['mode'] ?? '') === 'apply') {
                 $range['minimum'] = (float) $policy['new_minimum'];
                 $range['maximum'] = max($range['maximum'], $range['minimum']);
             }
-            $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $range['floor'], $dryRun, $range['floor_price']);
+            $result = $this->pushProduct($company, $productId, $range['minimum'], $range['maximum'], $dryRun);
             if ($policy !== null) {
                 $result['policy'] = $policy;
                 if (!$dryRun) {
@@ -154,11 +164,12 @@ class MercadoLivrePricingAutomationService
         return is_array($value) && is_array($value['outsideCatalog'] ?? null) && is_numeric($value['outsideCatalog']['abovePct'] ?? null);
     }
 
-    /** @return array<int, array{minimum: float, maximum: float, floor: bool}> one range per product (highest floor wins) */
+    /** @return array<int, array{minimum: float, maximum: float, floor: bool, floor_price: ?float, real_cost: bool}> one range per product (highest minimum wins) */
     private function eligibleRanges(People $company, ?array $productInventoryIds): array
     {
         $sql = "SELECT pi.id, pi.product_id, pi.minimum_price, pi.maximum_price, p.price_floor,
-                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.price_floor_active')) AS floor_active
+                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.price_floor_active')) AS floor_active,
+                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.cost_source')) AS cost_source
                 FROM product_inventory pi
                 INNER JOIN product p ON p.id = pi.product_id
                 INNER JOIN inventory i ON i.id = pi.inventory_id
@@ -182,38 +193,32 @@ class MercadoLivrePricingAutomationService
             $maximum = max($minimum, (float) $row['maximum_price']);
             $floor = in_array(strtolower((string) $row['floor_active']), ['true', '1'], true);
             $floorPrice = is_numeric($row['price_floor'] ?? null) && (float) $row['price_floor'] > 0 ? (float) $row['price_floor'] : null;
+            // Every stock of the product must come from a real cost: one estimated stock holds the product.
+            $realCost = MercadoLivrePricingAutomation::hasRealCost($row['cost_source'] ?? null, $floor) && ($ranges[$productId]['real_cost'] ?? true);
             if (!isset($ranges[$productId]) || $minimum > $ranges[$productId]['minimum']) {
-                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($ranges[$productId]['floor'] ?? false), 'floor_price' => $floorPrice];
-            } elseif ($floor) {
-                $ranges[$productId]['floor'] = true;
+                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($ranges[$productId]['floor'] ?? false), 'floor_price' => $floorPrice, 'real_cost' => $realCost];
+            } else {
+                $ranges[$productId]['floor'] = $ranges[$productId]['floor'] || $floor;
+                $ranges[$productId]['real_cost'] = $realCost;
             }
         }
 
         return $ranges;
     }
 
-    private function pushProduct(People $company, int $productId, float $minimum, float $maximum, bool $floor = false, bool $dryRun = false, ?float $floorPrice = null): array
+    private function pushProduct(People $company, int $productId, float $minimum, float $maximum, bool $dryRun = false): array
     {
         $itemId = $this->remoteItemId($productId);
-        $result = ['product_id' => $productId, 'item_id' => $itemId, 'min_price' => $minimum, 'max_price' => $maximum, 'floor' => $floor];
+        $result = ['product_id' => $productId, 'item_id' => $itemId, 'min_price' => $minimum, 'max_price' => $maximum];
         if ($itemId === '') {
             return $result + ['status' => 'skipped', 'error' => 'missing_item_id'];
         }
 
-        // Price floor (api-platform-products#48): while the cost is an estimate the minimum never goes below the
-        // price of the listing in the snapshot taken when the automation was turned on (product.price_floor). The
-        // live price is only the fallback when no floor was stored: a price raised later never becomes the floor.
-        $livePrice = $floor || $dryRun || $this->snapshotPrices !== null ? $this->livePrice($company, $itemId) : null;
-        $result['floor_price'] = $floorPrice;
-        if ($floor) {
-            $reference = $floorPrice ?? $livePrice;
-            if ($reference === null) {
-                return $result + ['status' => 'skipped', 'error' => 'live_price_unavailable'];
-            }
-            [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, $reference);
-        } else {
-            [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, null);
-        }
+        // Only a range from a real cost gets here (#664): the snapshot floor of api-platform-products#48 (price of the
+        // listing when the automation was turned on) no longer lifts the minimum, so a listing lowered on purpose
+        // (Full burn) is never pushed back up to that old price.
+        [$minimum, $maximum] = MercadoLivrePricingAutomation::floorRange($minimum, $maximum, null);
+        $livePrice = $dryRun || $this->snapshotPrices !== null ? $this->livePrice($company, $itemId) : null;
         $result['min_price'] = $minimum;
         $result['max_price'] = $maximum;
         $result['live_price'] = $livePrice;
@@ -221,28 +226,6 @@ class MercadoLivrePricingAutomationService
 
         $path = '/pricing-automation/items/' . rawurlencode($itemId) . '/automation';
         $current = $this->client->requestApi('GET', $path, [], $company);
-        // Listing with automation still above the minimum for longer than the configured hours while the floor is
-        // active (auto-manage-price-fix-after-hours, default 24, 0 = off): the automation is removed and the price is
-        // fixed at the minimum (which is never below the floor).
-        $activeRule = MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null);
-        if ($floor && $activeRule !== null && $livePrice !== null) {
-            $fix = $this->stuckAboveMinimum($company, $productId, $livePrice, $minimum, $dryRun);
-            if ($fix === 'due') {
-                if ($dryRun) {
-                    return $result + ['status' => 'would_fix_price', 'new_price' => round($minimum, 2)];
-                }
-                $this->client->requestApi('DELETE', $path, [], $company);
-                $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, round($minimum, 2))], $company);
-                if (!is_array($response) || ($response['_request_failed'] ?? false)) {
-                    $error = 'price_fix_failed' . $this->lastErrorText();
-                    $this->remember($productId, 'failed', $error, $minimum, $maximum);
-                    return $result + ['status' => 'failed', 'error' => $error];
-                }
-                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', '', 'text', 'mercadolivre');
-                $this->remember($productId, 'price_fixed', 'automation_removed_after_hours', $minimum, $maximum);
-                return $result + ['status' => 'price_fixed', 'new_price' => round($minimum, 2)];
-            }
-        }
         if ($dryRun) {
             if (MercadoLivrePricingAutomation::currentRule(is_array($current) ? $current : null) === null
                 && $this->pickItemRule($company, $itemId) === null) {
@@ -386,28 +369,6 @@ class MercadoLivrePricingAutomationService
         return $summary;
     }
 
-    /** Tracks since when an automated listing is above its minimum: 'due' when longer than the configured hours. */
-    private function stuckAboveMinimum(People $company, int $productId, float $livePrice, float $minimum, bool $dryRun): string
-    {
-        $hours = $this->configService->getConfig($company, 'auto-manage-price-fix-after-hours');
-        $hours = is_numeric(trim((string) $hours, '" ')) ? (float) trim((string) $hours, '" ') : 24.0;
-        $since = trim((string) ($this->extraDataService->getExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since') ?? ''));
-        if ($hours <= 0 || round($livePrice, 2) <= round($minimum, 2)) {
-            if ($since !== '' && !$dryRun) {
-                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', '', 'text', 'mercadolivre');
-            }
-            return 'ok';
-        }
-        if ($since === '') {
-            if (!$dryRun) {
-                $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, 'pricing_above_min_since', date('c'), 'text', 'mercadolivre');
-            }
-            return 'waiting';
-        }
-
-        return MercadoLivrePricingAutomation::fixDue(strtotime($since) ?: time(), time(), $hours) ? 'due' : 'waiting';
-    }
-
     /**
      * Floor of a relinked product = price of the active listing today (the closed listing price is not the price of
      * the product today). Only products that have a floor.
@@ -457,6 +418,47 @@ class MercadoLivrePricingAutomationService
         }
 
         return $out;
+    }
+
+    /**
+     * Product whose ERP range comes from an estimated or unknown cost (#664, Luiz 2027-01-01: "estimado não existe
+     * mais"): nothing is raised and no range is pushed; the listing keeps its current price and the product is
+     * flagged (pricing_automation_status = needs_real_cost) to reconcile or create the real cost. Only the explicit
+     * lowering corrections of the command (--correct-from / --correct-to-floor) still apply, and they never raise.
+     *
+     * @param array{minimum: float, maximum: float, floor: bool, floor_price: ?float, real_cost: bool} $range
+     */
+    private function holdWithoutRealCost(int $productId, array $range, bool $dryRun, People $company): array
+    {
+        $itemId = $this->remoteItemId($productId);
+        $result = ['product_id' => $productId, 'item_id' => $itemId, 'min_price' => $range['minimum'], 'max_price' => $range['maximum'],
+            'floor' => $range['floor'], 'floor_price' => $range['floor_price'], 'raises_price' => false];
+        if ($itemId === '') {
+            return $result + ['status' => 'skipped', 'error' => 'missing_item_id'];
+        }
+        $target = null;
+        if ($this->snapshotPrice($itemId) !== null) {
+            $livePrice = $this->livePrice($company, $itemId);
+            $result['live_price'] = $livePrice;
+            $target = $livePrice !== null ? MercadoLivrePricingAutomation::correctionTarget($livePrice, 0.0, $this->snapshotPrice($itemId)) : null;
+        }
+        if ($target === null) {
+            if (!$dryRun) {
+                $this->remember($productId, 'needs_real_cost', 'estimated_cost_never_sets_price', $range['minimum'], $range['maximum']);
+            }
+            return $result + ['status' => 'needs_real_cost', 'error' => 'estimated_cost_never_sets_price'];
+        }
+        if ($dryRun) {
+            return $result + ['status' => 'would_correct', 'new_price' => $target];
+        }
+        $response = $this->client->requestApi('PUT', '/items/' . rawurlencode($itemId), ['json' => $this->pricePayload($company, $itemId, $target)], $company);
+        if (!is_array($response) || ($response['_request_failed'] ?? false)) {
+            $error = 'price_correction_failed' . $this->lastErrorText();
+            $this->remember($productId, 'failed', $error, $range['minimum'], $range['maximum']);
+            return $result + ['status' => 'failed', 'error' => $error];
+        }
+        $this->remember($productId, 'price_corrected', 'estimated_cost_never_sets_price', $range['minimum'], $range['maximum']);
+        return $result + ['status' => 'price_corrected', 'new_price' => $target];
     }
 
     private function pickItemRule(People $company, string $itemId): ?string
