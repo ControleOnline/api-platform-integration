@@ -11,8 +11,8 @@ namespace WebhookReceiver;
  * (webhooks/{provider}/events/{id}) and answers 2xx at once. All business logic runs in the API,
  * fed by the worker (webhook-worker/). Signature is checked here only for providers whose secret is global
  * (env WEBHOOK_SECRET_*, see SIGNATURES); per-tenant secrets (Asaas token, iFood/Uber keys kept in the tenant
- * database) are checked by the real handler when the worker processes the event. GitHub has no per-tenant secret,
- * so without WEBHOOK_SECRET_GITHUB its deliveries are refused here (SECRET_REQUIRED).
+ * database) are checked by the real handler when the worker processes the event. GitHub and Clicksign have no
+ * per-tenant secret, so without their WEBHOOK_SECRET_* their deliveries are refused here (SECRET_REQUIRED).
  *
  * iFood KEEPALIVE is the only delivery answered with content: iFood keeps online the stores listed in the
  * answer (see ifoodKeepalive).
@@ -56,10 +56,10 @@ final class Receiver
     ];
 
     /**
-     * Providers refused with 503 when their global secret is missing (api-platform-integration#492): that secret is
-     * their only proof of origin, so an unchecked delivery would be a forged event stored as a real one.
+     * Providers refused with 503 when their global secret is missing (api-platform-integration#492, #494): that secret
+     * is their only proof of origin, so an unchecked delivery would be a forged event stored as a real one.
      */
-    private const SECRET_REQUIRED = ['github'];
+    private const SECRET_REQUIRED = ['github', 'clicksign'];
 
     /** One KEEPALIVE per interval still goes to the API: its monitor alerts after 15 minutes without iFood (#390). */
     private const KEEPALIVE_SAMPLE_SECONDS = 300;
