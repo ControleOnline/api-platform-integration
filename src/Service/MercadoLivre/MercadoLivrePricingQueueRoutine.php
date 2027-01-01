@@ -54,13 +54,19 @@ class MercadoLivrePricingQueueRoutine implements MaintenanceRoutineInterface
                 $result = $company instanceof People
                     ? $this->pricing->syncCompany($company, $batch, count($batch))
                     : ['skipped_reason' => 'company_not_found'];
-                // The outcome of each stock (also a failure) is kept in the product extra data
-                // (pricing_automation_*): a stock is not retried forever, the next trigger queues it again.
-                $this->queue->ack($companyId, $batch);
                 unset($result['results']);
                 $summary[(string) $companyId] = ['queued' => count($ids), 'processed' => count($batch)] + $result;
             } catch (\Throwable $exception) {
-                $summary[(string) $companyId] = ['error' => $exception->getMessage()];
+                $summary[(string) $companyId] = ['queued' => count($ids), 'processed' => 0, 'error' => $exception->getMessage()];
+            } finally {
+                // Acked also when the batch failed (#664 QA): a failing batch is never retried every minute forever.
+                // The outcome of each stock is kept in the product extra data (pricing_automation_*) and the next
+                // trigger (ERP range change) queues the stock again.
+                try {
+                    $this->queue->ack($companyId, $batch);
+                } catch (\Throwable $exception) {
+                    $summary[(string) $companyId]['ack_error'] = $exception->getMessage();
+                }
             }
         }
 
