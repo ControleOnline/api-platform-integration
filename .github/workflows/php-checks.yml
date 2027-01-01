@@ -50,7 +50,9 @@ jobs:
           });
           PHP
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingAutomationTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload.php tests/Service/MercadoLivrePricingSingleRoutineTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/ManagerPushRulesTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/OAuthRedirectBaseTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentScanRulesTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreShipmentSummaryTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/MercadoLivreFullStockRulesTest.php
@@ -91,6 +93,7 @@ jobs:
           composer require --dev --no-interaction --no-progress symfony/http-client >/dev/null
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Shopee/ShopeeClientTest.php
           vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpListingBuilderTest.php
+          vendor/bin/phpunit --bootstrap /tmp/autoload.php tests/Service/Amazon/AmazonSpAttributeResolverTest.php
       - name: Webhook receiver, worker without database, API batch endpoint (api-platform-integration#455)
         run: |
           set -e
