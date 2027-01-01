@@ -1,30 +1,37 @@
 {
-  "version": "1.0.162",
+  "version": "1.0.163",
   "rc": 1,
-  "branch": "rc/1.0.162-rc.1",
+  "branch": "rc/1.0.163-rc.1",
   "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
-  "baseStaging": "6a2bf743e678b305b2fb5fa95bb8e102ea349b26",
+  "baseStaging": "9eca53eb27ff098195a86de6233608e99488aa8a",
   "tasks": [
-    758
+    664
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#758",
-    "ControleOnline/ui-common#402"
+    "ControleOnline/api-platform-integration#664"
   ],
+  "preservedTasks": [
+    758
+  ],
+  "preservedRc": "rc/1.0.162-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "5ecc35e7a3822e08b1550909a615c8665d65931d"
+    "ControleOnline/api-platform-integration": "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
   },
   "sources": {
-    "pr-759": [
-      "12437823283f9e5ce3519c2e7a11e7c11bb63cc5"
-    ],
-    "pr-760": [
-      "853dfdb6d4c904d66d7b6e0680d032ed5c829417"
+    "task-664": [
+      "c06b7f499920024dcd96ccede55c85208b9cb50b",
+      "6746c629c3cec0009236068fb0527a4f4c30a1c7"
     ]
   },
-  "validation": "origin/master 5ecc35e (RC 1.0.160-rc.1 #492/#494, = staging) + cherry-pick -x so das migrations da ui-common#402: Version20270101170000 (PR #759) e Version20270101183000 (PR #760), aceitas pelo DBA; blobs identicos ao dev 9b0a173. Alteracao de .release/rc-manifest.json do PR #760 fora (divergencia master/dev). 1.0.161 reservada pela RC #352 (PR #765/#766).",
+  "picks": {
+    "task-664": [
+      "fb2d5f103a164fb96ff3072a6346cff902916738",
+      "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
+    ]
+  },
+  "validation": "origin/master 5ecc35e + cherry-pick -x of the two #664 commits (c06b7f4 single ML price routine/Firebase queue per stock, 6746c62 maintenance service split + ack in finally); the 11 touched files are blob-identical to task-664 5b4e6cc accepted by QA and Security. No migration/Doctrine mapping (DBA gate n/a). Snapshot-merged over staging preserving rc/1.0.162-rc.1 (#758 migrations). 1.0.161 reserved by PR #765/#766. Burn/promotion scope split to #767 (not in this RC).",
   "baseTag": "v1.0.160-rc.1",
   "force_deploy": true
 }
