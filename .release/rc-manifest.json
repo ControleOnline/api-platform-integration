@@ -1,27 +1,40 @@
 {
-  "version": "1.0.164",
-  "rc": 1,
-  "branch": "rc/1.0.164-rc.1",
-  "baseMaster": "7ff0ff84bd72aad782e7500d4100abbb5292c4db",
-  "baseStaging": "12d4e5063a45ffd4546cb75575b03efc12e34c7c",
+  "version": "1.0.165",
+  "rc": 2,
+  "branch": "rc/1.0.165-rc.2",
+  "baseMaster": "4cb58ade3c32cc526187dcbdf4c4c5e7961fe7fe",
+  "baseStaging": "c50d374d9ae41f20458f801080c0e1b79933575a",
   "tasks": [
-    352
+    604
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#352"
+    "ControleOnline/api-platform-integration#604"
   ],
+  "supersedes": "rc/1.0.165-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "f5886efab0f2ad26e6a58881138e4c1ddcc7ff2d"
+    "ControleOnline/api-platform-integration": "18e1f76103579e888656161ab9c2e7d26531d11e"
   },
   "sources": {
-    "task-352": [
-      "4c3fd4bb7b1f492f6466374b0b0a7937791cb6b1",
-      "9d8aa843306cf16bd6c9df4ddf4289b7cc514b07",
-      "8c6883935ebb9994a2e8e5830c871347c90d6400"
+    "task-604": [
+      "d73a725ff217acd503ea0beccb55216ee314e731",
+      "e5614310cb7580f59b809601dfdc594e5e9759ea"
     ]
   },
-  "validation": "Replaces rc/1.0.161-rc.2 (conflicted after 1.0.163 reached master). shopee:publish links existing shop items by SKU instead of creating duplicates (PR #762, tests/Service/Shopee/ShopeePublisherTest.php). OAUTH_SHOPEE_REDIRECT_BASE moves only the Shopee OAuth return to auth.controleonline.com (PR #773, tests/Service/OAuthRedirectBaseTest.php).",
-  "baseTag": "v1.0.163-rc.1"
+  "picks": {
+    "task-604": [
+      "8f6651667a01d3ddf68f17eaa2ce73d845c8a596",
+      "18e1f76103579e888656161ab9c2e7d26531d11e"
+    ]
+  },
+  "alreadyInMaster": {
+    "task-604": [
+      "8b6649d",
+      "e8c82fa"
+    ]
+  },
+  "validation": "Replaces rc/1.0.165-rc.1 (conflicted after rc/1.0.164-rc.1 #352 reached master/staging at 02:17Z via PR #779/#780). origin/master 4cb58ad (tree == staging) + cherry-pick -x of the same two #604 commits. PriceIntelligence src/tests are blob-identical to task-604 tip 6b13d34 accepted by QA and Security; only other diff vs task tip is dev-only Amazon #613 (not included). No migration/Doctrine mapping (DBA gate n/a).",
+  "baseTag": "v1.0.164-rc.1",
+  "force_deploy": true
 }
