@@ -34,6 +34,9 @@ class MercadoLivrePricingAutomationService
         private readonly ConfigService $configService,
         // Injected so its constructor installs the token refresher on the shared client.
         private readonly MercadoLivreService $mercadoLivreService,
+        // Policy + Full burn and promotion steps of the same routine (#72, #767), split out to keep this class small.
+        private readonly MercadoLivrePricingPolicyStep $policyStep,
+        private readonly MercadoLivrePromotionStep $promotionStep,
     ) {}
 
     /**
@@ -79,7 +82,7 @@ class MercadoLivrePricingAutomationService
             // sold below the known total cost). The burn only goes below it through the policy burn ceiling, which
             // needs the proven Full age and total cost (api-platform-integration#767, api-platform-products#26).
             // Competition/catalog policy (api-platform-products#72): may move the minimum, never below the ERP minimum.
-            $policy = $this->policyDecision($company, $productId, $range['minimum']);
+            $policy = $this->policyStep->decide($company, $productId, $range, $this);
             if ($policy !== null && ($policy['action'] ?? '') === 'set_minimum' && ($policy['mode'] ?? '') === 'apply') {
                 $range['minimum'] = (float) $policy['new_minimum'];
                 $range['maximum'] = max($range['maximum'], $range['minimum']);
@@ -92,6 +95,19 @@ class MercadoLivrePricingAutomationService
                         json_encode($policy + ['result' => $result['status']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'text', 'mercadolivre');
                 }
             }
+            $applied = !in_array($result['status'], ['failed', 'skipped'], true);
+            if (!$dryRun && $applied) {
+                $this->policyStep->rememberBurnStage($productId, $policy);
+            }
+            // Promotions come out of the same calculation (#767): never below the minimum just pushed nor the total cost.
+            if ($applied && ($result['item_id'] ?? '') !== '') {
+                $promotion = $this->promotionStep->run($company, $productId, (string) $result['item_id'], (float) $result['min_price'], $policy, $dryRun);
+                if ($promotion !== null) {
+                    $result['promotion'] = $promotion;
+                    $key = 'promotion_' . $promotion['action'] . '_' . ($promotion['result'] ?? $promotion['reason'] ?? 'none');
+                    $summary['promotions'][$key] = ($summary['promotions'][$key] ?? 0) + 1;
+                }
+            }
             $summary[$result['status']] = ($summary[$result['status']] ?? 0) + 1;
             if ($policy !== null) {
                 $key = 'policy_' . ($policy['action'] === 'set_minimum' ? $policy['mode'] . '_' . ($policy['rule'] ?? 'none') : ($policy['reason'] ?? 'none'));
@@ -101,62 +117,6 @@ class MercadoLivrePricingAutomationService
         }
 
         return $summary;
-    }
-
-    private ?MercadoLivreCompetitionStore $competitionStore = null;
-    /** @var array{0: mixed, 1: mixed}|null company config and product overrides of the price automation (#72) */
-    private ?array $policySettings = null;
-
-    /**
-     * Decision of the competition/catalog policy for one product (api-platform-products#72), as the registry line
-     * (MercadoLivreAutoPricingPolicy::record). Null when the products package does not have the policy or the
-     * listing was never read (no competition reading = nothing to decide).
-     *
-     * Facts: the ERP minimum is the current minimum (and the floor, since the cost is only an estimate: the policy
-     * never lowers below it). The raise of a listing outside the catalog is only applied when the company saved
-     * its own outsideCatalog rule in the screen; with the default it stays a suggestion.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function policyDecision(People $company, int $productId, float $erpMinimum): ?array
-    {
-        $policyClass = 'ControleOnline\\Service\\AutoManage\\MercadoLivreAutoPricingPolicy';
-        $settingsClass = 'ControleOnline\\Service\\AutoManage\\MercadoLivreAutoPricingSettings';
-        if (!class_exists($policyClass) || !class_exists($settingsClass)) {
-            return null;
-        }
-        $this->competitionStore ??= new MercadoLivreCompetitionStore($this->entityManager, $this->extraDataService);
-        $reading = $this->competitionStore->find($productId);
-        if (!is_array($reading) || ($reading['status'] ?? '') === '') {
-            return null;
-        }
-
-        $this->policySettings ??= [
-            $this->configService->getConfig($company, $settingsClass::CONFIG_KEY),
-            $this->configService->getConfig($company, $settingsClass::OVERRIDES_KEY),
-        ];
-        $settings = $settingsClass::resolve($this->policySettings[0], $this->policySettings[1], $productId);
-        $catalog = ($reading['no_data_reason'] ?? null) !== 'not_in_catalog';
-        $decision = $policyClass::decide($settings, [
-            'catalog' => $catalog,
-            'current_price' => is_numeric($reading['our_price'] ?? null) ? (float) $reading['our_price'] : null,
-            'current_minimum' => $erpMinimum,
-            'competition' => [
-                'status' => $reading['status'] ?? null,
-                'price_to_win' => $reading['price_to_win'] ?? null,
-                'best_competitor_price' => is_array($reading['best_competitor'] ?? null) ? ($reading['best_competitor']['price'] ?? null) : null,
-            ],
-            'total_cost' => null,
-            'cost_proven' => false,
-            'in_full' => false,
-            'full_age_days' => null,
-        ]);
-        if (($decision['rule'] ?? null) === 'outside_catalog' && !self::companyHasOutsideCatalogRule($this->policySettings[0])) {
-            $decision['mode'] = 'suggest';
-        }
-        $record = $policyClass::record($decision, (string) ($reading['item_id'] ?? ''), new \DateTimeImmutable());
-
-        return $record + ['read_at' => $reading['read_at'] ?? null];
     }
 
     /** True when the company config of the price automation has its own outsideCatalog.abovePct (#72). */
@@ -178,7 +138,10 @@ class MercadoLivrePricingAutomationService
     {
         $sql = "SELECT pi.id, pi.product_id, pi.minimum_price, pi.maximum_price, p.price_floor,
                        JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.price_floor_active')) AS floor_active,
-                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.cost_source')) AS cost_source
+                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.cost_source')) AS cost_source,
+                       JSON_UNQUOTE(JSON_EXTRACT(pi.auto_manage_log, '$.pricing_status')) AS pricing_status,
+                       JSON_EXTRACT(pi.auto_manage_log, '$.price_components') AS price_components,
+                       i.type AS inventory_type
                 FROM product_inventory pi
                 INNER JOIN product p ON p.id = pi.product_id
                 INNER JOIN inventory i ON i.id = pi.inventory_id
@@ -204,11 +167,22 @@ class MercadoLivrePricingAutomationService
             $floorPrice = is_numeric($row['price_floor'] ?? null) && (float) $row['price_floor'] > 0 ? (float) $row['price_floor'] : null;
             // Every stock of the product must come from a real cost: one estimated stock holds the product.
             $realCost = MercadoLivrePricingAutomation::hasRealCost($row['cost_source'] ?? null, $floor) && ($ranges[$productId]['real_cost'] ?? true);
-            if (!isset($ranges[$productId]) || $minimum > $ranges[$productId]['minimum']) {
-                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($ranges[$productId]['floor'] ?? false), 'floor_price' => $floorPrice, 'real_cost' => $realCost];
+            $isFull = $row['inventory_type'] === 'fulfillment';
+            $components = is_string($row['price_components'] ?? null) ? json_decode($row['price_components'], true) : null;
+            // Cost components of the burn (#767): the Full stock's own components win, else the stock of the range.
+            $cost = ['components' => is_array($components) ? $components : null, 'pricing_status' => $row['pricing_status'] !== null ? (string) $row['pricing_status'] : null, 'cost_minimum' => $minimum];
+            $previous = $ranges[$productId] ?? null;
+            if ($previous === null || $minimum > $previous['minimum']) {
+                $ranges[$productId] = ['minimum' => $minimum, 'maximum' => $maximum, 'floor' => $floor || ($previous['floor'] ?? false), 'floor_price' => $floorPrice, 'real_cost' => $realCost,
+                    'in_full' => $isFull || ($previous['in_full'] ?? false)]
+                    + ($previous !== null && !empty($previous['cost_from_full']) && !$isFull ? array_intersect_key($previous, ['components' => 1, 'pricing_status' => 1, 'cost_minimum' => 1, 'cost_from_full' => 1]) : $cost + ['cost_from_full' => $isFull]);
             } else {
                 $ranges[$productId]['floor'] = $ranges[$productId]['floor'] || $floor;
                 $ranges[$productId]['real_cost'] = $realCost;
+                $ranges[$productId]['in_full'] = $ranges[$productId]['in_full'] || $isFull;
+                if ($isFull && empty($ranges[$productId]['cost_from_full'])) {
+                    $ranges[$productId] = $cost + ['cost_from_full' => true] + $ranges[$productId];
+                }
             }
         }
 
@@ -289,7 +263,6 @@ class MercadoLivrePricingAutomationService
     {
         return $this->snapshotPrices !== null && isset($this->snapshotPrices[$itemId]) ? (float) $this->snapshotPrices[$itemId] : null;
     }
-
 
     /**
      * Product whose ERP range comes from an estimated or unknown cost (#664, Luiz 2027-01-01: "estimado não existe
@@ -412,7 +385,6 @@ class MercadoLivrePricingAutomationService
 
         return round((float) $item['price'], 2);
     }
-
 
     /** Mercado Livre item id linked to the product (extra data id, or code), or an empty string. */
     public function remoteItemId(int $productId): string
