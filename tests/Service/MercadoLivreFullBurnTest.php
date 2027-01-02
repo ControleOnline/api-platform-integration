@@ -3,9 +3,9 @@
 namespace ControleOnline\Integration\Tests\Service;
 
 use ControleOnline\Service\MercadoLivre\MercadoLivreFullBurn as Burn;
-use ControleOnline\Service\MercadoLivre\MercadoLivrePricingAutomationService as Pricing;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePricingQueueKeys as Q;
 use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionPilot as Pilot;
+use ControleOnline\Service\MercadoLivre\MercadoLivrePromotionStep as PromotionStep;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -169,13 +169,13 @@ class MercadoLivreFullBurnTest extends TestCase
 
     public function testPromotionWritesOnlyWithThePilotSavedByTheCompany(): void
     {
-        self::assertFalse(Pricing::companyHasPromotionPilot(null));
-        self::assertFalse(Pricing::companyHasPromotionPilot('{"strategy":"match"}'));
-        self::assertFalse(Pricing::companyHasPromotionPilot('{"promotions":{"pilot":false}}'));
-        self::assertTrue(Pricing::companyHasPromotionPilot('{"promotions":{"pilot":true}}'));
-        self::assertTrue(Pricing::companyHasPromotionPilot(null, '{"7":{"promotions":{"pilot":"1"}}}', 7));
+        self::assertFalse(PromotionStep::companyHasPromotionPilot(null));
+        self::assertFalse(PromotionStep::companyHasPromotionPilot('{"strategy":"match"}'));
+        self::assertFalse(PromotionStep::companyHasPromotionPilot('{"promotions":{"pilot":false}}'));
+        self::assertTrue(PromotionStep::companyHasPromotionPilot('{"promotions":{"pilot":true}}'));
+        self::assertTrue(PromotionStep::companyHasPromotionPilot(null, '{"7":{"promotions":{"pilot":"1"}}}', 7));
         // The product override wins over the company.
-        self::assertFalse(Pricing::companyHasPromotionPilot('{"promotions":{"pilot":true}}', ['7' => ['promotions' => ['pilot' => false]]], 7));
+        self::assertFalse(PromotionStep::companyHasPromotionPilot('{"promotions":{"pilot":true}}', ['7' => ['promotions' => ['pilot' => false]]], 7));
     }
 
     public function testPromotionBelowTheFloorIsLeftAndActiveOneIsKept(): void
