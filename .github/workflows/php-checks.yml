@@ -141,6 +141,7 @@ jobs:
           (cat /tmp/autoload.php; cat /tmp/quote-store.php) > /tmp/autoload-quotes.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload-quotes.php tests/Service/ComprasParaguai/ComprasParaguaiQuotesTest.php
           vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload-quotes.php tests/Service/PriceIntelligence/PriceIntelligenceTest.php
+          vendor/bin/phpunit --fail-on-skipped --bootstrap /tmp/autoload-quotes.php tests/Service/PriceIntelligence/ChannelPricingTest.php
       - name: Device push token, recipient preferences and one app per phone (SQLite, api-platform-integration#375 #420, app-community#2182)
         run: |
           set -e
