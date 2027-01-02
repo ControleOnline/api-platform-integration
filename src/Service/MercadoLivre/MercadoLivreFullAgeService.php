@@ -48,7 +48,7 @@ class MercadoLivreFullAgeService
     public function storeState(int $productId, array $state): void
     {
         $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, MercadoLivreFullBurn::STATE_FIELD,
-            json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'text', 'mercadolivre');
+            MercadoLivreFullBurn::storable($state, false), 'text', 'mercadolivre');
     }
 
     /**
@@ -72,10 +72,10 @@ class MercadoLivreFullAgeService
         }
         if ($store) {
             $this->extraDataService->upsertExtraDataValue(self::CONTEXT, 'Product', $productId, MercadoLivreFullBurn::AGE_FIELD,
-                json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'text', 'mercadolivre');
+                MercadoLivreFullBurn::storable($record, true), 'text', 'mercadolivre');
         }
 
-        return $record;
+        return $record; // full record (with the per-inventory detail) for the command output; stored compact
     }
 
     /** @param array<string, mixed> $item @return list<string> inventory_ids of the listing (one per variation) */
