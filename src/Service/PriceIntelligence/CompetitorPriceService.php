@@ -7,7 +7,7 @@ use ControleOnline\Library\PriceIntelligence\CompetitorSourceException;
 
 /**
  * Competitor prices kept as orders of type "competitor_price" (api-platform-integration#604): one order per company and
- * channel, one item per supplier item ("ref"). Collected from a CompetitorSource or typed by the user.
+ * channel, one item per supplier item or own product ("ref"). Collected from a CompetitorSource or typed by the user.
  */
 class CompetitorPriceService
 {
@@ -110,6 +110,11 @@ class CompetitorPriceService
                 continue;
             }
             $summary['read']++;
+            // The company's own listings are not competitors (own products are read too, #604).
+            $own = (array) ($item['own_items'] ?? []);
+            if ($own !== []) {
+                $offers = array_values(array_filter($offers, static fn (array $o): bool => !in_array((string) ($o['item'] ?? ''), $own, true)));
+            }
             if ($config['only_registered'] && $registered !== []) {
                 $offers = array_values(array_filter($offers, static fn (array $o): bool => isset($registered[$o['seller']])));
             }
