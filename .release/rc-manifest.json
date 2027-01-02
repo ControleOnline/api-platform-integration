@@ -1,40 +1,30 @@
 {
-  "version": "1.0.165",
-  "rc": 2,
-  "branch": "rc/1.0.165-rc.2",
-  "baseMaster": "4cb58ade3c32cc526187dcbdf4c4c5e7961fe7fe",
-  "baseStaging": "c50d374d9ae41f20458f801080c0e1b79933575a",
+  "version": "1.0.160",
+  "rc": 1,
+  "branch": "rc/1.0.160-rc.1",
+  "baseMaster": "ae508448304ede91d85806db2751fb6bf457964e",
   "tasks": [
-    604
+    492,
+    494
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#604"
+    "ControleOnline/api-platform-integration#492",
+    "ControleOnline/api-platform-integration#494"
   ],
-  "supersedes": "rc/1.0.165-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "18e1f76103579e888656161ab9c2e7d26531d11e"
+    "ControleOnline/api-platform-integration": "477ea28bb42c4e69a607a92d60b2d749f9257125"
   },
   "sources": {
-    "task-604": [
-      "d73a725ff217acd503ea0beccb55216ee314e731",
-      "e5614310cb7580f59b809601dfdc594e5e9759ea"
+    "task-492": [
+      "61060d0b9fab661acacfa731db30916cb1743a1d"
+    ],
+    "task-494": [
+      "477ea28bb42c4e69a607a92d60b2d749f9257125"
     ]
   },
-  "picks": {
-    "task-604": [
-      "8f6651667a01d3ddf68f17eaa2ce73d845c8a596",
-      "18e1f76103579e888656161ab9c2e7d26531d11e"
-    ]
-  },
-  "alreadyInMaster": {
-    "task-604": [
-      "8b6649d",
-      "e8c82fa"
-    ]
-  },
-  "validation": "Replaces rc/1.0.165-rc.1 (conflicted after rc/1.0.164-rc.1 #352 reached master/staging at 02:17Z via PR #779/#780). origin/master 4cb58ad (tree == staging) + cherry-pick -x of the same two #604 commits. PriceIntelligence src/tests are blob-identical to task-604 tip 6b13d34 accepted by QA and Security; only other diff vs task tip is dev-only Amazon #613 (not included). No migration/Doctrine mapping (DBA gate n/a).",
-  "baseTag": "v1.0.164-rc.1",
-  "force_deploy": true
+  "supersedes": "rc/1.0.159-rc.1",
+  "validation": "Webhooks fail-closed: GitHub (#492) and Clicksign (#494) — receiver 503 without WEBHOOK_SECRET_*, 401 forged/unsigned; ClickSignController public route verifies Content-Hmac (503/401/202).",
+  "baseTag": "v1.0.159-rc.1"
 }
