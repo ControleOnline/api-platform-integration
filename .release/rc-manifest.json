@@ -1,37 +1,44 @@
 {
-  "version": "1.0.163",
+  "version": "1.0.165",
   "rc": 1,
-  "branch": "rc/1.0.163-rc.1",
-  "baseMaster": "5ecc35e7a3822e08b1550909a615c8665d65931d",
-  "baseStaging": "9eca53eb27ff098195a86de6233608e99488aa8a",
+  "branch": "rc/1.0.165-rc.1",
+  "baseMaster": "7ff0ff84bd72aad782e7500d4100abbb5292c4db",
+  "baseStaging": "12d4e5063a45ffd4546cb75575b03efc12e34c7c",
   "tasks": [
-    664
+    604
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#664"
+    "ControleOnline/api-platform-integration#604"
   ],
   "preservedTasks": [
+    664,
     758
   ],
-  "preservedRc": "rc/1.0.162-rc.1",
+  "preservedRc": "rc/1.0.163-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
+    "ControleOnline/api-platform-integration": "ac514c71cf0bf92e288ec7df0748ffbf97cb4445"
   },
   "sources": {
-    "task-664": [
-      "c06b7f499920024dcd96ccede55c85208b9cb50b",
-      "6746c629c3cec0009236068fb0527a4f4c30a1c7"
+    "task-604": [
+      "d73a725ff217acd503ea0beccb55216ee314e731",
+      "e5614310cb7580f59b809601dfdc594e5e9759ea"
     ]
   },
   "picks": {
-    "task-664": [
-      "fb2d5f103a164fb96ff3072a6346cff902916738",
-      "60780f54e9ba9cdc6f78bfdf8ceda1015697a6ae"
+    "task-604": [
+      "3a628998277b18a5ecd05547156d532469563a8c",
+      "ac514c71cf0bf92e288ec7df0748ffbf97cb4445"
     ]
   },
-  "validation": "origin/master 5ecc35e + cherry-pick -x of the two #664 commits (c06b7f4 single ML price routine/Firebase queue per stock, 6746c62 maintenance service split + ack in finally); the 11 touched files are blob-identical to task-664 5b4e6cc accepted by QA and Security. No migration/Doctrine mapping (DBA gate n/a). Snapshot-merged over staging preserving rc/1.0.162-rc.1 (#758 migrations). 1.0.161 reserved by PR #765/#766. Burn/promotion scope split to #767 (not in this RC).",
-  "baseTag": "v1.0.160-rc.1",
+  "alreadyInMaster": {
+    "task-604": [
+      "8b6649d",
+      "e8c82fa"
+    ]
+  },
+  "validation": "origin/master 7ff0ff8 (tree == staging) + cherry-pick -x of the two #604 commits not yet in master (d73a725 per-channel floor/target from API fees + read-only report, e561431 base cost = product current cost). The 15 PHP files are blob-identical to task-604 tip 6b13d34 accepted by QA (PHP checks @ 717c466/6b13d34) and Security (dev @ 8429370). php-checks.yml differs only by two dev-only test lines of other tasks (#613 Amazon resolver, Shopee OAuth redirect). No migration/Doctrine mapping (DBA gate n/a). Raw SQL on product/product_people only. 1.0.164 reserved by rc/1.0.164-rc.1 (#352, PR #779/#780, not included).",
+  "baseTag": "v1.0.163-rc.1",
   "force_deploy": true
 }
