@@ -25,9 +25,17 @@ class AmazonSpListingPublisher
     private const LISTINGS = '/listings/2021-08-01/items/';
     public const CONFIG_DEFAULT_PRODUCT_TYPE = 'amazon-default-product-type';
     public const CONFIG_DEFAULT_BRAND = 'amazon-default-brand';
+    /** Per-product overrides, extra data Amazon/Product (api-platform-integration#613). */
+    public const FIELD_PRODUCT_TYPE = 'product_type';
+    public const FIELD_BRAND = 'brand';
+    private const ML_CONTEXT = 'MercadoLivre';
 
     /** @var array<string, list<string>|null> */
     private array $requiredCache = [];
+    /** @var array<int, array{id: int, name: string, parent_id: int, remote_id: string}|null> */
+    private array $categoryCache = [];
+    /** @var array{map: array<string, mixed>, type: string, brand: string}|null */
+    private ?array $companyAttributes = null;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -51,6 +59,8 @@ class AmazonSpListingPublisher
             return ['success' => false, 'error' => 'not_connected', 'dry_run' => false];
         }
         $limit = $apply ? 1 : max(1, $limit);
+        $this->companyAttributes = null;
+        $this->categoryCache = [];
         $marketplaceId = $this->amazonSpService->marketplaceIds($company)[0];
         $quantities = $this->stockSource->quantities($company, $skus, 5000);
 
@@ -76,7 +86,10 @@ class AmazonSpListingPublisher
             foreach ($built['issues'] as $issue) {
                 $issueTotals[$issue] = ($issueTotals[$issue] ?? 0) + 1;
             }
-            $row = ['sku' => $sku, 'mode' => $built['mode'], 'ready' => $built['ready'], 'issues' => $built['issues'], 'quantity' => $input['quantity'], 'price' => $input['price']];
+            $row = [
+                'sku' => $sku, 'mode' => $built['mode'], 'ready' => $built['ready'], 'issues' => $built['issues'], 'quantity' => $input['quantity'], 'price' => $input['price'],
+                'product_type' => $input['product_type'], 'product_type_source' => $input['product_type_source'], 'brand' => $input['brand'], 'brand_source' => $input['brand_source'],
+            ];
             if ($apply && $built['ready']) {
                 $row['publish'] = $this->publish($company, $sku, $built['payload'], $marketplaceId);
                 $counts['published'] += !empty($row['publish']['published']) ? 1 : 0;
@@ -126,6 +139,15 @@ class AmazonSpListingPublisher
             }
         }
 
+        $source = $this->attributeSource($product);
+        $settings = $this->companyAttributes ??= [
+            'map' => AmazonSpAttributeResolver::map($this->configService->getConfig($company, AmazonSpAttributeResolver::CONFIG_PRODUCT_TYPE_MAP)),
+            'type' => $this->config($company, self::CONFIG_DEFAULT_PRODUCT_TYPE),
+            'brand' => $this->config($company, self::CONFIG_DEFAULT_BRAND),
+        ];
+        $productType = AmazonSpAttributeResolver::productType($source['product_type'], $source['category_path'], $settings['map'], $settings['type']);
+        $brand = AmazonSpAttributeResolver::brand($source['brand'], $source['ml_attributes'], $settings['brand']);
+
         return [
             'sku' => trim((string) $product->getSku()),
             'title' => mb_substr(trim((string) $product->getProduct()), 0, 200),
@@ -134,8 +156,10 @@ class AmazonSpListingPublisher
             'quantity' => $quantity,
             'gtins' => array_values(array_unique(array_column($codes, 'code'))),
             'images' => $images,
-            'brand' => $this->config($company, self::CONFIG_DEFAULT_BRAND),
-            'product_type' => $this->config($company, self::CONFIG_DEFAULT_PRODUCT_TYPE) ?: null,
+            'brand' => $brand['value'] ?? '',
+            'brand_source' => $brand['source'] ?? null,
+            'product_type' => $productType['value'] ?? null,
+            'product_type_source' => $productType['source'] ?? null,
             'asin' => null,
             'required_attributes' => null,
         ];
@@ -158,7 +182,11 @@ class AmazonSpListingPublisher
             $item = $result['data']['items'][0] ?? null;
             if (!empty($result['success']) && is_array($item) && !empty($item['asin'])) {
                 $input['asin'] = (string) $item['asin'];
-                $input['product_type'] = (string) ($item['productTypes'][0]['productType'] ?? '') ?: $input['product_type'];
+                $catalogType = (string) ($item['productTypes'][0]['productType'] ?? '');
+                if ($catalogType !== '') {
+                    $input['product_type'] = $catalogType;
+                    $input['product_type_source'] = 'amazon_catalog';
+                }
                 break;
             }
         }
@@ -227,6 +255,116 @@ class AmazonSpListingPublisher
         }
 
         return $errors;
+    }
+
+    /**
+     * ERP data the productType/brand resolution reads: overrides and brand (extra data), the ML listing stored by
+     * the ML import (showcase item settings: attributes, category) and the ML category path (product categories).
+     *
+     * @return array{product_type: string, brand: string, category_path: list<array{id: string, name: string}>, ml_attributes: list<array<string, mixed>>}
+     */
+    private function attributeSource(Product $product): array
+    {
+        $db = $this->entityManager->getConnection();
+        $productId = (int) $product->getId();
+        $out = ['product_type' => '', 'brand' => '', 'category_path' => [], 'ml_attributes' => []];
+        $mlCategoryId = '';
+        $brands = [];
+        $rows = $db->fetchAllAssociative(
+            "SELECT ef.context, ef.field_name, de.data_value
+               FROM extra_data de
+               JOIN extra_fields ef ON ef.id = de.extra_fields_id
+              WHERE de.entity_name = 'Product' AND de.entity_id = ? AND ef.field_name IN ('product_type', 'brand', 'marca', 'category_id')
+              ORDER BY de.id",
+            [$productId]
+        );
+        foreach ($rows as $row) {
+            $context = (string) $row['context'];
+            $field = (string) $row['field_name'];
+            $value = trim((string) $row['data_value']);
+            if ($value === '') {
+                continue;
+            }
+            if ($context === AmazonSpConnectionStore::APP_CONTEXT && $field === self::FIELD_PRODUCT_TYPE) {
+                $out['product_type'] = $value;
+            } elseif ($context === self::ML_CONTEXT && $field === 'category_id') {
+                $mlCategoryId = $value;
+            } elseif (in_array($field, ['brand', 'marca'], true)) {
+                // The Amazon override wins over a brand kept by another module.
+                $brands[$context === AmazonSpConnectionStore::APP_CONTEXT ? 0 : 1] ??= $value;
+            }
+        }
+        ksort($brands);
+        $out['brand'] = (string) (reset($brands) ?: '');
+
+        $mlCategoryName = '';
+        foreach ($db->fetchFirstColumn('SELECT settings FROM product_showcase_item WHERE product_id = ? ORDER BY id', [$productId]) as $json) {
+            $settings = json_decode((string) $json, true);
+            if (!is_array($settings) || ($settings['source'] ?? '') !== 'mercadolivre') {
+                continue;
+            }
+            $out['ml_attributes'] = is_array($settings['attributes'] ?? null) ? array_values($settings['attributes']) : [];
+            $mlCategoryId = $mlCategoryId !== '' ? $mlCategoryId : trim((string) ($settings['category_id'] ?? ''));
+            $mlCategoryName = trim((string) ($settings['category_name'] ?? ''));
+            break;
+        }
+
+        $best = [];
+        $linked = $db->fetchFirstColumn(
+            "SELECT c.id FROM product_category pc JOIN category c ON c.id = pc.category_id WHERE pc.product_id = ? AND c.context = 'products' ORDER BY pc.id",
+            [$productId]
+        );
+        foreach ($linked as $categoryId) {
+            $path = $this->categoryPath((int) $categoryId);
+            $leaf = end($path);
+            if ($leaf !== false && $mlCategoryId !== '' && $leaf['id'] === $mlCategoryId) {
+                $best = $path;
+                break;
+            }
+            if (count($path) > count($best)) {
+                $best = $path;
+            }
+        }
+        if ($best === [] && $mlCategoryId !== '') {
+            $best = [['id' => $mlCategoryId, 'name' => $mlCategoryName]];
+        }
+        $out['category_path'] = $best;
+
+        return $out;
+    }
+
+    /** @return list<array{id: string, name: string}> category and its parents, root first (id = ML category id when known) */
+    private function categoryPath(int $categoryId): array
+    {
+        $path = [];
+        $seen = [];
+        while ($categoryId > 0 && !isset($seen[$categoryId]) && count($path) < 10) {
+            $seen[$categoryId] = true;
+            if (!array_key_exists($categoryId, $this->categoryCache)) {
+                $row = $this->entityManager->getConnection()->fetchAssociative(
+                    "SELECT c.id, c.name, c.parent_id,
+                            (SELECT de.data_value FROM extra_data de JOIN extra_fields ef ON ef.id = de.extra_fields_id
+                              WHERE ef.context = ? AND ef.field_name = 'id' AND de.entity_name = 'Category' AND de.entity_id = c.id
+                              ORDER BY de.id DESC LIMIT 1) AS remote_id
+                       FROM category c WHERE c.id = ?",
+                    [self::ML_CONTEXT, $categoryId]
+                );
+                $this->categoryCache[$categoryId] = $row === false ? null : [
+                    'id' => (int) $row['id'], 'name' => (string) $row['name'], 'parent_id' => (int) ($row['parent_id'] ?? 0), 'remote_id' => trim((string) ($row['remote_id'] ?? '')),
+                ];
+            }
+            $category = $this->categoryCache[$categoryId];
+            if ($category === null) {
+                break;
+            }
+            // The generic "Mercado Livre" bucket is not a real category.
+            if ($category['name'] !== 'Mercado Livre' || $category['remote_id'] !== '') {
+                array_unshift($path, ['id' => $category['remote_id'], 'name' => $category['name']]);
+            }
+            $categoryId = $category['parent_id'];
+        }
+
+        return $path;
     }
 
     private function config(People $company, string $key): string
