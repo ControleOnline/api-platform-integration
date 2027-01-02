@@ -1,40 +1,38 @@
 {
-  "version": "1.0.165",
-  "rc": 2,
-  "branch": "rc/1.0.165-rc.2",
-  "baseMaster": "4cb58ade3c32cc526187dcbdf4c4c5e7961fe7fe",
-  "baseStaging": "c50d374d9ae41f20458f801080c0e1b79933575a",
+  "version": "1.0.166",
+  "rc": 1,
+  "branch": "rc/1.0.166-rc.1",
+  "baseMaster": "5463261351f2d5cea4c5796b9de198ba67079912",
+  "baseStaging": "ada93312f4aad9effc135c7c19c7d34e35908f88",
   "tasks": [
-    604
+    767
   ],
   "coveredIssues": [
-    "ControleOnline/api-platform-integration#604"
+    "ControleOnline/api-platform-integration#767"
   ],
-  "supersedes": "rc/1.0.165-rc.1",
   "taskRepository": "ControleOnline/api-platform-integration",
   "frozen": true,
   "repositories": {
-    "ControleOnline/api-platform-integration": "18e1f76103579e888656161ab9c2e7d26531d11e"
+    "ControleOnline/api-platform-integration": "68bf01b1d8931a3ee55bdb442f8513c1827452ac"
   },
   "sources": {
-    "task-604": [
-      "d73a725ff217acd503ea0beccb55216ee314e731",
-      "e5614310cb7580f59b809601dfdc594e5e9759ea"
+    "task-767": [
+      "3402ffb78deb04a2111f07c56b6d42648988aeb4",
+      "5b54d85e22927bc146a1430de23ba3d74f8c4e61",
+      "ab4f97d54feac936e990af53221cc0571c0ceccf"
     ]
   },
   "picks": {
-    "task-604": [
-      "8f6651667a01d3ddf68f17eaa2ce73d845c8a596",
-      "18e1f76103579e888656161ab9c2e7d26531d11e"
+    "task-767": [
+      "0ffde0a85f40736f32825fae11bcb99571cc2d17",
+      "bed3854eb22ed9d0f305c0ab7b11afd7c3213361",
+      "68bf01b1d8931a3ee55bdb442f8513c1827452ac"
     ]
   },
-  "alreadyInMaster": {
-    "task-604": [
-      "8b6649d",
-      "e8c82fa"
-    ]
+  "excludedCommits": {
+    "238e4c507decf96f1347e5f56a7a6ca827e16225": "chore(#767) dev rc manifest only"
   },
-  "validation": "Replaces rc/1.0.165-rc.1 (conflicted after rc/1.0.164-rc.1 #352 reached master/staging at 02:17Z via PR #779/#780). origin/master 4cb58ad (tree == staging) + cherry-pick -x of the same two #604 commits. PriceIntelligence src/tests are blob-identical to task-604 tip 6b13d34 accepted by QA and Security; only other diff vs task tip is dev-only Amazon #613 (not included). No migration/Doctrine mapping (DBA gate n/a).",
-  "baseTag": "v1.0.164-rc.1",
+  "validation": "origin/master (tree == staging) + cherry-pick -x of the three #767 commits (PRs #788/#789/#793, dev 44adde2), all clean. Every touched src/test/migration file is blob-identical to origin/dev; only other diff vs dev is the dev-only Amazon #613 test line in php-checks.yml (not included). Migration Version20270102100000 is data-only (maintenance-routines JSON), agent:dba:accepted. php -l clean.",
+  "baseTag": "v1.0.165-rc.2",
   "force_deploy": true
 }
