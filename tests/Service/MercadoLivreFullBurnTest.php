@@ -201,4 +201,34 @@ class MercadoLivreFullBurnTest extends TestCase
         $cofunded = [['type' => 'DEAL', 'id' => 'P-3', 'status' => 'candidate', 'original_price' => 50.0, 'meli_percentage' => 3]];
         self::assertSame('no_campaign', Pilot::plan(['acceptCofunded' => false] + self::PROMOTIONS, $cofunded, 40.0, null, null, self::now())['reason']);
     }
+
+    public function testStoredAgeAndStateFitExtraDataValue(): void
+    {
+        // A Full listing with variations: one inventory record each. Stored raw, this JSON passes varchar(255).
+        $inventories = [];
+        foreach (['ABCD12345', 'EFGH67890', 'IJKL24680', 'MNOP13579'] as $i => $inventoryId) {
+            $inventories[] = Burn::provenAge(['success' => true, 'operations_read' => 12,
+                'age' => ['available' => 10 + $i, 'units_older_than_window' => 0, 'oldest_known_days' => 40 + $i],
+                'inventory_id' => $inventoryId], self::now());
+        }
+        $record = ['item_id' => 'MLB1234567890'] + Burn::mergeAges($inventories, self::now());
+        self::assertGreaterThan(Burn::STORED_MAX_LENGTH, strlen((string) json_encode($record)));
+
+        $stored = Burn::storable($record, true);
+        self::assertLessThanOrEqual(Burn::STORED_MAX_LENGTH, strlen($stored));
+        $back = json_decode($stored, true);
+        self::assertSame(43, Burn::ageDays($back, self::now()));
+        self::assertSame($record['read_at'], $back['read_at']);
+        self::assertSame(4, $back['inventories']);
+
+        $unproven = ['item_id' => 'MLB1234567890'] + Burn::mergeAges([Burn::provenAge(['success' => true,
+            'age' => ['available' => 3, 'units_older_than_window' => 2], 'inventory_id' => 'ABCD12345'], self::now())], self::now());
+        $back = json_decode(Burn::storable($unproven, true), true);
+        self::assertFalse($back['proven']);
+        self::assertSame('units_not_explained_by_operations', $back['reason']);
+        self::assertNull(Burn::ageDays($back, self::now()));
+
+        $state = ['stage' => 'band3:2027-01-02', 'reference_price' => 12345.67, 'age_days' => 150, 'new_minimum' => 9876.54, 'processed_at' => self::now()->format('c')];
+        self::assertSame($state, json_decode(Burn::storable($state, false), true));
+    }
 }
