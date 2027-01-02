@@ -28,6 +28,39 @@ final class MercadoLivreFullBurn
     public const MONTH_DAYS = 30;
     /** Accumulated discount never passes this, whatever the daily steps add up to. */
     private const MAX_DISCOUNT_PCT = 95.0;
+    /** extra_data.data_value is varchar(255) and part of a unique key (api-platform-common), so it cannot grow. */
+    public const STORED_MAX_LENGTH = 255;
+    /** Fields of an age record the readers use (ageDays, the routine read_at order, diagnostics). */
+    private const STORED_AGE_KEYS = ['item_id', 'proven', 'days', 'received_at', 'available', 'reason', 'units_unexplained', 'read_at'];
+
+    /**
+     * JSON of an age or burn state record that fits extra_data.data_value (api-platform-integration#767, DBA review).
+     * The per-inventory detail of an age record is dropped (only its count is kept); a record that still does not fit
+     * loses its optional fields, so the stored value is always valid JSON and never truncated by MySQL.
+     *
+     * @param array<string, mixed> $record
+     */
+    public static function storable(array $record, bool $ageRecord): string
+    {
+        if ($ageRecord) {
+            $compact = array_intersect_key($record, array_flip(self::STORED_AGE_KEYS));
+            if (is_array($record['inventories'] ?? null)) {
+                $compact['inventories'] = count($record['inventories']);
+            }
+            $record = $compact;
+        }
+        $encode = static fn (array $r): string => (string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = $encode($record);
+        foreach (['inventories', 'units_unexplained', 'available', 'item_id', 'age_days', 'new_minimum', 'reason'] as $optional) {
+            if (strlen($json) <= self::STORED_MAX_LENGTH) {
+                break;
+            }
+            unset($record[$optional]);
+            $json = $encode($record);
+        }
+
+        return $json;
+    }
 
     /**
      * Proven age record of one inventory_id from MercadoLivreFullApi::stockAge.
